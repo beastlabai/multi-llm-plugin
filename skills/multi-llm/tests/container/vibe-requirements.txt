@@ -3,7 +3,7 @@
 # `uv pip install --require-hashes -r` against this file is the PyPI twin of
 # `npm ci` against package-lock.json: the version is named, and so is every byte
 # behind it. `mistral-vibe` pulls 96 transitive packages, and a bare
-# `pip install mistral-vibe==3.1.4` re-resolves every one of them per build and
+# `pip install mistral-vibe==3.2.1` re-resolves every one of them per build and
 # accepts whatever wheel PyPI serves for each today.
 #
 # THE INTERPRETER IS NOT THE BASE IMAGE'S, and that is why the resolution flags
@@ -26,9 +26,9 @@
 # platform), or the markers resolve for the developer's machine and the build
 # fails on a wheel that does not exist there.
 
-agent-client-protocol==0.11.0 \
-    --hash=sha256:2d8570cd4911f8af9fbab4808f7b05f09204a756f346c7409ecdcae3f37cdb2f \
-    --hash=sha256:8920a3b27bdcc852fd7c73066f47ab53257dbfbe57b505e20a40c69f80a5391c
+agent-client-protocol==1.0.0 \
+    --hash=sha256:179c14266997841438ee15245a2668d31b2c695c13bff87d01c36e016185ddd0 \
+    --hash=sha256:24914d9996aaeeb08931191382d0ca1028b83743e2797cc05ded39b3bb754425
 annotated-types==0.7.0 \
     --hash=sha256:1f02e8b43a8fbbc3f3e0d4f0f4bfc8131bcb4eebe8849b8e5c773f3a1c582a53 \
     --hash=sha256:aff07c09a53a08bc8cfccb9c85b05f1aa9a2a6f23728d790723543408344ce89
@@ -481,6 +481,9 @@ cryptography==50.0.0 \
 eval-type-backport==0.3.1 \
     --hash=sha256:279ab641905e9f11129f56a8a78f493518515b83402b860f6f06dd7c011fdfa8 \
     --hash=sha256:57e993f7b5b69d271e37482e62f74e76a0276c82490cf8e4f0dffeb6b332d5ed
+filelock==4.2.1 \
+    --hash=sha256:7be2662e9e826b9bba28afc0f843a123280d799a2ea44bb5d35ccec67905ae44 \
+    --hash=sha256:c4c937ccac2a813cee448e662a56366cfb374c0f8702e75f295c412cc1c5d5a3
 gitdb==4.0.12 \
     --hash=sha256:5ef71f855d191a3326fcfbc0d5da835f26b13fbcba60c32c21091c349ffdb571 \
     --hash=sha256:67073e15955400952c6565cc3e707c554a4eea2e428946f7a4c162fab9bd9bcf
@@ -532,15 +535,15 @@ jeepney==0.9.0 \
 joserfc==1.7.7 \
     --hash=sha256:06979cfbab78bc802f14c0358f32969826cc26720e13cb38926ffdc86bc0cb2c \
     --hash=sha256:471d0fd12a5a0d1c0942de280f39efe6f597878315033270b504d4d006d25510
-jsonpatch==1.33 \
-    --hash=sha256:0ae28c0cd062bbd8b8ecc26d7d164fbbea9652a1a3693f3b956c1eae5145dade \
-    --hash=sha256:9fcd4009c41e6d12348b4a0ff2563ba56a2923a7dfee731d004e212e1ee5030c
+jsonpatch==1.48 \
+    --hash=sha256:389f25f006940b7bc939c33ca0f6cf8875527dc70599520652a269040ce40b63 \
+    --hash=sha256:81e9a03754137a1201d9b534ddd599cc0eb5983fe941bce238dc8a76e442bb94
 jsonpath-python==1.1.5 \
     --hash=sha256:a60315404d70a65e76c9a782c84e50600480221d94a58af47b7b4d437351cb4b \
     --hash=sha256:ceea2efd9e56add09330a2c9631ea3d55297b9619348c1055e5bfb9cb0b8c538
-jsonpointer==3.1.1 \
-    --hash=sha256:0b801c7db33a904024f6004d526dcc53bbb8a4a0f4e32bfd10beadf60adf1900 \
-    --hash=sha256:8ff8b95779d071ba472cf5bc913028df06031797532f08a7d5b602d8b2a488ca
+jsonpointer==3.12 \
+    --hash=sha256:7a3dcc11b64053eaa9c549e85e413f8d40a075215f793a331bed9182a14251ae \
+    --hash=sha256:89f391335ee2719ae72149e1bf30a4d4c7c5d92f15a3f53faa8d20cc7c6c7f19
 jsonschema==4.26.0 \
     --hash=sha256:0c26707e2efad8aa1bfc5b7ce170f3fccc2e4918ff85989ba9ffa9facb2be326 \
     --hash=sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce
@@ -638,22 +641,26 @@ miniaudio==1.73 \
     --hash=sha256:fa2ad12525953ecf1f0b52af67bcf680ede9ab0cc61d130c199da627523cecb1 \
     --hash=sha256:fd8077c0594c06ccef91fefd844f35c356120de1ce8b3defc7f70e6552cc16d1 \
     --hash=sha256:fea93a0babce4142f4f4aedc53ddf8a444a094aab101f6900e0849c05539a3b2
-mistral-vibe==3.1.4 \
-    --hash=sha256:29bebae1b74b5ecd16c59796350f381491d9f10ff876ab6132e4c4d0bef8e5f8 \
-    --hash=sha256:48efde9fe6de36bac2ee13b93ae06f636507ce41b4ea2135324724db1f239832 \
-    --hash=sha256:595330b3d0c68bca6944a2683b9aec18ee2a198a4c83ea3bd11f93ad3c6e98b9 \
-    --hash=sha256:6701299f31fb49b1c7de6ab50f43a8a3da0a2aa7f607e527e9a9c358f8e69ade \
-    --hash=sha256:6a5806aab9b0db312bfcc0dfe3a326846a520ff6dff2329697520b4b81d4cf82 \
-    --hash=sha256:e9bac639bbcdb0cdf3b79f26e6751d0c1651958a6401ac463a7e4c678a8a31ef
+mistral-vibe==3.2.1 \
+    --hash=sha256:598075329fb76c4218cb4b101a1a60f238dc38e55ee3f671dbf4c868c2b29c22 \
+    --hash=sha256:727716d7364409d5b9526aa0c644c7915e0da1c4e13c421e62c37e39047cdc7a \
+    --hash=sha256:a74562a4fc56cf289903791d9dce88cfc82d64e9224bd4dc3c7324e9792364ab \
+    --hash=sha256:c12d86d6936b93acf4e808cb9a9546d7efb45fd6f99648f6c156d37d5dd389ab \
+    --hash=sha256:d38d765f0a6a4dad43e309806225596a46cd1a4d01b8737848415b92db5192b4 \
+    --hash=sha256:fac58a91eb01e48a4261ca9982e073b79f119efb0c8c3a8be0a511672e4cf85a
 mistralai==3.5.0 \
     --hash=sha256:41837ed438d878bd405d09f4650430e023ea7b67a8d44e4e4be86aa1c912e4b6 \
     --hash=sha256:4543d240dc8b89a7009467fdc1848aaa2421515118983a4474eb9e37bb097bc4
-mistralai-vibe-harness==0.1.22 \
-    --hash=sha256:19659dd9f63c8b03d66726b5b95ce9e6896f85b8d2c92dd5ea0fb2965a9b1438 \
-    --hash=sha256:3d6e18ee40ad5b591342f482dbe1944e5ba6a50ca4e8d94760752474e8bbbd37 \
-    --hash=sha256:978c8988bec51880599d8f8dd3a63cc96f775e4ba01ebc8f8f37132facdd1b10 \
-    --hash=sha256:ba6910440bc2f29d958d08857cc1707072ee711749c1efb20dc41a2f1b60e9a8 \
-    --hash=sha256:f72696c9698c609851097fcc8762473eee226b46882a79dbd980102c45619845
+mistralai-otel-observability==0.5.2 \
+    --hash=sha256:8f3c22361e31594552fd14753bb8dcf83617b39fab1dc3f3912b8f5080e1d6d9 \
+    --hash=sha256:a682bee9d2352f3f63078a7ccf1de8d3a4c6f5e8c6d33593d216a8aa60b0629e
+mistralai-vibe-harness==0.1.33 \
+    --hash=sha256:07440898b39beb6b13b9a7ef681091b4de36abbe1c40221512f6c9f7e85bdcf7 \
+    --hash=sha256:0d8a97ee6877a3327c39c85d1edd13dd60c297491698c0528c0172c0eadacc94 \
+    --hash=sha256:2cbded3d8acd14ecad27d54ce3a25e1e29efdb12ee64c8373e4663e41e36736d \
+    --hash=sha256:327a290d06f13e3b621b7e15836ee32eb26142c553fa7451d8ad82b4d9707f87 \
+    --hash=sha256:6f36c5f15142a9dff6ba569db4a461f595f757ab154cd94b8c66e98565dad07c \
+    --hash=sha256:81381656160eece80eceb359174a48d9b2ec1cef4f1f46314b7ff242af1d4724
 more-itertools==11.0.2 \
     --hash=sha256:392a9e1e362cbc106a2457d37cabf9b36e5e12efd4ebff1654630e76597df804 \
     --hash=sha256:6e35b35f818b01f691643c6c611bc0902f2e92b46c18fffa77ae1e7c46e912e4
@@ -1212,9 +1219,9 @@ structlog==26.1.0 \
 tenacity==9.2.1 \
     --hash=sha256:9e56f17539296baab7beabb08b92f6ee3d7be92d8be72d763360677c2ad6580e \
     --hash=sha256:a606b5c808d0cded4a359d5b9932d867ff2a6a6b64d37350260fd01bbdf83839
-tomli-w==1.2.0 \
-    --hash=sha256:188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90 \
-    --hash=sha256:2dd14fac5a47c27be9cd4c976af5a12d87fb1f0b4512f81d69cce3b35ae25021
+tomlkit==0.15.2 \
+    --hash=sha256:05562412163a3037b94497385fb7f9204c637bc605af7a48199e41cf2272f437 \
+    --hash=sha256:83e32755ba1d20d9340bd069ee97e9f6232ba2346b63ffcba425de01f7e327a6
 tree-sitter==0.26.0 \
     --hash=sha256:00289bfe7978f3e0dc0ce69813a20fa9f44ea4c100b3ec62043e5eb74ccfc3a2 \
     --hash=sha256:0f8793fd18ad7eec276ed4b51c097b4bf2002b357259b66b0d75db1f3f41c754 \

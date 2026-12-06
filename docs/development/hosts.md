@@ -642,7 +642,7 @@ byte-compares both and is the CI staleness guard, so a hand-maintained copy of e
 ## Codex ingestion provenance
 
 The ingestion-rule stamp follows the container's Codex pin after inspecting the system
-skills in a fresh `CODEX_HOME`. The 2026-11-23 offline initialization of codex 0.171.0
+skills in a fresh `CODEX_HOME`. The 2026-12-06 offline initialization of codex 0.174.0
 unpacked `imagegen`, `openai-docs`, `review-agent`, `skill-creator`, `skill-installer`, and
 `create-statusline`. Neither `plugin-creator` nor its retired Python validator was present.
 `SOURCE_CODEX_VERSION` and `SOURCE_READ_DATE` record this absence check; the source hash

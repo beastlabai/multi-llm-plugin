@@ -21,6 +21,7 @@ Back to the [development guide](../../skills/multi-llm/AGENTS.md). These notes r
   - [Usage-limit resets](#usage-limit-resets)
 - [Codex subagent tools](#codex-subagent-tools)
 - [Claude Code read slots](#claude-code-read-slots)
+- [omp MCP containment probe](#omp-mcp-containment-probe)
 - [Child Python environments](#child-python-environments)
 - [Private config roots](#private-config-roots)
 - [Provider outcome logs](#provider-outcome-logs)
@@ -1152,6 +1153,16 @@ The flag goes through the shared help gate (`supports_flag`): a CLI whose help l
 argv without it and no warning, since nothing the run relies on is lost. Every read dispatch
 therefore reads `claude --help` once per process. The suite's mock claude
 (`tests/mocks/mock_llm.py`) documents and accepts it, as it does every gated flag.
+
+## omp MCP containment probe
+
+The offline MCP suppression test plants the same project server in `.mcp.json`
+and the legacy `.cursor/mcp.json`. omp 19.4 no longer discovers the Cursor config,
+so a control with only that file never starts a server even without the overlay.
+The standalone config keeps the positive control meaningful: it must launch the
+project server without the overlay, and the shipped `mcp.enableProjectConfig: false`
+must suppress it. The user-level Cursor probe remains separate; this test does
+not claim to cover native user-level MCP configuration.
 
 ## Child Python environments
 

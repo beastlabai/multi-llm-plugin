@@ -137,6 +137,13 @@ class _Stub:
         return [json.loads(line) for line in
                 self.log.read_text(encoding="utf-8").splitlines() if line.strip()]
 
+    def get(self, path: str) -> tuple[int, str]:
+        try:
+            with urllib.request.urlopen(self.base + path, timeout=10) as response:
+                return response.status, response.read().decode()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode()
+
     def close(self):
         self.proc.terminate()
         try:
@@ -933,3 +940,32 @@ class TestHermesOllamaProbeIsADeclaredRoute:
         assert status == 404
         entry = _last_entry(server, "probe:ollama-show")
         assert entry["unhandled"] is False
+
+
+class TestOmpBackendFingerprints:
+    @pytest.mark.parametrize("path", [
+        "/v1/system/info", "/live", "/v1/cluster/auth",
+        "/.well-known/serviceinfo", "/version",
+    ])
+    def test_generic_endpoint_is_a_declared_negative(self, stub, path):
+        server = stub(None)
+        status, body = server.get("/s/abc123" + path)
+        assert status == 404
+        assert json.loads(body)["error"]["code"] == 404
+        entry = _last_entry(server, "probe:backend-type")
+        assert entry["path"] == path
+        assert entry["unhandled"] is False
+        assert entry["fixture"] is None
+
+    def test_other_paths_still_fail(self, stub):
+        server = stub(None)
+        status, body = server.get("/v1/system/info/other")
+        assert status == 501
+        assert json.loads(body)["error"]["type"] == "unhandled_route"
+        assert server.entries()[-1]["unhandled"] is True
+
+    def test_other_methods_still_fail(self, stub):
+        server = stub(None)
+        status, _ = server.post("/v1/system/info", {}, stream=False)
+        assert status == 501
+        assert server.entries()[-1]["unhandled"] is True

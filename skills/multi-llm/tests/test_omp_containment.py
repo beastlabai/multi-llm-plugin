@@ -268,9 +268,9 @@ class TestNoMcpServerMountsOnADispatch:
 
     The allow-list is the *entire* bound on the accepted ``--approval-mode
     yolo``, and MCP tools do not pass through it. So this runs the adapter's own
-    argv against a loopback stub with a populated ``.cursor/mcp.json`` on both
-    paths omp reads, and asserts the same three things branch (a) of the plan
-    asks for: no server process started, no ``notice`` naming one, and no
+    argv against a loopback stub with populated project MCP configs and the
+    legacy user-level ``.cursor/mcp.json``. It checks that no server process
+    starts, no ``notice`` names one, and no
     ``mcp__``-prefixed name in the tool list the request carried.
 
     It skips where omp is not installed, which is every CI machine; it is not
@@ -301,6 +301,14 @@ class TestNoMcpServerMountsOnADispatch:
                             "MCPSRV_LOG": str(log)},
                 },
             }}), encoding="utf-8")
+
+        # Current omp discovers standalone project configs; keep the legacy
+        # Cursor config too so the same control also exercises older releases.
+        # docs/development/providers.md#omp-mcp-containment-probe
+        (work / ".mcp.json").write_text(
+            (work / ".cursor" / "mcp.json").read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
 
         _StubHandler.requests = []
         with socket.socket() as probe:
@@ -385,11 +393,15 @@ class TestNoMcpServerMountsOnADispatch:
             ),
         )
         env["HOME"] = str(home)
-        subprocess.run(bare, input="say pong", capture_output=True, text=True,
-                       env=env, cwd=str(work), timeout=180)
+        result = subprocess.run(
+            bare, input="say pong", capture_output=True, text=True,
+            env=env, cwd=str(work), timeout=180,
+        )
+
+        assert result.returncode == 0, result.stderr[:400]
 
         assert logs["project"].exists(), (
-            "the project .cursor/mcp.json did not mount even WITHOUT the "
+            "the project MCP config did not mount even WITHOUT the "
             "overlay, so this machine cannot measure the suppression at all"
         )
 

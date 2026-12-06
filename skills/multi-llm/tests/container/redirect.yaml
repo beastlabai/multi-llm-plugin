@@ -1424,6 +1424,14 @@ clis:
     seed_links:
       ".omp/natives": "/opt/mllm/omp-natives"
     http_log:
+      # docs/development/release-gates.md#oh-my-pi-backend-detection
+      - {method: GET, path: /, stream: false, note: "endpoint reachability"}
+      - {method: GET, path: /v1/models, stream: false}
+      - {method: GET, path: /v1/system/info, stream: false, note: "negative backend fingerprint: HTTP 404"}
+      - {method: GET, path: /live, stream: false, note: "negative backend fingerprint: HTTP 404"}
+      - {method: GET, path: /v1/cluster/auth, stream: false, note: "negative backend fingerprint: HTTP 404"}
+      - {method: GET, path: /.well-known/serviceinfo, stream: false, note: "negative backend fingerprint: HTTP 404"}
+      - {method: GET, path: /version, stream: false, note: "negative backend fingerprint: HTTP 404"}
       - {method: POST, path: /v1/chat/completions, stream: true, has_tools: true}
       - {method: POST, path: /v1/chat/completions, stream: true, has_tools: false,
          note: "thinking capability probes before the first model turn"}
@@ -1464,8 +1472,10 @@ clis:
       joins every part, so the scenario matcher sees the prompt exactly once and
       an argv+stdin regression would show up as a second copy.
       ONE POST PER DISPATCH, `stream: true` with `stream_options.include_usage`,
-      `store: false`, `max_completion_tokens` and the tool schemas; no catalog
-      GET at any point. Every `-p` run also makes three best-effort loopback
+      `store: false`, `max_completion_tokens` and the tool schemas. Version
+      19.4.5 also lists models and probes the serving engine; the declared
+      fingerprint GETs return 404 for this generic OpenAI-compatible stub.
+      Every `-p` run also makes three best-effort loopback
       probes (127.0.0.1:11434 / :8080 / :1234 -- ollama, llama.cpp, lm-studio)
       and one TLS attempt to catalog.stencil.so; under `--network none` all of it
       warns and the run still exits 0, and the stub deliberately listens on none

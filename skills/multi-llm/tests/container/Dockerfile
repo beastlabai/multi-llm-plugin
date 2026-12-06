@@ -82,12 +82,12 @@ ARG MLLM_PIN_MODE=pinned
 # tests/test_container_dockerfile_pins.py, so the two cannot drift apart.
 ARG UV_VERSION=0.13.5
 ARG UV_SHA256=f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
-ARG GOOSE_VERSION=1.60.2
-ARG GOOSE_URL=https://github.com/aaif-goose/goose/releases/download/v1.60.2/goose-x86_64-unknown-linux-gnu.tar.bz2
-ARG GOOSE_SHA256=83fef08e07c63c8cd41f9702e5e840487463f3b4e1290711a94ade5beab2d082
-ARG GROK_VERSION=1.0.92
-ARG GROK_URL=https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.92-linux-x86_64
-ARG GROK_SHA256=add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
+ARG GOOSE_VERSION=1.61.1
+ARG GOOSE_URL=https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-x86_64-unknown-linux-gnu.tar.bz2
+ARG GOOSE_SHA256=34cd9a484a15564d3f462843359d24e4964ae328be3625024003d29f318e586c
+ARG GROK_VERSION=1.0.104
+ARG GROK_URL=https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.104-linux-x86_64
+ARG GROK_SHA256=04d1d6192c3e9f0f3ae1b646444309d79e6fa9ec02bbcc7ba57f384b8d0406b1
 ARG MUSE_VERSION=1.4.25-R9361.1
 ARG MUSE_URL=https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-linux
 ARG MUSE_SHA256=c1b728fb9732503c5e1869e3ad2f2c9bdb5b2638fb4cf398d6e2c46aa6d8f94a
@@ -96,9 +96,9 @@ ARG MUSE_SHA256=c1b728fb9732503c5e1869e3ad2f2c9bdb5b2638fb4cf398d6e2c46aa6d8f94a
 # literal DOWNLOAD_URL, so the URL is stable while what it installs is not.
 # Piping it into a shell would pin nothing, so the tarball is named by its bytes
 # here instead. The sha256 is ours -- Cursor publishes none.
-ARG CURSOR_AGENT_VERSION=2026.11.22-e9042b2
-ARG CURSOR_AGENT_URL=https://downloads.cursor.com/lab/2026.11.22-e9042b2/linux/x64/agent-cli-package.tar.gz
-ARG CURSOR_AGENT_SHA256=7663b1c5d1b56e095ef8e23bef38d66df6cfd665c4873470214e0e411f0f97b3
+ARG CURSOR_AGENT_VERSION=2026.12.04-3564be9
+ARG CURSOR_AGENT_URL=https://downloads.cursor.com/lab/2026.12.04-3564be9/linux/x64/agent-cli-package.tar.gz
+ARG CURSOR_AGENT_SHA256=49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68
 # Google's Antigravity CLI. The sha256 is UPSTREAM'S OWN -- the GitHub release
 # API publishes a `digest` per asset -- unlike cursor-agent's, which is ours
 # because Cursor publishes none. The build checks it anyway: a published digest
@@ -106,9 +106,9 @@ ARG CURSOR_AGENT_SHA256=7663b1c5d1b56e095ef8e23bef38d66df6cfd665c4873470214e0e41
 #
 # agy RELEASES DAILY (1.1.15 on 2026-08-19, 1.2.7 on 2026-09-19), so this is a
 # pin to re-confirm whenever this file is touched.
-ARG AGY_VERSION=1.5.15
-ARG AGY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.15/agy_cli_linux_x64.tar.gz
-ARG AGY_SHA256=8d9913298602049ef29e9669f35252b6b79571979ce1bd0fb27753c7bac84114
+ARG AGY_VERSION=1.5.25
+ARG AGY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.25/agy_cli_linux_x64.tar.gz
+ARG AGY_SHA256=1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210
 # oh-my-pi. A DOWNLOAD, never the npm layer: the npm package
 # `@oh-my-pi/pi-coding-agent` needs Bun >= 1.3.14 and does not run under node at
 # all, so `npm ci` cannot install it into this image. What ships instead is the
@@ -120,29 +120,29 @@ ARG AGY_SHA256=8d9913298602049ef29e9669f35252b6b79571979ce1bd0fb27753c7bac84114
 # OWN: the release publishes a SHA256SUMS.txt naming it against
 # `omp-linux-x64`. Confirmed on 2026-09-17 to agree with sha256sum over the
 # fetched file -- which is the point of checking it below anyway.
-ARG OMP_VERSION=19.1.1
-ARG OMP_URL=https://github.com/can1357/oh-my-pi/releases/download/v19.1.1/omp-linux-x64
-ARG OMP_SHA256=04e9490f9394da6d6804474cc2e41eb3d18f8e26215df4b34bdd4ad4c0d8a401
+ARG OMP_VERSION=19.4.5
+ARG OMP_URL=https://github.com/can1357/oh-my-pi/releases/download/v19.4.5/omp-linux-x64
+ARG OMP_SHA256=2c43c6c31b363462bd03127f29a9ae6a855d9ebb678680f076b34dfd253bb7f0
 # Vercel's agent, not the unrelated npm JSON viewer named fx.
-ARG FX_VERSION=0.0.17
-ARG FX_URL=https://github.com/vercel-labs/fx/releases/download/v0.0.17/fx-linux-x86_64.tar.gz
-ARG FX_SHA256=78c155d59fa59e42fd56d93037fd75041868c9c67865e8c7f0ca6dcdfac23e75
+ARG FX_VERSION=0.0.18
+ARG FX_URL=https://github.com/vercel-labs/fx/releases/download/v0.0.18/fx-linux-x86_64.tar.gz
+ARG FX_SHA256=e4912040c1fb2a1cda4162fd8f40fc66aa80a1a0a306af6332b5426bdcac99b6
 # JetBrains Junie CLI: a jpackage app (launcher + bundled JRE) in a release zip.
 # PROPRIETARY (c) JetBrains, use subject to the JetBrains AI Service Terms; the
 # image holds it for test runs only. The sha256 is upstream's own, from the
 # `update-info.jsonl` index the release channel publishes. The version is the
 # marketing one `--version` prints; the build number (4171.6) names the release.
-ARG JUNIE_VERSION=26.11.3
-ARG JUNIE_URL=https://github.com/JetBrains/junie/releases/download/4171.6/junie-release-4171.6-linux-amd64.zip
-ARG JUNIE_SHA256=57b15c990a9f7f350e40ff1d1967fbd3470ea6f966e4296a11eda511c298ea52
+ARG JUNIE_VERSION=26.11.4
+ARG JUNIE_URL=https://github.com/JetBrains/junie/releases/download/4231.3/junie-release-4231.3-linux-amd64.zip
+ARG JUNIE_SHA256=9f8e2c58e9c309d7a093e82b77bdd24c7f8fee71ee373d7b52062303f102b26c
 # Nous Research Hermes Agent (MIT): no release assets, so the tag's source
 # archive, installed with `uv sync --locked` against the uv.lock it carries. The
 # commit is the tag's, for the install stamp `hermes --version` reads (without
 # one it prints `vunknown`).
-ARG HERMES_VERSION=0.23.4
-ARG HERMES_URL=https://github.com/NousResearch/hermes-agent/archive/refs/tags/v0.23.4.tar.gz
-ARG HERMES_SHA256=875e633ae5b3c6349c1bcffc18c0476518fbe5dead355e4aa09ad827ebffce0c
-ARG HERMES_COMMIT=8fc0374447313e276f6b9a2764bfc750190c966a
+ARG HERMES_VERSION=0.23.6
+ARG HERMES_URL=https://github.com/NousResearch/hermes-agent/archive/refs/tags/v0.23.6.tar.gz
+ARG HERMES_SHA256=bca0f1f0b7a240ae11d0ccda09187701dbd2dab25df52fb8cf20b5cc815b306c
+ARG HERMES_COMMIT=a6d60eda2aa6d0bf59189a79647ca8e35600a141
 # Hermes's interpreter: its uv.lock requires Python 3.14, which nothing else here
 # ships, so it is a checksummed standalone build like PYTHON312 below, from the
 # same python-build-standalone release.
@@ -429,7 +429,7 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
     else \
         goose_url="${GOOSE_URL}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/goose.tar.bz2 "${goose_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${GOOSE_SHA256}  /tmp/goose.tar.bz2" | sha256sum --check --strict -; \
@@ -441,12 +441,12 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
  && rm -f /tmp/goose.tar.bz2 /tmp/goose
 
 RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
-        grok_version="$(curl --fail --silent --show-error --location --proto '=https' https://storage.googleapis.com/grok-build-public-artifacts/cli/stable | tr -d '[:space:]')"; \
+        grok_version="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' https://storage.googleapis.com/grok-build-public-artifacts/cli/stable | tr -d '[:space:]')"; \
         grok_url="https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-${grok_version}-linux-x86_64"; \
     else \
         grok_url="${GROK_URL}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/grok "${grok_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${GROK_SHA256}  /tmp/grok" | sha256sum --check --strict -; \
@@ -457,12 +457,12 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
  && rm -f /tmp/grok
 
 RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
-        muse_version="$(curl --fail --silent --show-error --location --proto '=https' -A 'muse-code/launcher-2' https://api.meta.ai/muse-code/channels/muse-stable | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"; \
+        muse_version="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' -A 'muse-code/launcher-2' https://api.meta.ai/muse-code/channels/muse-stable | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"; \
         muse_url="https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${muse_version}&file=muse-x86-linux"; \
     else \
         muse_url="${MUSE_URL}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -A 'muse-code/launcher-2' -o /tmp/muse "${muse_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${MUSE_SHA256}  /tmp/muse" | sha256sum --check --strict -; \
@@ -513,15 +513,17 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
 # page; `linux/x64` is OUR platform choice (this image is pinned to linux/amd64
 # and says so three ways), so it is spelled here rather than looked for there.
 # The pattern accepts both shapes: it stops at the segment after `/lab/`.
+# Bound and retry the artifact fetch so a stalled CDN connection cannot hold
+# the build indefinitely (docs/development/release-gates.md#pin-updates-and-housekeeping).
 RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
-        cursor_ver="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://cursor.com/install | grep -oE 'downloads\.cursor\.com/lab/[^/"'"'"']+/' | head -n 1 | sed -e 's#.*/lab/##' -e 's#/$##')"; \
+        cursor_ver="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 https://cursor.com/install | grep -oE 'downloads\.cursor\.com/lab/[^/"'"'"']+/' | head -n 1 | sed -e 's#.*/lab/##' -e 's#/$##')"; \
         [ -n "${cursor_ver}" ] || { echo "cursor-agent: no lab version found in https://cursor.com/install -- the installer's shape changed" >&2; exit 1; }; \
         cursor_url="https://downloads.cursor.com/lab/${cursor_ver}/linux/x64/agent-cli-package.tar.gz"; \
         echo "cursor-agent: @latest resolved to ${cursor_ver}"; \
     else \
         cursor_url="${CURSOR_AGENT_URL}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/cursor-agent.tar.gz "${cursor_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${CURSOR_AGENT_SHA256}  /tmp/cursor-agent.tar.gz" | sha256sum --check --strict -; \
@@ -565,12 +567,12 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
 # anything dispatched through the wrapper -- which rebuilds its child's
 # environment from scratch and would otherwise drop it.
 RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
-        agy_version="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"; \
+        agy_version="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"; \
         agy_url="https://github.com/google-antigravity/antigravity-cli/releases/download/${agy_version}/agy_cli_linux_x64.tar.gz"; \
     else \
         agy_url="${AGY_URL}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/agy.tar.gz "${agy_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${AGY_SHA256}  /tmp/agy.tar.gz" | sha256sum --check --strict -; \
@@ -629,12 +631,12 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
 # when its cache timestamp update fails on the read-only root (same reference).
 # --------------------------------------------------------------------------- #
 RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
-        omp_version="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://api.github.com/repos/can1357/oh-my-pi/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"; \
+        omp_version="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 https://api.github.com/repos/can1357/oh-my-pi/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"; \
         omp_url="https://github.com/can1357/oh-my-pi/releases/download/v${omp_version}/omp-linux-x64"; \
     else \
         omp_url="${OMP_URL}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/omp "${omp_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${OMP_SHA256}  /tmp/omp" | sha256sum --check --strict -; \
@@ -654,9 +656,9 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
  && mkdir -p /opt/mllm/omp-natives \
  && cp -a "$warm/.omp/natives/." /opt/mllm/omp-natives/ \
  && chmod -R a=rX /opt/mllm/omp-natives \
- && test -n "$(find /opt/mllm/omp-natives -type f -name 'pi_natives.linux-x64-*.node' -print -quit)" \
+ && test -n "$(find /opt/mllm/omp-natives -type f -name 'pi_natives.linux-x64*.node' -print -quit)" \
       || { echo "the extracted tree holds no pi_natives addon: the loader would fall through to an extraction" >&2; exit 1; } \
- && find /opt/mllm/omp-natives -type f -name 'pi_natives.linux-x64-*.node' \
+ && find /opt/mllm/omp-natives -type f -name 'pi_natives.linux-x64*.node' \
       -exec ln -s '{}' /opt/mllm/real/ ';' \
  && du -sh /opt/mllm/omp-natives \
  && rm -rf "$warm" /tmp/omp-warm.log
@@ -665,12 +667,12 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
 # fx ships a static ELF inside an archive. The archive checksum cannot be
 # recovered from the installed ELF, so lock_update must treat it as an archive.
 RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
-        fx_version="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://api.github.com/repos/vercel-labs/fx/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"; \
+        fx_version="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 https://api.github.com/repos/vercel-labs/fx/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')"; \
         fx_url="https://github.com/vercel-labs/fx/releases/download/v${fx_version}/fx-linux-x86_64.tar.gz"; \
     else \
         fx_version="${FX_VERSION}"; fx_url="${FX_URL}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/fx.tar.gz "${fx_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${FX_SHA256}  /tmp/fx.tar.gz" | sha256sum --check --strict -; \
@@ -693,12 +695,12 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
 # directory, or it would write ~/.junie/logs under the build user's real home.
 # python3 unpacks the zip (the image has no unzip) and restores the mode bits.
 RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
-        junie_row="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/jetbrains-junie/junie/main/update-info.jsonl | python3 -c 'import json,sys; rows=[json.loads(l) for l in sys.stdin if l.strip()]; r=max((r for r in rows if r["platform"]=="linux-amd64" and r.get("marketing")), key=lambda r: tuple(int(p) for p in r["version"].split("."))); print(r["downloadUrl"], r["marketing"])')"; \
+        junie_row="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/jetbrains-junie/junie/main/update-info.jsonl | python3 -c 'import json,sys; rows=[json.loads(l) for l in sys.stdin if l.strip()]; r=max((r for r in rows if r["platform"]=="linux-amd64" and r.get("marketing")), key=lambda r: tuple(int(p) for p in r["version"].split("."))); print(r["downloadUrl"], r["marketing"])')"; \
         junie_url="${junie_row%% *}"; junie_version="${junie_row#* }"; \
     else \
         junie_version="${JUNIE_VERSION}"; junie_url="${JUNIE_URL}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/junie.zip "${junie_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${JUNIE_SHA256}  /tmp/junie.zip" | sha256sum --check --strict -; \
@@ -720,7 +722,7 @@ RUN if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
 # venv's console script is linked as /opt/mllm/real/hermes. `--version` and
 # `chat --help` write into $HERMES_HOME and $HOME, so both run against a scratch
 # root that is removed after; the help check is the adapter's flag gate.
-RUN curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+RUN curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/python314.tar.gz "${PYTHON314_URL}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${PYTHON314_SHA256}  /tmp/python314.tar.gz" | sha256sum --check --strict -; \
@@ -732,14 +734,14 @@ RUN curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
  && rm -f /tmp/python314.tar.gz \
  && /opt/mllm/real/python314/bin/python3.14 --version \
  && if [ "${MLLM_PIN_MODE}" = "latest" ]; then \
-        hermes_tag="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://api.github.com/repos/NousResearch/hermes-agent/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"; \
+        hermes_tag="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 https://api.github.com/repos/NousResearch/hermes-agent/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"; \
         hermes_version="${hermes_tag#v}"; \
         hermes_url="https://github.com/NousResearch/hermes-agent/archive/refs/tags/${hermes_tag}.tar.gz"; \
-        hermes_commit="$(curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 "https://api.github.com/repos/NousResearch/hermes-agent/commits/${hermes_tag}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')"; \
+        hermes_commit="$(curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 "https://api.github.com/repos/NousResearch/hermes-agent/commits/${hermes_tag}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')"; \
     else \
         hermes_version="${HERMES_VERSION}"; hermes_url="${HERMES_URL}"; hermes_commit="${HERMES_COMMIT}"; \
     fi \
- && curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+ && curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 --speed-time 30 --speed-limit 1024 --proto '=https' --tlsv1.2 \
          -o /tmp/hermes.tar.gz "${hermes_url}" \
  && if [ "${MLLM_PIN_MODE}" = "pinned" ]; then \
         echo "${HERMES_SHA256}  /tmp/hermes.tar.gz" | sha256sum --check --strict -; \

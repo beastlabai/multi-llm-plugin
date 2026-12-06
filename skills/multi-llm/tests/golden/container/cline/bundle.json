@@ -42,11 +42,11 @@
   "manifest": {
     "axis": "reviewer",
     "bundle_version": 1,
-    "captured_at": "2026-11-06T12:51:01Z",
+    "captured_at": "2026-12-06T01:12:16Z",
     "cli": "cline",
     "host": {
       "host_id": "sha256:e9ce53674803",
-      "kernel_release": "7.0.0-38-generic",
+      "kernel_release": "7.0.0-44-generic",
       "machine": "x86_64",
       "system": "Linux",
       "unprivileged_userns": {
@@ -58,10 +58,10 @@
         "verdict": "permitted"
       }
     },
-    "image": "mllm-e2e:local",
+    "image": "mllm-e2e:latest-probe",
     "reviewer": "cline",
     "row_id": "chain-cline",
-    "run_bundle": "20261106T120107Z"
+    "run_bundle": "20261206T005538Z"
   },
   "markers": [
     "[AUTO_RESOLVED]",
@@ -362,9 +362,11 @@
     "ask/what-is-the-weakest-part-of-the-rate-limiter-da40cb4f/log_cline_openai_stub-model.txt",
     "ask/what-is-the-weakest-part-of-the-rate-limiter-da40cb4f/origin_cline_openai_stub-model.txt",
     "code-review/",
+    "code-review/.lock",
     "code-review/.review-scope.json",
     "code-review/.status.json",
     "code-review/.status.lock",
+    "code-review/.views.lock",
     "code-review/cline_openai_stub-model.json",
     "code-review/diff/",
     "code-review/diff/.gitignore",
@@ -382,6 +384,7 @@
     "code-review/validation_batch_0.prompt.txt",
     "code-review/validation_batch_1.json",
     "code-review/validation_batch_1.prompt.txt",
+    "code-review/validation_tasks.index.json",
     "code-review/validation_tasks.json",
     "full/",
     "generate-tasks/",
@@ -421,8 +424,10 @@
     "implement/write_tasks.json",
     "prior_changes.jsonl",
     "review-plan/",
+    "review-plan/.lock",
     "review-plan/.status.json",
     "review-plan/.status.lock",
+    "review-plan/.views.lock",
     "review-plan/backup.md",
     "review-plan/cline_openai_stub-model.json",
     "review-plan/grouped.json",
@@ -439,10 +444,13 @@
     "review-plan/validation_batch_1.prompt.txt",
     "review-plan/validation_batch_2.json",
     "review-plan/validation_batch_2.prompt.txt",
+    "review-plan/validation_tasks.index.json",
     "review-plan/validation_tasks.json",
     "review-tasks/",
+    "review-tasks/.lock",
     "review-tasks/.status.json",
     "review-tasks/.status.lock",
+    "review-tasks/.views.lock",
     "review-tasks/cline_openai_stub-model.json",
     "review-tasks/grouped.json",
     "review-tasks/log_cline_openai_stub-model.txt",
@@ -457,6 +465,7 @@
     "review-tasks/validation_batch_0.prompt.txt",
     "review-tasks/validation_batch_1.json",
     "review-tasks/validation_batch_1.prompt.txt",
+    "review-tasks/validation_tasks.index.json",
     "review-tasks/validation_tasks.json",
     "state.json",
     "tasks/",
@@ -1195,7 +1204,7 @@
               ],
               "file_key": "src/security.py",
               "inputs": {
-                "grouped_sha256": "00ddb3e35730b72b",
+                "grouped_sha256": "bb3cc1513fe72848",
                 "plan_sha256": "74ed440ba06bd1a1"
               },
               "is_human": false,
@@ -1224,7 +1233,7 @@
               ],
               "file_key": "src/auth.py",
               "inputs": {
-                "grouped_sha256": "00ddb3e35730b72b",
+                "grouped_sha256": "bb3cc1513fe72848",
                 "plan_sha256": "74ed440ba06bd1a1"
               },
               "is_human": false,
@@ -1253,7 +1262,7 @@
               ],
               "file_key": "src/security.py",
               "inputs": {
-                "grouped_sha256": "00ddb3e35730b72b",
+                "grouped_sha256": "bb3cc1513fe72848",
                 "plan_sha256": "74ed440ba06bd1a1"
               },
               "is_human": false,
@@ -1270,7 +1279,7 @@
             }
           ],
           "inputs": {
-            "grouped_sha256": "00ddb3e35730b72b",
+            "grouped_sha256": "bb3cc1513fe72848",
             "plan_sha256": "74ed440ba06bd1a1"
           },
           "kind": "apply_code_fixes",
@@ -1300,7 +1309,7 @@
                   "description": "For production deployments, specify how migrations will be applied without downtime. Consider using expand-contract pattern or online schema changes.",
                   "group_id": "a4ba681281e554b8",
                   "importance": "HIGH",
-                  "index": 2,
+                  "index": 1,
                   "models": [
                     "cline:openai/stub-model"
                   ],
@@ -1329,7 +1338,7 @@
                   "description": "<text:sha256:3178cca0e4a9:203>",
                   "group_id": "1558bbe6cea433cf",
                   "importance": "HIGH",
-                  "index": 1,
+                  "index": 0,
                   "models": [
                     "cline:openai/stub-model"
                   ],
@@ -1358,7 +1367,7 @@
                   "description": "<text:sha256:90062e185c3b:202>",
                   "group_id": "c948ad24b1b8e432",
                   "importance": "MEDIUM",
-                  "index": 0,
+                  "index": 2,
                   "models": [
                     "cline:openai/stub-model"
                   ],
@@ -1461,28 +1470,10 @@
           "to_apply": [
             {
               "category": "addition",
-              "description": "<text:sha256:90062e185c3b:202>",
-              "group_id": "c948ad24b1b8e432",
-              "importance": "MEDIUM",
-              "index": 0,
-              "models": [
-                "cline:openai/stub-model"
-              ],
-              "reference": "### Step 2: User Model",
-              "suggestion_count": 1,
-              "theme": "Add email format validation",
-              "title": "Add email format validation",
-              "type": "addition",
-              "validation_confidence": 0.95,
-              "validation_reason": "The plan names regex validation without pinning a pattern, so this is a real gap.",
-              "validation_status": "valid"
-            },
-            {
-              "category": "addition",
               "description": "<text:sha256:3178cca0e4a9:203>",
               "group_id": "1558bbe6cea433cf",
               "importance": "HIGH",
-              "index": 1,
+              "index": 0,
               "models": [
                 "cline:openai/stub-model"
               ],
@@ -1500,7 +1491,7 @@
               "description": "For production deployments, specify how migrations will be applied without downtime. Consider using expand-contract pattern or online schema changes.",
               "group_id": "a4ba681281e554b8",
               "importance": "HIGH",
-              "index": 2,
+              "index": 1,
               "models": [
                 "cline:openai/stub-model"
               ],
@@ -1511,6 +1502,24 @@
               "type": "addition",
               "validation_confidence": 0.95,
               "validation_reason": "The plan describes migrations without saying how they are applied without downtime.",
+              "validation_status": "valid"
+            },
+            {
+              "category": "addition",
+              "description": "<text:sha256:90062e185c3b:202>",
+              "group_id": "c948ad24b1b8e432",
+              "importance": "MEDIUM",
+              "index": 2,
+              "models": [
+                "cline:openai/stub-model"
+              ],
+              "reference": "### Step 2: User Model",
+              "suggestion_count": 1,
+              "theme": "Add email format validation",
+              "title": "Add email format validation",
+              "type": "addition",
+              "validation_confidence": 0.95,
+              "validation_reason": "The plan names regex validation without pinning a pattern, so this is a real gap.",
               "validation_status": "valid"
             },
             {
@@ -1986,7 +1995,7 @@
                 "a4ba681281e554b8"
               ],
               "inputs": {
-                "grouped_sha256": "ea2fcce591458c49",
+                "grouped_sha256": "416b96e9e9c6fb46",
                 "plan_sha256": "d1adcaf742ee85f3"
               },
               "is_human": false,
@@ -2015,7 +2024,7 @@
                 "1558bbe6cea433cf"
               ],
               "inputs": {
-                "grouped_sha256": "ea2fcce591458c49",
+                "grouped_sha256": "416b96e9e9c6fb46",
                 "plan_sha256": "d1adcaf742ee85f3"
               },
               "is_human": false,
@@ -2044,7 +2053,7 @@
                 "c948ad24b1b8e432"
               ],
               "inputs": {
-                "grouped_sha256": "ea2fcce591458c49",
+                "grouped_sha256": "416b96e9e9c6fb46",
                 "plan_sha256": "d1adcaf742ee85f3"
               },
               "is_human": false,
@@ -2073,7 +2082,7 @@
                 "64ba7f164d362232"
               ],
               "inputs": {
-                "grouped_sha256": "ea2fcce591458c49",
+                "grouped_sha256": "416b96e9e9c6fb46",
                 "plan_sha256": "d1adcaf742ee85f3"
               },
               "is_human": false,
@@ -2091,7 +2100,7 @@
             }
           ],
           "inputs": {
-            "grouped_sha256": "ea2fcce591458c49",
+            "grouped_sha256": "416b96e9e9c6fb46",
             "plan_sha256": "d1adcaf742ee85f3"
           },
           "kind": "apply_suggestions",
@@ -2674,7 +2683,7 @@
                 "6779911c6f8b335b"
               ],
               "inputs": {
-                "grouped_sha256": "693e04e813e2ee27",
+                "grouped_sha256": "58cacc635a68389a",
                 "plan_sha256": "f767e856b63b3cdd",
                 "tasks_sha256": "cc8d69478fa43f4b"
               },
@@ -2704,7 +2713,7 @@
                 "139bdba80f54ba7d"
               ],
               "inputs": {
-                "grouped_sha256": "693e04e813e2ee27",
+                "grouped_sha256": "58cacc635a68389a",
                 "plan_sha256": "f767e856b63b3cdd",
                 "tasks_sha256": "cc8d69478fa43f4b"
               },
@@ -2734,7 +2743,7 @@
                 "ef911087fcf05304"
               ],
               "inputs": {
-                "grouped_sha256": "693e04e813e2ee27",
+                "grouped_sha256": "58cacc635a68389a",
                 "plan_sha256": "f767e856b63b3cdd",
                 "tasks_sha256": "cc8d69478fa43f4b"
               },
@@ -2753,7 +2762,7 @@
             }
           ],
           "inputs": {
-            "grouped_sha256": "693e04e813e2ee27",
+            "grouped_sha256": "58cacc635a68389a",
             "plan_sha256": "f767e856b63b3cdd",
             "tasks_sha256": "cc8d69478fa43f4b"
           },
@@ -2787,7 +2796,7 @@
                   "display_hash": "13895f57",
                   "display_label": "G1S1",
                   "file": "src/auth.py",
-                  "importance": "medium",
+                  "importance": "MEDIUM",
                   "line_range": [
                     28,
                     34
@@ -2819,7 +2828,7 @@
                   "display_hash": "c9ec809d",
                   "display_label": "G2S1",
                   "file": "src/security.py",
-                  "importance": "medium",
+                  "importance": "MEDIUM",
                   "line_range": [
                     10,
                     14
@@ -2851,7 +2860,7 @@
                   "display_hash": "c4a7bb1f",
                   "display_label": "G3S1",
                   "file": "src/security.py",
-                  "importance": "medium",
+                  "importance": "MEDIUM",
                   "line_range": [
                     16,
                     18
@@ -2887,7 +2896,7 @@
                   "display_hash": "843ca583",
                   "display_label": "G4S1",
                   "file": "src/security.py",
-                  "importance": "low",
+                  "importance": "LOW",
                   "model": "cline:openai/stub-model",
                   "source_model": "cline:openai/stub-model",
                   "suggestion_hash": "843ca5830dbca86b",
@@ -2915,7 +2924,7 @@
                   "display_hash": "fba66ac1",
                   "display_label": "G5S1",
                   "file": "src/security.py",
-                  "importance": "low",
+                  "importance": "LOW",
                   "line_range": [
                     20,
                     24
@@ -2938,7 +2947,7 @@
             "anchor_text": "return a == b",
             "desc": "compare_tokens returns `a == b`, which short-circuits on the first differing byte and leaks the length of the matching prefix to a caller that can time it. Use hmac.compare_digest instead.",
             "file": "src/security.py",
-            "importance": "medium",
+            "importance": "MEDIUM",
             "line_range": [
               16,
               18
@@ -2956,7 +2965,7 @@
             "anchor_text": "_attempts = {}",
             "desc": "<text:sha256:6e8624a0e312:204>",
             "file": "src/security.py",
-            "importance": "medium",
+            "importance": "MEDIUM",
             "line_range": [
               10,
               14
@@ -2969,7 +2978,7 @@
             "anchor_text": "return len(recent) > MAX_ATTEMPTS",
             "desc": "is_locked_out compares with `>` against MAX_ATTEMPTS, so an account is only locked after MAX_ATTEMPTS + 1 failures. Compare with `>=` to honour the documented limit.",
             "file": "src/security.py",
-            "importance": "low",
+            "importance": "LOW",
             "line_range": [
               20,
               24
@@ -2982,7 +2991,7 @@
             "anchor_text": "if is_locked_out(email):",
             "desc": "<text:sha256:a5204d24c135:207>",
             "file": "src/auth.py",
-            "importance": "medium",
+            "importance": "MEDIUM",
             "line_range": [
               28,
               34
@@ -2994,7 +3003,7 @@
           {
             "desc": "src/security.py ships with no tests, while tests/test_auth.py covers the helpers it sits beside. Add a test module for the rate limiter before the diff lands.",
             "file": "src/security.py",
-            "importance": "low",
+            "importance": "LOW",
             "model": "cline:openai/stub-model",
             "title": "New module has no test coverage",
             "type": "missing"
@@ -3031,7 +3040,7 @@
           "invoker": "executor",
           "kind": "validation",
           "phase": "code-review",
-          "pin_sha256": "2ba3d2dce9ca982ee1fc2363654fa193ea30915c1feecec41c734a36e2b7acdf",
+          "pin_sha256": "b417c985a7d40a6375773b5640fd0bf64c25b876ebeead443a5a773f6fdadecc",
           "report_version": 1,
           "runner_versions": {
             "opencode:stub/stub-model": "<str>"
@@ -3212,8 +3221,9 @@
               "1": "208b775d7c783cba3d86efb09fb13ee37c46372b2291da91afc2821d04a8fe87"
             },
             "context_contract": 2,
-            "grouped_sha256": "00ddb3e35730b72b",
+            "grouped_sha256": "bb3cc1513fe72848",
             "model": "opencode:stub/stub-model",
+            "round_id": "<str>",
             "runner": "opencode:stub/stub-model",
             "runners": {
               "0": "opencode:stub/stub-model",
@@ -3251,7 +3261,7 @@
               "groups_count": 4,
               "inputs": {
                 "diff_base": "c42d568a4006b1c36e18bb33fa820a0aaf03a14c",
-                "grouped_sha256": "00ddb3e35730b72b",
+                "grouped_sha256": "bb3cc1513fe72848",
                 "plan_sha256": "74ed440ba06bd1a1",
                 "reviewed_code_sha256": "c57c145cb2e57c25"
               },
@@ -3261,7 +3271,7 @@
               "output_name": "validation_batch_0.json",
               "output_path": "<run-root>/plans/auth-feature/code-review/validation_batch_0.json",
               "plan_file": "<run-root>/plans/auth-feature.md",
-              "prompt": "<text:sha256:ad3a3d17eab0:16441>",
+              "prompt": "<text:sha256:f707468e7a22:16441>",
               "prompt_lines": 437,
               "prompt_path": "<run-root>/plans/auth-feature/code-review/validation_batch_0.prompt.txt",
               "result_channel": "file",
@@ -3284,7 +3294,7 @@
               "groups_count": 1,
               "inputs": {
                 "diff_base": "c42d568a4006b1c36e18bb33fa820a0aaf03a14c",
-                "grouped_sha256": "00ddb3e35730b72b",
+                "grouped_sha256": "bb3cc1513fe72848",
                 "plan_sha256": "74ed440ba06bd1a1",
                 "reviewed_code_sha256": "c57c145cb2e57c25"
               },
@@ -3294,8 +3304,8 @@
               "output_name": "validation_batch_1.json",
               "output_path": "<run-root>/plans/auth-feature/code-review/validation_batch_1.json",
               "plan_file": "<run-root>/plans/auth-feature.md",
-              "prompt": "<text:sha256:1a1b23d01682:14352>",
-              "prompt_lines": 372,
+              "prompt": "<text:sha256:d5d285a7b2ff:13284>",
+              "prompt_lines": 335,
               "prompt_path": "<run-root>/plans/auth-feature/code-review/validation_batch_1.prompt.txt",
               "result_channel": "file",
               "subagent_type": "general-purpose",
@@ -3312,10 +3322,11 @@
             "total_groups": 5
           },
           "context_contract": 2,
+          "format_version": 2,
           "grouped_file": "<run-root>/plans/auth-feature/code-review/grouped.json",
           "inputs": {
             "diff_base": "c42d568a4006b1c36e18bb33fa820a0aaf03a14c",
-            "grouped_sha256": "00ddb3e35730b72b",
+            "grouped_sha256": "bb3cc1513fe72848",
             "plan_sha256": "74ed440ba06bd1a1",
             "reviewed_code_sha256": "c57c145cb2e57c25"
           },
@@ -3325,6 +3336,7 @@
           "plan_file": "<run-root>/plans/auth-feature.md",
           "reaggregate_mode": "review-code",
           "replay_flags": [],
+          "round_id": "<str>",
           "scope": {
             "baseline": {
               "baseline_id": "2a35979b501bfa9a",
@@ -3990,44 +4002,18 @@
           "groups": [
             {
               "category": "addition",
-              "display_hash": "c948ad24",
-              "display_label": "G1",
-              "group_hash": "c948ad24b1b8e432",
-              "models": [
-                "cline:openai/stub-model"
-              ],
-              "priority_score": 2,
-              "suggestions": [
-                {
-                  "desc": "<text:sha256:90062e185c3b:202>",
-                  "display_hash": "73d2d1cb",
-                  "display_label": "G1S1",
-                  "importance": "MEDIUM",
-                  "reference": "### Step 2: User Model",
-                  "source_model": "cline:openai/stub-model",
-                  "suggestion_hash": "73d2d1cb908faed3",
-                  "title": "Add email format validation",
-                  "type": "addition"
-                }
-              ],
-              "theme": "Add email format validation",
-              "validation_reason": null,
-              "validation_status": null
-            },
-            {
-              "category": "addition",
               "display_hash": "1558bbe6",
-              "display_label": "G2",
+              "display_label": "G1",
               "group_hash": "1558bbe6cea433cf",
               "models": [
                 "cline:openai/stub-model"
               ],
-              "priority_score": 2,
+              "priority_score": 4,
               "suggestions": [
                 {
                   "desc": "<text:sha256:3178cca0e4a9:203>",
                   "display_hash": "e6471980",
-                  "display_label": "G2S1",
+                  "display_label": "G1S1",
                   "importance": "HIGH",
                   "reference": "### Step 6: Security Measures",
                   "source_model": "cline:openai/stub-model",
@@ -4043,17 +4029,17 @@
             {
               "category": "addition",
               "display_hash": "a4ba6812",
-              "display_label": "G3",
+              "display_label": "G2",
               "group_hash": "a4ba681281e554b8",
               "models": [
                 "cline:openai/stub-model"
               ],
-              "priority_score": 2,
+              "priority_score": 4,
               "suggestions": [
                 {
                   "desc": "For production deployments, specify how migrations will be applied without downtime. Consider using expand-contract pattern or online schema changes.",
                   "display_hash": "8ba7640b",
-                  "display_label": "G3S1",
+                  "display_label": "G2S1",
                   "importance": "HIGH",
                   "reference": "### Step 1: Database Schema",
                   "source_model": "cline:openai/stub-model",
@@ -4067,6 +4053,32 @@
               "validation_status": null
             },
             {
+              "category": "addition",
+              "display_hash": "c948ad24",
+              "display_label": "G3",
+              "group_hash": "c948ad24b1b8e432",
+              "models": [
+                "cline:openai/stub-model"
+              ],
+              "priority_score": 3,
+              "suggestions": [
+                {
+                  "desc": "<text:sha256:90062e185c3b:202>",
+                  "display_hash": "73d2d1cb",
+                  "display_label": "G3S1",
+                  "importance": "MEDIUM",
+                  "reference": "### Step 2: User Model",
+                  "source_model": "cline:openai/stub-model",
+                  "suggestion_hash": "73d2d1cb908faed3",
+                  "title": "Add email format validation",
+                  "type": "addition"
+                }
+              ],
+              "theme": "Add email format validation",
+              "validation_reason": null,
+              "validation_status": null
+            },
+            {
               "category": "clarification",
               "display_hash": "64ba7f16",
               "display_label": "G4",
@@ -4074,7 +4086,7 @@
               "models": [
                 "cline:openai/stub-model"
               ],
-              "priority_score": 2,
+              "priority_score": 3,
               "suggestions": [
                 {
                   "desc": "The plan doesn't specify token lifetimes. Recommend: access tokens expire in 15 minutes, refresh tokens in 7 days. Store these as configuration values, not hardcoded.",
@@ -4098,21 +4110,21 @@
           "batch_provenance": {
             "validation-batch-0": {
               "kind": "validation",
-              "round": "dcef803004515289310912ca5f2a00867e0357fae0687f5276967739426122f6",
+              "round": "e9c403b9fc0360bdf01165fba14c822fd811686a7257abe73e694a23457a1043",
               "runner": "opencode:stub/stub-model",
               "sha256": "ea638867f254e02c6f47e1bf4b2c56b7bf13ad7f0d735f69fe7ed87d6174c084",
               "task_id": "validation-batch-0"
             },
             "validation-batch-1": {
               "kind": "validation",
-              "round": "dcef803004515289310912ca5f2a00867e0357fae0687f5276967739426122f6",
+              "round": "e9c403b9fc0360bdf01165fba14c822fd811686a7257abe73e694a23457a1043",
               "runner": "opencode:stub/stub-model",
               "sha256": "ea638867f254e02c6f47e1bf4b2c56b7bf13ad7f0d735f69fe7ed87d6174c084",
               "task_id": "validation-batch-1"
             },
             "validation-batch-2": {
               "kind": "validation",
-              "round": "dcef803004515289310912ca5f2a00867e0357fae0687f5276967739426122f6",
+              "round": "e9c403b9fc0360bdf01165fba14c822fd811686a7257abe73e694a23457a1043",
               "runner": "opencode:stub/stub-model",
               "sha256": "ea638867f254e02c6f47e1bf4b2c56b7bf13ad7f0d735f69fe7ed87d6174c084",
               "task_id": "validation-batch-2"
@@ -4132,7 +4144,7 @@
           "invoker": "executor",
           "kind": "validation",
           "phase": "review-plan",
-          "pin_sha256": "57587373597e6fd305ea5aea17737550bd67732026730922603a8ed5b13dfca0",
+          "pin_sha256": "c789bc7388307d180997325438d1489e8f0e17d87f037599a5dffcc0a8b711ce",
           "report_version": 1,
           "runner_versions": {
             "opencode:stub/stub-model": "<str>"
@@ -4252,25 +4264,8 @@
             {
               "confidence": 0.95,
               "error_type": "unknown",
-              "group_id": "c948ad24b1b8e432",
-              "group_index": 0,
-              "reason": "The plan names regex validation without pinning a pattern, so this is a real gap.",
-              "recoverable": false,
-              "revalidated": false,
-              "scope_baseline_id": "d7a68d8bb3661369",
-              "scope_missing": true,
-              "scope_proposal_digest": "2ebfca96e5a72ebd2692a5806f280b3ff4334e64cbdfc5f3235cc4ef985bdca7",
-              "scope_reason": "",
-              "scope_reference": "",
-              "scope_relation": "unclear",
-              "scope_source": "validation",
-              "status": "valid"
-            },
-            {
-              "confidence": 0.95,
-              "error_type": "unknown",
               "group_id": "1558bbe6cea433cf",
-              "group_index": 1,
+              "group_index": 0,
               "reason": "Password complexity is unspecified in the plan and is a genuine security requirement.",
               "recoverable": false,
               "revalidated": false,
@@ -4287,13 +4282,30 @@
               "confidence": 0.95,
               "error_type": "unknown",
               "group_id": "a4ba681281e554b8",
-              "group_index": 2,
+              "group_index": 1,
               "reason": "The plan describes migrations without saying how they are applied without downtime.",
               "recoverable": false,
               "revalidated": false,
               "scope_baseline_id": "d7a68d8bb3661369",
               "scope_missing": true,
               "scope_proposal_digest": "d53c8ad7a4c8333af11d61e8c32d0e323e36fd57ff03cfa978cde2b48dbfcd8f",
+              "scope_reason": "",
+              "scope_reference": "",
+              "scope_relation": "unclear",
+              "scope_source": "validation",
+              "status": "valid"
+            },
+            {
+              "confidence": 0.95,
+              "error_type": "unknown",
+              "group_id": "c948ad24b1b8e432",
+              "group_index": 2,
+              "reason": "The plan names regex validation without pinning a pattern, so this is a real gap.",
+              "recoverable": false,
+              "revalidated": false,
+              "scope_baseline_id": "d7a68d8bb3661369",
+              "scope_missing": true,
+              "scope_proposal_digest": "2ebfca96e5a72ebd2692a5806f280b3ff4334e64cbdfc5f3235cc4ef985bdca7",
               "scope_reason": "",
               "scope_reference": "",
               "scope_relation": "unclear",
@@ -4321,7 +4333,7 @@
           "metadata": {
             "batch_manifest": {
               "kind": "validation",
-              "round": "dcef803004515289310912ca5f2a00867e0357fae0687f5276967739426122f6"
+              "round": "e9c403b9fc0360bdf01165fba14c822fd811686a7257abe73e694a23457a1043"
             },
             "batch_sha256": {
               "0": "ea638867f254e02c6f47e1bf4b2c56b7bf13ad7f0d735f69fe7ed87d6174c084",
@@ -4329,8 +4341,9 @@
               "2": "ea638867f254e02c6f47e1bf4b2c56b7bf13ad7f0d735f69fe7ed87d6174c084"
             },
             "context_contract": 2,
-            "grouped_sha256": "ea2fcce591458c49",
+            "grouped_sha256": "416b96e9e9c6fb46",
             "model": "opencode:stub/stub-model",
+            "round_id": "<str>",
             "runner": "opencode:stub/stub-model",
             "runners": {
               "0": "opencode:stub/stub-model",
@@ -4357,12 +4370,12 @@
                 "1558bbe6cea433cf"
               ],
               "group_indices": [
-                1
+                0
               ],
               "grouped_file": "<run-root>/plans/auth-feature/review-plan/grouped.json",
               "groups_count": 1,
               "inputs": {
-                "grouped_sha256": "ea2fcce591458c49",
+                "grouped_sha256": "416b96e9e9c6fb46",
                 "plan_sha256": "d1adcaf742ee85f3"
               },
               "is_high_priority": true,
@@ -4371,7 +4384,7 @@
               "output_name": "validation_batch_0.json",
               "output_path": "<run-root>/plans/auth-feature/review-plan/validation_batch_0.json",
               "plan_file": "<run-root>/plans/auth-feature.md",
-              "prompt": "<text:sha256:bc9b245931f5:10471>",
+              "prompt": "<text:sha256:729a1d5d1a39:10471>",
               "prompt_lines": 264,
               "prompt_path": "<run-root>/plans/auth-feature/review-plan/validation_batch_0.prompt.txt",
               "result_channel": "file",
@@ -4388,12 +4401,12 @@
                 "a4ba681281e554b8"
               ],
               "group_indices": [
-                2
+                1
               ],
               "grouped_file": "<run-root>/plans/auth-feature/review-plan/grouped.json",
               "groups_count": 1,
               "inputs": {
-                "grouped_sha256": "ea2fcce591458c49",
+                "grouped_sha256": "416b96e9e9c6fb46",
                 "plan_sha256": "d1adcaf742ee85f3"
               },
               "is_high_priority": true,
@@ -4402,7 +4415,7 @@
               "output_name": "validation_batch_1.json",
               "output_path": "<run-root>/plans/auth-feature/review-plan/validation_batch_1.json",
               "plan_file": "<run-root>/plans/auth-feature.md",
-              "prompt": "<text:sha256:2d8a186a3199:10427>",
+              "prompt": "<text:sha256:9793ce8ae704:10427>",
               "prompt_lines": 264,
               "prompt_path": "<run-root>/plans/auth-feature/review-plan/validation_batch_1.prompt.txt",
               "result_channel": "file",
@@ -4420,13 +4433,13 @@
                 "64ba7f164d362232"
               ],
               "group_indices": [
-                0,
+                2,
                 3
               ],
               "grouped_file": "<run-root>/plans/auth-feature/review-plan/grouped.json",
               "groups_count": 2,
               "inputs": {
-                "grouped_sha256": "ea2fcce591458c49",
+                "grouped_sha256": "416b96e9e9c6fb46",
                 "plan_sha256": "d1adcaf742ee85f3"
               },
               "is_high_priority": false,
@@ -4435,7 +4448,7 @@
               "output_name": "validation_batch_2.json",
               "output_path": "<run-root>/plans/auth-feature/review-plan/validation_batch_2.json",
               "plan_file": "<run-root>/plans/auth-feature.md",
-              "prompt": "<text:sha256:48def0ee136d:11071>",
+              "prompt": "<text:sha256:092d8dd61687:11071>",
               "prompt_lines": 282,
               "prompt_path": "<run-root>/plans/auth-feature/review-plan/validation_batch_2.prompt.txt",
               "result_channel": "file",
@@ -4456,7 +4469,7 @@
           "format_version": 2,
           "grouped_file": "<run-root>/plans/auth-feature/review-plan/grouped.json",
           "inputs": {
-            "grouped_sha256": "ea2fcce591458c49",
+            "grouped_sha256": "416b96e9e9c6fb46",
             "plan_sha256": "d1adcaf742ee85f3"
           },
           "kind": "validation",
@@ -4465,6 +4478,7 @@
           "plan_file": "<run-root>/plans/auth-feature.md",
           "reaggregate_mode": "review-plan",
           "replay_flags": [],
+          "round_id": "<str>",
           "scope": {
             "baseline": {
               "baseline_id": "d7a68d8bb3661369",
@@ -4504,7 +4518,7 @@
               "models": [
                 "cline:openai/stub-model"
               ],
-              "priority_score": 2,
+              "priority_score": 4,
               "suggestions": [
                 {
                   "desc": "<text:sha256:307323ea1d1e:236>",
@@ -4530,7 +4544,7 @@
               "models": [
                 "cline:openai/stub-model"
               ],
-              "priority_score": 2,
+              "priority_score": 3,
               "suggestions": [
                 {
                   "desc": "<text:sha256:0e1782dd1711:242>",
@@ -4607,7 +4621,7 @@
           "invoker": "executor",
           "kind": "validation",
           "phase": "review-tasks",
-          "pin_sha256": "67233a573a4fbb79156602c65175a3e90039b98c650e1ade763e7ca8e507afec",
+          "pin_sha256": "410c244972bd3a95973b59ec74f203ac8b1a8fa268c0c95299cf02d498341608",
           "report_version": 1,
           "runner_versions": {
             "opencode:stub/stub-model": "<str>"
@@ -4754,8 +4768,9 @@
               "1": "12f69caafb22f08323a8bd706e230ae0a5846d663ce3f28a3b939207c0749a30"
             },
             "context_contract": 2,
-            "grouped_sha256": "693e04e813e2ee27",
+            "grouped_sha256": "58cacc635a68389a",
             "model": "opencode:stub/stub-model",
+            "round_id": "<str>",
             "runner": "opencode:stub/stub-model",
             "runners": {
               "0": "opencode:stub/stub-model",
@@ -4786,7 +4801,7 @@
               "grouped_file": "<run-root>/plans/auth-feature/review-tasks/grouped.json",
               "groups_count": 1,
               "inputs": {
-                "grouped_sha256": "693e04e813e2ee27",
+                "grouped_sha256": "58cacc635a68389a",
                 "plan_sha256": "f767e856b63b3cdd",
                 "tasks_sha256": "cc8d69478fa43f4b"
               },
@@ -4820,7 +4835,7 @@
               "grouped_file": "<run-root>/plans/auth-feature/review-tasks/grouped.json",
               "groups_count": 2,
               "inputs": {
-                "grouped_sha256": "693e04e813e2ee27",
+                "grouped_sha256": "58cacc635a68389a",
                 "plan_sha256": "f767e856b63b3cdd",
                 "tasks_sha256": "cc8d69478fa43f4b"
               },
@@ -4851,7 +4866,7 @@
           "format_version": 2,
           "grouped_file": "<run-root>/plans/auth-feature/review-tasks/grouped.json",
           "inputs": {
-            "grouped_sha256": "693e04e813e2ee27",
+            "grouped_sha256": "58cacc635a68389a",
             "plan_sha256": "f767e856b63b3cdd",
             "tasks_sha256": "cc8d69478fa43f4b"
           },
@@ -4861,6 +4876,7 @@
           "plan_file": "<run-root>/plans/auth-feature.md",
           "reaggregate_mode": "review-tasks",
           "replay_flags": [],
+          "round_id": "<str>",
           "scope": {
             "baseline": {
               "baseline_id": "15810c4c16d3c8d3",
@@ -5158,7 +5174,7 @@
     "processed_apply-fixes": {
       "5d4efdfb196e11f2": {
         "details": {
-          "grouped_sha256": "00ddb3e35730b72b",
+          "grouped_sha256": "bb3cc1513fe72848",
           "leg": "executor",
           "prior_changes_id": "src/security.py#22cf58a5",
           "task_id": "apply-fix-batch-2"
@@ -5168,7 +5184,7 @@
       },
       "93c4a25d0e7f6cf6": {
         "details": {
-          "grouped_sha256": "00ddb3e35730b72b",
+          "grouped_sha256": "bb3cc1513fe72848",
           "leg": "executor",
           "prior_changes_id": "src/security.py#b17808f6",
           "task_id": "apply-fix-batch-0"
@@ -5178,7 +5194,7 @@
       },
       "cf093f90d561613c": {
         "details": {
-          "grouped_sha256": "00ddb3e35730b72b",
+          "grouped_sha256": "bb3cc1513fe72848",
           "leg": "executor",
           "prior_changes_id": "src/security.py#b17808f6",
           "task_id": "apply-fix-batch-0"
@@ -5188,7 +5204,7 @@
       },
       "d948c7a933b2e244": {
         "details": {
-          "grouped_sha256": "00ddb3e35730b72b",
+          "grouped_sha256": "bb3cc1513fe72848",
           "leg": "executor",
           "prior_changes_id": "src/security.py#b17808f6",
           "task_id": "apply-fix-batch-0"
@@ -5198,7 +5214,7 @@
       },
       "ed2a0235cc4d9050": {
         "details": {
-          "grouped_sha256": "00ddb3e35730b72b",
+          "grouped_sha256": "bb3cc1513fe72848",
           "leg": "executor",
           "prior_changes_id": "src/auth.py#fd43b6fc",
           "task_id": "apply-fix-batch-1"
@@ -5210,7 +5226,7 @@
     "processed_apply-suggestions": {
       "1558bbe6cea433cf": {
         "details": {
-          "grouped_sha256": "ea2fcce591458c49",
+          "grouped_sha256": "416b96e9e9c6fb46",
           "leg": "executor",
           "prior_changes_id": "step_6#4d10ac91",
           "task_id": "apply-batch-1"
@@ -5220,7 +5236,7 @@
       },
       "64ba7f164d362232": {
         "details": {
-          "grouped_sha256": "ea2fcce591458c49",
+          "grouped_sha256": "416b96e9e9c6fb46",
           "leg": "executor",
           "prior_changes_id": "step_3#a35270ee",
           "task_id": "apply-batch-3"
@@ -5230,7 +5246,7 @@
       },
       "a4ba681281e554b8": {
         "details": {
-          "grouped_sha256": "ea2fcce591458c49",
+          "grouped_sha256": "416b96e9e9c6fb46",
           "leg": "executor",
           "prior_changes_id": "step_1#4ad56b19",
           "task_id": "apply-batch-0"
@@ -5240,7 +5256,7 @@
       },
       "c948ad24b1b8e432": {
         "details": {
-          "grouped_sha256": "ea2fcce591458c49",
+          "grouped_sha256": "416b96e9e9c6fb46",
           "leg": "executor",
           "prior_changes_id": "step_2#5e8e6c98",
           "task_id": "apply-batch-2"
@@ -5252,7 +5268,7 @@
     "processed_apply-task-suggestions": {
       "139bdba80f54ba7d": {
         "details": {
-          "grouped_sha256": "693e04e813e2ee27",
+          "grouped_sha256": "58cacc635a68389a",
           "leg": "executor",
           "prior_changes_id": "section:t002#3f5dc1a6",
           "task_id": "apply-task-batch-1"
@@ -5262,7 +5278,7 @@
       },
       "6779911c6f8b335b": {
         "details": {
-          "grouped_sha256": "693e04e813e2ee27",
+          "grouped_sha256": "58cacc635a68389a",
           "leg": "executor",
           "prior_changes_id": "section:plan_coverage#f6649fb6",
           "task_id": "apply-task-batch-0"
@@ -5272,7 +5288,7 @@
       },
       "ef911087fcf05304": {
         "details": {
-          "grouped_sha256": "693e04e813e2ee27",
+          "grouped_sha256": "58cacc635a68389a",
           "leg": "executor",
           "prior_changes_id": "section:t003#65f886c7",
           "task_id": "apply-task-batch-2"
@@ -5881,13 +5897,6 @@
               ],
               "<list>": 3
             },
-            "completed": "<int>",
-            "failed_task_ids": {
-              "<item-types>": [],
-              "<items>": [],
-              "<list>": 0
-            },
-            "finalized": "<bool>",
             "human_task_strategy": "<null>",
             "in_flight": {
               "<item-types>": [],
@@ -5904,11 +5913,6 @@
               "<list>": 0
             },
             "ok": "<int>",
-            "pending_human_task_ids": {
-              "<item-types>": [],
-              "<items>": [],
-              "<list>": 0
-            },
             "runner_failed_task_ids": {
               "<item-types>": [],
               "<items>": [],
@@ -6001,13 +6005,6 @@
               ],
               "<list>": 4
             },
-            "completed": "<int>",
-            "failed_task_ids": {
-              "<item-types>": [],
-              "<items>": [],
-              "<list>": 0
-            },
-            "finalized": "<bool>",
             "human_task_strategy": "<null>",
             "in_flight": {
               "<item-types>": [],
@@ -6024,11 +6021,6 @@
               "<list>": 0
             },
             "ok": "<int>",
-            "pending_human_task_ids": {
-              "<item-types>": [],
-              "<items>": [],
-              "<list>": 0
-            },
             "runner_failed_task_ids": {
               "<item-types>": [],
               "<items>": [],
@@ -6131,13 +6123,6 @@
               ],
               "<list>": 3
             },
-            "completed": "<int>",
-            "failed_task_ids": {
-              "<item-types>": [],
-              "<items>": [],
-              "<list>": 0
-            },
-            "finalized": "<bool>",
             "human_task_strategy": "<null>",
             "in_flight": {
               "<item-types>": [],
@@ -6154,11 +6139,6 @@
               "<list>": 0
             },
             "ok": "<int>",
-            "pending_human_task_ids": {
-              "<item-types>": [],
-              "<items>": [],
-              "<list>": 0
-            },
             "runner_failed_task_ids": {
               "<item-types>": [],
               "<items>": [],
@@ -6250,6 +6230,7 @@
           "<list>": 1
         },
         "models_failed": {},
+        "models_rejected": {},
         "models_requested": {
           "<item-types>": [
             "<str>"
@@ -6259,6 +6240,7 @@
           ],
           "<list>": 1
         },
+        "models_unchecked": {},
         "phase": "<str>",
         "plan_hash": "<str>",
         "progress": {
@@ -6312,6 +6294,7 @@
           "<list>": 1
         },
         "models_failed": {},
+        "models_rejected": {},
         "models_requested": {
           "<item-types>": [
             "<str>"
@@ -6321,6 +6304,7 @@
           ],
           "<list>": 1
         },
+        "models_unchecked": {},
         "phase": "<str>",
         "progress": {
           "interval_s": "<int>",
@@ -6361,8 +6345,11 @@
             "total": "<int>"
           }
         },
+        "round_id": "<str>",
         "started_at": "<str>",
         "state": "<str>",
+        "total_groups": "<int>",
+        "total_suggestions": "<int>",
         "updated_at": "<str>",
         "validation_counts": {
           "invalid": "<int>",
@@ -6439,13 +6426,6 @@
               ],
               "<list>": 3
             },
-            "completed": "<int>",
-            "failed_task_ids": {
-              "<item-types>": [],
-              "<items>": [],
-              "<list>": 0
-            },
-            "finalized": "<bool>",
             "human_task_strategy": "<null>",
             "in_flight": {
               "<item-types>": [],
@@ -6462,11 +6442,6 @@
               "<list>": 0
             },
             "ok": "<int>",
-            "pending_human_task_ids": {
-              "<item-types>": [],
-              "<items>": [],
-              "<list>": 0
-            },
             "runner_failed_task_ids": {
               "<item-types>": [],
               "<items>": [],
@@ -6551,6 +6526,7 @@
           "<list>": 1
         },
         "models_failed": {},
+        "models_rejected": {},
         "models_requested": {
           "<item-types>": [
             "<str>"
@@ -6560,6 +6536,7 @@
           ],
           "<list>": 1
         },
+        "models_unchecked": {},
         "phase": "<str>",
         "progress": {
           "interval_s": "<int>",
@@ -6600,6 +6577,7 @@
             "total": "<int>"
           }
         },
+        "round_id": "<str>",
         "started_at": "<str>",
         "state": "<str>",
         "total_groups": "<int>",
@@ -6640,6 +6618,7 @@
           "<list>": 1
         },
         "models_failed": {},
+        "models_rejected": {},
         "models_requested": {
           "<item-types>": [
             "<str>"
@@ -6649,6 +6628,7 @@
           ],
           "<list>": 1
         },
+        "models_unchecked": {},
         "phase": "<str>",
         "progress": {
           "interval_s": "<int>",
@@ -6689,6 +6669,7 @@
             "total": "<int>"
           }
         },
+        "round_id": "<str>",
         "started_at": "<str>",
         "state": "<str>",
         "total_groups": "<int>",

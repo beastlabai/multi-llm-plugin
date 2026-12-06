@@ -4,16 +4,16 @@
   "private": true,
   "description": "Pinned coding-agent CLI set for the containerized E2E harness image.",
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.330",
+    "@anthropic-ai/claude-code": "2.1.337",
     "@deepseek-ai/dsh": "0.2.2-rc.5",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@github/copilot": "1.0.114",
-    "@google/gemini-cli": "0.70.0",
-    "@kilocode/cli": "7.8.32",
-    "@moonshot-ai/kimi-code": "2.7.2",
-    "@openai/codex": "0.171.0",
-    "@qwen-code/qwen-code": "0.28.4",
-    "cline": "3.0.75",
+    "@earendil-works/pi-coding-agent": "1.8.0",
+    "@github/copilot": "1.0.121",
+    "@google/gemini-cli": "0.72.0",
+    "@kilocode/cli": "7.8.40",
+    "@moonshot-ai/kimi-code": "2.9.0",
+    "@openai/codex": "0.174.0",
+    "@qwen-code/qwen-code": "0.29.4",
+    "cline": "3.0.76",
     "opencode-ai": "1.19.6"
   }
 }

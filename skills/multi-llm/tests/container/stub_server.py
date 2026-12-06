@@ -1120,6 +1120,18 @@ class Handler(BaseHTTPRequestHandler):
             entry["surface"] = "health"
             return self._send_json({"ok": True})
 
+        # An untyped OpenAI-compatible endpoint matches no serving-engine
+        # fingerprint. Keep these negative probes explicit; other unknown
+        # routes still fail below
+        # (docs/development/release-gates.md#oh-my-pi-backend-detection).
+        if method == "GET" and path in (
+            "/v1/system/info", "/live", "/v1/cluster/auth",
+            "/.well-known/serviceinfo", "/version",
+        ):
+            entry["surface"] = "probe:backend-type"
+            return self._send_json(
+                {"error": {"message": "Not Found", "code": 404}}, status=404)
+
         surface = None
         if method == "POST" and path.endswith("/chat/completions"):
             surface = "chat"

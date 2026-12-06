@@ -45,6 +45,12 @@ The whole-lane wall-clock cap (`MLLM_E2E_MATRIX_TIMEOUT_S`, default 3600) is exp
 
 ## Pin updates and housekeeping
 
+The standalone CLI fetches have connection, total-time and low-speed limits
+plus bounded retries, including their release-channel metadata requests.
+Cursor's CDN and a later Grok fetch stalled during the 2026-12-06 refresh while
+fresh connections downloaded the artifacts successfully. Both build modes retain
+their checksum policy; retries only bound and recover the network transfer.
+
 **`e2e-lock-update` moves what the `@latest` image proves, and names the rest.** The evidence is what a real `MLLM_PIN_MODE=latest` build carries: its version census (`/opt/mllm/lock/cli-versions.installed.json`), the `package-lock.json` that `npm install @latest` resolved and, for rows installed as a plain file, the artifact bytes. `lock_update.py` rewrites the npm layer and the `install: download` rows from those and refuses, by name and with the command, the rows it cannot substantiate (`goose`, whose tarball the image unpacks and discards, and `aider`, whose pin is a `--generate-hashes` requirements file). The image-level pins (base digest, platform, uv) are held by the latest build on purpose and change by hand. The rewrite is verified by rebuilding the pinned image: `npm ci` against the new lockfile, each artifact's sha256 checked before it runs, and `verify_versions.py` with the CLI rows enforced; `lock_update.py verify` then grades the record against that census. A failure after the write prints the exact `git checkout --` that reverts it. `cli-surface.yaml` is deliberately not rewritten: it is a contract, not a pin, and a changed help digest is a deprecation notice to read, so the re-seed command is printed instead. The recipe once passed a `--lock-update` flag to pytest that nothing registers, collected the whole suite and rewrote nothing.
 
 **`runs/` is the raw evidence bundle: ephemeral, gitignored, safe to delete.** Gitignored is not absent, though: anything that copies a working tree ignores `.gitignore` (`codex plugin add` from a local-path marketplace takes the directory as it stands), so an uncapped `runs/` is a distribution problem as well as a disk one; it reached 1.5 GB against 18 MB of tracked files. The lane prunes itself on every row (`harness.prune_runs`, `MLLM_E2E_RUNS_KEEP`); `e2e-prune` is the same sweep on demand and `e2e-clean` removes every bundle. `records/` is untouched by both and local-only apart from the schema and the codex release network-check records.
@@ -63,10 +69,27 @@ addon, so that lookup fails on a read-only root. The loader's executable-directo
 fallback loads those links without writing to the cache or extracting a large binary
 into each tmpfs home. `PI_NATIVES_DIR` and the home link still name the cache root.
 
+oh-my-pi 19.4.5 names its addon `pi_natives.linux-x64.node`, without the earlier
+`-modern` or `-baseline` suffix. The recursive check and executable-directory
+links accept both filename forms. The baseline warm-up remains for releases
+that still select a CPU variant; both calls load the same addon on 19.4.5.
+
 The strict scenarios also answer omp's built-in thinking-capability query, “What is
 17 times 23? Answer with only the number.”, with `391`. Its recorded wire prompt is
 part of the non-overlap corpus. This keeps the auxiliary requests explicit while
 every other unmatched prompt remains a failure.
+
+### oh-my-pi backend detection
+
+oh-my-pi 19.4.5 fingerprints untyped custom providers before inference: it lists
+models, then probes `/v1/system/info`, `/live`, `/v1/cluster/auth`,
+`/.well-known/serviceinfo` and `/version`. The generic OpenAI-compatible stub
+matches no serving engine, so these exact GET routes return 404 and are logged
+as `probe:backend-type`. They are declared in omp's `redirect.yaml` row alongside
+the model catalog and reachability request. Unrelated paths and other methods
+retain the stub's unhandled-route failure; no model-response fallback is added.
+`test_stub_scripted_tool_call.py` tests both the negative fingerprints and that
+boundary.
 
 ### Cline completion protocol
 
