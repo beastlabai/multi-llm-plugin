@@ -609,6 +609,10 @@ def test_the_tool_routes_are_told_to_list_them():
     # Fix round 22: the `markdown` it says to copy lists them.
     assert "the manual tasks it lists included" in line
     assert "Workflow complete." in line
+    # OpenCode racing run 4, phase 06: after implement, with a `command`
+    # naming review-code and a notice listing the manual tasks left, the host
+    # wrote "Workflow complete. Manual tasks left …". The line now says when
+    # the sentence belongs, and that it never does otherwise.
     assert "It says \"Workflow complete.\" only when it is `complete`" in line
     assert "never write those words yourself" in line
     assert "even when a notice lists manual tasks" in line

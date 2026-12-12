@@ -62,10 +62,7 @@ class TestQwenCodeProvider:
         assert "-p" not in argv and "--prompt" not in argv
         assert argv[provider.prompt_argv_index] == self.PROMPT
 
-
-    def test_the_shipped_tool_tier_is_on_every_invocation(self, provider):
-        """§6.5: `--max-tool-calls 0` is a rung BELOW tier 1 and always emitted."""
-        argv = provider.build_command(self.PROMPT, self.MODEL)
+        # §6.5: `--max-tool-calls 0` is a rung BELOW tier 1 and always emitted.
 
         assert argv[argv.index("--max-tool-calls") + 1] == "0"
         # and none of the rungs ABOVE tier 1 ship, because tier 1 answered
@@ -74,16 +71,13 @@ class TestQwenCodeProvider:
         assert "--add-dir" not in argv
         assert "--include-directories" not in argv
 
-    def test_json_output_mode_and_no_chat_recording(self, provider):
-        argv = provider.build_command(self.PROMPT, self.MODEL)
 
         assert argv[argv.index("-o") + 1] == "json"
         assert argv[argv.index("--chat-recording") + 1] == "false"
         assert "--bare" in argv
 
-    def test_model_travels_on_the_m_flag(self, provider):
-        argv = provider.build_command(self.PROMPT, self.MODEL)
         assert argv[argv.index("-m") + 1] == self.MODEL
+
 
     def test_an_effort_suffix_is_not_split_off(self, provider):
         """qwen has NO effort surface, so the suffix stays part of the model id.

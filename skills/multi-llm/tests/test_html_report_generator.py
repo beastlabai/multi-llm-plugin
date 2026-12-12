@@ -766,6 +766,17 @@ Second step details.
         encoded_plan_path = json.dumps(str(sample_plan))
         assert f'"planPath": {encoded_plan_path}' in html
 
+        # HTML contains group data.
+
+        assert "Error Handling" in html
+        assert "Performance" in html
+        assert "Add try-catch block" in html
+        # HTML includes summary statistics.
+        assert '"totalGroups": 2' in html
+        assert '"totalSuggestions": 2' in html
+        assert '"validCount": 1' in html
+        assert '"needsHumanCount": 1' in html
+
     def test_contains_model_metadata(self, sample_groups, sample_plan, tmp_path):
         """HTML contains model metadata with separate provider and model colors."""
         phase_dir = tmp_path / "review-plan"
@@ -789,26 +800,6 @@ Second step details.
         assert claude_code_provider_color in html
         assert cursor_provider_color in html
 
-    def test_contains_group_data(self, sample_groups, sample_plan, tmp_path):
-        """HTML contains group data."""
-        phase_dir = tmp_path / "review-plan"
-        phase_dir.mkdir()
-
-        html = generate_html_report(
-            groups=sample_groups,
-            plan_path=sample_plan,
-            phase_dir=phase_dir,
-            phase_type="review-plan",
-            models=["claude-3-opus"],
-        )
-
-        assert "Error Handling" in html
-        assert "Performance" in html
-        assert "Add try-catch block" in html
-        assert '"totalGroups": 2' in html
-        assert '"totalSuggestions": 2' in html
-        assert '"validCount": 1' in html
-        assert '"needsHumanCount": 1' in html
 
     def test_handles_empty_groups(self, sample_plan, tmp_path):
         """Handles empty groups list."""

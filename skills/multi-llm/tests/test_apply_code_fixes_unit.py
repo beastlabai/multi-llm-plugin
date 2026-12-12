@@ -11,7 +11,6 @@ import copy
 import json
 import sys
 import tempfile
-from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch, mock_open
 
@@ -392,6 +391,7 @@ class TestMergeValidationWithGroups:
         assert merged[1]["validation_status"] == "needs-human-decision"
         assert merged[2]["validation_status"] == "valid"
         assert merged[3]["validation_status"] == "invalid"
+        # Includes validation confidence in merged groups.
         assert merged[0]["validation_confidence"] == 0.95
         assert merged[1]["validation_confidence"] == 0.5
 
@@ -410,12 +410,11 @@ class TestMergeValidationWithGroups:
         assert merged[1].get("validation_error_type") == ERROR_TYPE_TIMEOUT
         assert merged[2].get("validation_error_type") == ERROR_TYPE_PARSING
 
-    def test_copies_recoverable_if_present(self, sample_grouped_issues, sample_validation_with_failures):
-        """Copies recoverable field if present."""
-        merged = merge_validation_with_groups(sample_grouped_issues, sample_validation_with_failures)
+        # Copies recoverable field if present.
 
         assert merged[1].get("validation_recoverable") is True
         assert merged[2].get("validation_recoverable") is True
+
 
     def test_defaults_to_needs_human_decision_for_missing_validation(self):
         """Defaults to needs-human-decision for missing validation."""
@@ -657,7 +656,9 @@ class TestFormatFixForOutput:
         result = format_fix_for_output(group, 0)
 
         assert result["line_range"] == [42, 50]
+        # Includes anchor_text in output.
         assert result["anchor_text"] == "user.name"
+        # Determines appropriate subagent type.
         assert "subagent_type" in result
         assert result["subagent_type"] == "general-purpose"
 
@@ -860,161 +861,7 @@ class TestParseArgs:
             assert args.max_batch_size == 3
 
 
-# --- TestStateTransitions ---
-
-class TestStateTransitions:
-    """Tests for state transitions during orchestrator execution."""
-
-    def test_resume_filters_processed_items(
-        self, sample_plan_file, sample_output_dir, sample_grouped_issues, sample_validation_results
-    ):
-        """Resume mode filters out already-processed items."""
-        # Setup: Create code review data
-        code_review_dir = sample_output_dir / "code-review"
-        (code_review_dir / "grouped.json").write_text(json.dumps(sample_grouped_issues), encoding="utf-8")
-        (code_review_dir / "validation.json").write_text(json.dumps(sample_validation_results), encoding="utf-8")
-
-        # Create state with processed items
-        state_data = {
-            "plan_hash": "test_hash",
-            "phases": {
-                "apply-fixes": {
-                    "processed_items": {
-                        "some_group_id": {
-                            "status": "applied",
-                            "timestamp": datetime.now().isoformat()
-                        }
-                    }
-                }
-            }
-        }
-        (sample_output_dir / "state.json").write_text(json.dumps(state_data), encoding="utf-8")
-
-        # The orchestrator should filter processed items when --resume is used
-        # This is tested implicitly via the main function
-
-    def test_fresh_clears_previous_state(
-        self, sample_plan_file, sample_output_dir, sample_grouped_issues, sample_validation_results
-    ):
-        """Fresh mode clears previous progress."""
-        # Setup: Create code review data
-        code_review_dir = sample_output_dir / "code-review"
-        (code_review_dir / "grouped.json").write_text(json.dumps(sample_grouped_issues), encoding="utf-8")
-        (code_review_dir / "validation.json").write_text(json.dumps(sample_validation_results), encoding="utf-8")
-
-        # Create state with processed items
-        state_data = {
-            "plan_hash": "test_hash",
-            "phases": {
-                "apply-fixes": {
-                    "processed_items": {
-                        "some_group_id": {"status": "applied"}
-                    },
-                    "human_decisions": {
-                        "some_group_id": {"decision": "approved"}
-                    }
-                }
-            }
-        }
-        (sample_output_dir / "state.json").write_text(json.dumps(state_data), encoding="utf-8")
-
         # The --fresh flag should clear these
-
-
-# --- TestBatcherIntegration ---
-
-class TestBatcherIntegration:
-    """Tests for code fix batcher integration (mocked)."""
-
-    def test_single_fix_creates_single_batch(self):
-        """Single fix creates one batch."""
-        fixes = [
-            {
-                "file": "src/main.py",
-                "description": "Fix bug",
-                "importance": "HIGH",
-                "type": "bug",
-                "line_range": [10, 15],
-            }
-        ]
-
-        with patch("utils.code_fix_batcher.batch_code_fixes") as mock_batch:
-            mock_batch.return_value = [
-                CodeFixBatch(
-                    fixes=fixes,
-                    file_key="src/main.py",
-                    batch_type="bug",
-                    subagent_type="general-purpose",
-                )
-            ]
-
-            from utils.code_fix_batcher import batch_code_fixes
-            batches = batch_code_fixes(fixes)
-
-            assert len(batches) == 1
-            assert batches[0].size == 1
-
-    def test_multiple_fixes_batched_by_file(self):
-        """Multiple fixes in same file are batched together."""
-        fixes = [
-            {"file": "src/main.py", "description": "Fix 1", "importance": "MEDIUM"},
-            {"file": "src/main.py", "description": "Fix 2", "importance": "MEDIUM"},
-            {"file": "src/other.py", "description": "Fix 3", "importance": "MEDIUM"},
-        ]
-
-        with patch("utils.code_fix_batcher.batch_code_fixes") as mock_batch:
-            batch1 = CodeFixBatch(
-                fixes=fixes[:2],
-                file_key="src/main.py",
-                batch_type="mixed",
-            )
-            batch2 = CodeFixBatch(
-                fixes=[fixes[2]],
-                file_key="src/other.py",
-                batch_type="mixed",
-            )
-            mock_batch.return_value = [batch1, batch2]
-
-            from utils.code_fix_batcher import batch_code_fixes
-            batches = batch_code_fixes(fixes)
-
-            assert len(batches) == 2
-
-    def test_high_risk_fixes_isolated(self):
-        """HIGH importance fixes are isolated in their own batches."""
-        fixes = [
-            {"file": "src/main.py", "description": "Fix 1", "importance": "HIGH"},
-            {"file": "src/main.py", "description": "Fix 2", "importance": "HIGH"},
-            {"file": "src/main.py", "description": "Fix 3", "importance": "MEDIUM"},
-        ]
-
-        with patch("utils.code_fix_batcher.batch_code_fixes") as mock_batch:
-            # Each HIGH fix gets its own batch
-            batch1 = CodeFixBatch(fixes=[fixes[0]], file_key="src/main.py")
-            batch2 = CodeFixBatch(fixes=[fixes[1]], file_key="src/main.py")
-            batch3 = CodeFixBatch(fixes=[fixes[2]], file_key="src/main.py")
-            mock_batch.return_value = [batch1, batch2, batch3]
-
-            from utils.code_fix_batcher import batch_code_fixes
-            batches = batch_code_fixes(fixes)
-
-            assert len(batches) == 3
-
-    def test_empty_fix_list_returns_empty_batches(self):
-        """Empty fix list returns empty batches."""
-        with patch("utils.code_fix_batcher.batch_code_fixes") as mock_batch:
-            mock_batch.return_value = []
-
-            from utils.code_fix_batcher import batch_code_fixes
-            batches = batch_code_fixes([])
-
-            assert batches == []
-
-    def test_no_batch_mode_creates_individual_batches(self):
-        """When --no-batch is used, each fix gets its own batch."""
-        # This is tested implicitly in the main function
-        # Each fix becomes a separate batch when no_batch=True
-        pass
 
 
 # --- TestValidationFlow ---
@@ -1032,21 +879,16 @@ class TestValidationFlow:
         assert 0 in valid_indices  # Group 0 is valid
         assert 2 in valid_indices  # Group 2 is valid
 
-    def test_invalid_fixes_routed_to_skipped(self, sample_grouped_issues, sample_validation_results):
-        """Invalid fixes are routed to skipped list."""
-        merged = merge_validation_with_groups(sample_grouped_issues, sample_validation_results)
-        valid, needs_human, skipped, report = filter_fixes(merged)
+        # Invalid fixes are routed to skipped list.
 
         skipped_indices = [g.get("group_index") for g in skipped]
         assert 3 in skipped_indices  # Group 3 is invalid
 
-    def test_needs_human_decision_requires_review(self, sample_grouped_issues, sample_validation_results):
-        """Needs-human-decision items go to needs_human list."""
-        merged = merge_validation_with_groups(sample_grouped_issues, sample_validation_results)
-        valid, needs_human, skipped, report = filter_fixes(merged)
+        # Needs-human-decision items go to needs_human list.
 
         needs_human_indices = [g.get("group_index") for g in needs_human]
         assert 1 in needs_human_indices  # Group 1 needs human decision
+
 
     def test_validation_failed_with_recovery(self, sample_grouped_issues, sample_validation_with_failures):
         """Validation failed items with recoverable=True can be auto-approved."""
@@ -1069,39 +911,9 @@ class TestValidationFlow:
 class TestOutputGeneration:
     """Tests for output generation."""
 
-    def test_dry_run_output_format(
-        self, sample_plan_file, sample_output_dir, sample_grouped_issues, sample_validation_results
-    ):
-        """Dry run outputs what would be applied."""
-        # Setup
-        code_review_dir = sample_output_dir / "code-review"
-        (code_review_dir / "grouped.json").write_text(json.dumps(sample_grouped_issues), encoding="utf-8")
-        validation_data = {
-            "groups": sample_validation_results,
-            "metadata": {"schema_version": "2.0", "model": "test"}
-        }
-        (code_review_dir / "validation.json").write_text(json.dumps(validation_data), encoding="utf-8")
 
         # The dry run should print what would be applied without actually applying
 
-    def test_json_output_structure(self, sample_grouped_issues, sample_validation_results):
-        """JSON output has correct structure."""
-        merged = merge_validation_with_groups(sample_grouped_issues, sample_validation_results)
-        valid, needs_human, skipped, report = filter_fixes(merged)
-
-        # The output structure should include:
-        # - plan_file
-        # - prefix
-        # - output_dir
-        # - batches
-        # - to_apply
-        # - needs_human_review
-        # - skipped_count
-        # - summary
-        expected_keys = [
-            "plan_file", "prefix", "output_dir", "batches",
-            "to_apply", "needs_human_review", "skipped_count", "summary"
-        ]
         # This tests the expected structure that main() produces
 
     def test_partial_completion_summary(self, sample_grouped_issues, sample_validation_results):
@@ -1225,80 +1037,9 @@ class TestDeprecationWarnings:
         assert "DEPRECATION WARNING" in captured.err or "deprecated" in captured.err.lower()
 
 
-# --- TestUserSkipFunctionality ---
-
-class TestUserSkipFunctionality:
-    """Tests for user skip functionality via report.md checkboxes."""
-
-    def test_skipped_indices_filter_merged_groups(
-        self, sample_grouped_issues, sample_validation_results
-    ):
-        """User-skipped indices should be filtered from merged groups."""
-        merged = merge_validation_with_groups(sample_grouped_issues, sample_validation_results)
-
-        # Simulate user skipping issues 1 and 3 (1-based indices in report)
-        skipped_indices = {1, 3}
-
-        # Filter out user-skipped issues (group_index + 1 maps to report index)
-        filtered = [
-            g for g in merged
-            if (g.get("group_index", -1) + 1) not in skipped_indices
-        ]
-
-        # Should have 2 remaining (groups 1 and 3 filtered out, so indices 0 and 2 remain)
-        assert len(filtered) == 2
-        remaining_indices = [g["group_index"] for g in filtered]
-        assert 0 not in skipped_indices  # Group 0 -> index 1, should NOT be skipped (wait, index 1 IS skipped)
-        # Actually: group_index 0 -> report index 1, which IS in skipped_indices
-        # So filtered should have indices 1 and 3 (report indices 2 and 4)
-        # Let me recalculate:
-        # merged has group_index 0, 1, 2, 3
-        # report indices are 1, 2, 3, 4
-        # skipped_indices = {1, 3} means report indices 1 and 3
-        # So filter out: group_index 0 (report 1), group_index 2 (report 3)
-        # Remaining: group_index 1, 3
-        assert len(filtered) == 2
-        assert all(g["group_index"] in [1, 3] for g in filtered)
-
-    def test_empty_skipped_indices_filters_nothing(
-        self, sample_grouped_issues, sample_validation_results
-    ):
-        """Empty skipped indices should not filter any groups."""
-        merged = merge_validation_with_groups(sample_grouped_issues, sample_validation_results)
-
-        skipped_indices = set()  # No skips
-
-        filtered = [
-            g for g in merged
-            if (g.get("group_index", -1) + 1) not in skipped_indices
-        ]
-
-        assert len(filtered) == len(merged)
-
-    def test_all_skipped_results_in_empty_list(
-        self, sample_grouped_issues, sample_validation_results
-    ):
-        """Skipping all issues should result in empty list."""
-        merged = merge_validation_with_groups(sample_grouped_issues, sample_validation_results)
-
-        # Skip all (report indices 1, 2, 3, 4)
-        skipped_indices = {1, 2, 3, 4}
-
-        filtered = [
-            g for g in merged
-            if (g.get("group_index", -1) + 1) not in skipped_indices
-        ]
-
-        assert len(filtered) == 0
-
-
 class TestReportParserIntegration:
     """Tests for integration with report_parser module."""
 
-    def test_parse_skipped_issues_import(self):
-        """Verify parse_skipped_issues can be imported."""
-        from utils.report_parser import parse_skipped_issues
-        assert callable(parse_skipped_issues)
 
     def test_parse_skipped_issues_from_report(self, temp_dir):
         """Test parsing skipped issues from a code review report."""

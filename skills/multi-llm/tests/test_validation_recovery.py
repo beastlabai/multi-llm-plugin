@@ -19,51 +19,22 @@ from utils.validation import (
 
 
 class TestErrorTypeConstants:
-    """Tests for error type constants and RECOVERABLE_ERROR_TYPES."""
+    """Serialized error names and the exact immutable recovery allowlist."""
 
-    def test_error_type_parsing_exists(self):
-        """ERROR_TYPE_PARSING constant exists with expected value."""
-        assert ERROR_TYPE_PARSING == "parsing_error"
+    def test_error_type_names(self):
+        assert (
+            ERROR_TYPE_PARSING, ERROR_TYPE_TIMEOUT, ERROR_TYPE_RATE_LIMITED,
+            ERROR_TYPE_AMBIGUOUS, ERROR_TYPE_MODEL_FAILURE, ERROR_TYPE_UNKNOWN,
+        ) == (
+            "parsing_error", "timeout", "rate_limited",
+            "real_ambiguity", "model_failure", "unknown",
+        )
 
-    def test_error_type_timeout_exists(self):
-        """ERROR_TYPE_TIMEOUT constant exists with expected value."""
-        assert ERROR_TYPE_TIMEOUT == "timeout"
-
-    def test_error_type_rate_limited_exists(self):
-        """ERROR_TYPE_RATE_LIMITED constant exists with expected value."""
-        assert ERROR_TYPE_RATE_LIMITED == "rate_limited"
-
-    def test_error_type_ambiguous_exists(self):
-        """ERROR_TYPE_AMBIGUOUS constant exists with expected value."""
-        assert ERROR_TYPE_AMBIGUOUS == "real_ambiguity"
-
-    def test_error_type_model_failure_exists(self):
-        """ERROR_TYPE_MODEL_FAILURE constant exists with expected value."""
-        assert ERROR_TYPE_MODEL_FAILURE == "model_failure"
-
-    def test_error_type_unknown_exists(self):
-        """ERROR_TYPE_UNKNOWN constant exists with expected value."""
-        assert ERROR_TYPE_UNKNOWN == "unknown"
-
-    def test_recoverable_error_types_contains_parsing(self):
-        """RECOVERABLE_ERROR_TYPES contains parsing_error."""
-        assert ERROR_TYPE_PARSING in RECOVERABLE_ERROR_TYPES
-
-    def test_recoverable_error_types_contains_timeout(self):
-        """RECOVERABLE_ERROR_TYPES contains timeout."""
-        assert ERROR_TYPE_TIMEOUT in RECOVERABLE_ERROR_TYPES
-
-    def test_recoverable_error_types_contains_rate_limited(self):
-        """RECOVERABLE_ERROR_TYPES contains rate_limited."""
-        assert ERROR_TYPE_RATE_LIMITED in RECOVERABLE_ERROR_TYPES
-
-    def test_recoverable_error_types_is_frozenset(self):
-        """RECOVERABLE_ERROR_TYPES is a frozenset (immutable)."""
+    def test_recoverable_error_types(self):
         assert isinstance(RECOVERABLE_ERROR_TYPES, frozenset)
-
-    def test_recoverable_error_types_exactly_three(self):
-        """RECOVERABLE_ERROR_TYPES contains exactly three error types."""
-        assert len(RECOVERABLE_ERROR_TYPES) == 3
+        assert RECOVERABLE_ERROR_TYPES == {
+            ERROR_TYPE_PARSING, ERROR_TYPE_TIMEOUT, ERROR_TYPE_RATE_LIMITED,
+        }
 
 
 class TestSaveValidationResults:
@@ -429,31 +400,3 @@ class TestLoadValidationResults:
             results = load_validation_results(output_path)
 
             assert results[0]["error_type"] == ERROR_TYPE_AMBIGUOUS
-
-
-class TestRecoverableErrorTypes:
-    """Tests for RECOVERABLE_ERROR_TYPES membership."""
-
-    def test_parsing_error_is_recoverable(self):
-        """parsing_error is recoverable."""
-        assert ERROR_TYPE_PARSING in RECOVERABLE_ERROR_TYPES
-
-    def test_timeout_is_recoverable(self):
-        """timeout is recoverable."""
-        assert ERROR_TYPE_TIMEOUT in RECOVERABLE_ERROR_TYPES
-
-    def test_rate_limited_is_recoverable(self):
-        """rate_limited is recoverable."""
-        assert ERROR_TYPE_RATE_LIMITED in RECOVERABLE_ERROR_TYPES
-
-    def test_model_failure_is_not_recoverable(self):
-        """model_failure is NOT recoverable."""
-        assert ERROR_TYPE_MODEL_FAILURE not in RECOVERABLE_ERROR_TYPES
-
-    def test_real_ambiguity_is_not_recoverable(self):
-        """real_ambiguity is NOT recoverable."""
-        assert ERROR_TYPE_AMBIGUOUS not in RECOVERABLE_ERROR_TYPES
-
-    def test_unknown_is_not_recoverable(self):
-        """unknown is NOT recoverable."""
-        assert ERROR_TYPE_UNKNOWN not in RECOVERABLE_ERROR_TYPES

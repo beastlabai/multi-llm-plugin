@@ -760,6 +760,7 @@ class TestGenerateConsolidatedReport:
         path = generate_consolidated_report([cg], groups, str(tmp_path), "my-feature")
         content = Path(path).read_text(encoding="utf-8")
         assert "## CG1 [abc123def456]: Test Group" in content
+        # Report header contains consolidation statistics.
         assert "# Consolidated Plan Review Report: my-feature" in content
         assert "Consolidation:" in content
 
@@ -770,6 +771,7 @@ class TestGenerateConsolidatedReport:
         path = generate_consolidated_report([cg], groups, str(tmp_path), "prefix")
         content = Path(path).read_text(encoding="utf-8")
         assert "- [ ] Skip this group" in content
+        # Report includes valid/invalid/needs-human checkboxes.
         assert "- [ ] Mark valid" in content
         assert "- [ ] Mark invalid" in content
         assert "- [ ] Needs human attention" in content

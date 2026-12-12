@@ -1052,6 +1052,7 @@ Same description.
 """, [
             {"title": "First", "desc": "Same description."}
         ])
+        # Whitespace-only changes are not flagged as edits.
         assert result == {}
 
 

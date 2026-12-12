@@ -189,6 +189,7 @@ class TestFilterItems:
         assert valid[0]["group_index"] == 1
         assert len(needs_human) == 0
         assert len(skipped) == 0
+        # Test that _importance is added to each group.
         assert valid[0]["_importance"] == "HIGH"
 
     def test_filter_invalid_items(self, invalid_group):

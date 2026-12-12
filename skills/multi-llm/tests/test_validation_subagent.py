@@ -143,17 +143,24 @@ class TestBuildValidationSubagentPrompt:
         )
         assert "Implementation Plan" in prompt
         assert "REST API with user authentication" in prompt
+        # Prompt includes 'valid' as a status option.
         assert '"valid"' in prompt or "'valid'" in prompt
+        # Prompt includes 'invalid' as a status option.
         assert '"invalid"' in prompt or "'invalid'" in prompt
+        # Prompt includes 'needs-human-decision' as a status option.
         assert "needs-human-decision" in prompt
+        # Prompt includes JSON output format instructions.
         assert "group_index" in prompt
         assert "status" in prompt
         assert "reason" in prompt
         assert "confidence" in prompt
+        # Prompt includes schema version in output format.
         assert "schema_version" in prompt
         assert "2.1" in prompt  # v2.1 includes group_id support
+        # Prompt includes metadata section in output format.
         assert "metadata" in prompt
         assert "timestamp" in prompt
+        # Function returns a string.
         assert isinstance(prompt, str)
         assert len(prompt) > 0
 
@@ -194,12 +201,36 @@ class TestPrepareValidationTask:
             output_path="/tmp/validation.json"
         )
         assert isinstance(result, dict)
+        # Result contains 'prompt' key.
         assert "prompt" in result
         assert isinstance(result["prompt"], str)
         assert len(result["prompt"]) > 0
+        # Result contains 'groups_count' key with correct count.
         assert "groups_count" in result
         assert result["groups_count"] == len(sample_groups)
+        # Default model is 'auto'.
         assert result["model_hint"] == "auto"
+
+        # Result contains 'suggestions_json' key.
+        assert "suggestions_json" in result
+        assert isinstance(result["suggestions_json"], str)
+        # Should be valid JSON
+        parsed = json.loads(result["suggestions_json"])
+        assert isinstance(parsed, list)
+
+        # Extracts suggestion details into suggestions_json.
+        parsed = json.loads(result["suggestions_json"])
+
+        # Should have same number of items as groups
+        assert len(parsed) == len(sample_groups)
+
+        # Check first group
+        assert parsed[0]["index"] == 0
+        assert parsed[0]["theme"] == "Error Handling"
+        assert parsed[0]["category"] == "reliability"
+        assert parsed[0]["models"] == ["model-a", "model-b"]
+        assert len(parsed[0]["suggestions"]) == 1
+        assert parsed[0]["suggestions"][0]["title"] == "Add error handling"
 
 
     def test_contains_output_path_key(self, sample_groups, sample_context):
@@ -213,19 +244,6 @@ class TestPrepareValidationTask:
         assert "output_path" in result
         assert result["output_path"] == output_path
 
-
-    def test_contains_suggestions_json_key(self, sample_groups, sample_context):
-        """Result contains 'suggestions_json' key."""
-        result = prepare_validation_task(
-            groups=sample_groups,
-            context=sample_context,
-            output_path="/tmp/validation.json"
-        )
-        assert "suggestions_json" in result
-        assert isinstance(result["suggestions_json"], str)
-        # Should be valid JSON
-        parsed = json.loads(result["suggestions_json"])
-        assert isinstance(parsed, list)
 
     def test_contains_model_hint_key(self, sample_groups, sample_context):
         """Result contains 'model_hint' key."""
@@ -250,25 +268,6 @@ class TestPrepareValidationTask:
         parsed = json.loads(result["suggestions_json"])
         assert parsed == []
 
-    def test_extracts_suggestion_details(self, sample_groups, sample_context):
-        """Extracts suggestion details into suggestions_json."""
-        result = prepare_validation_task(
-            groups=sample_groups,
-            context=sample_context,
-            output_path="/tmp/validation.json"
-        )
-        parsed = json.loads(result["suggestions_json"])
-
-        # Should have same number of items as groups
-        assert len(parsed) == len(sample_groups)
-
-        # Check first group
-        assert parsed[0]["index"] == 0
-        assert parsed[0]["theme"] == "Error Handling"
-        assert parsed[0]["category"] == "reliability"
-        assert parsed[0]["models"] == ["model-a", "model-b"]
-        assert len(parsed[0]["suggestions"]) == 1
-        assert parsed[0]["suggestions"][0]["title"] == "Add error handling"
 
     def test_truncates_long_context(self, sample_groups):
         """Truncates context longer than 30000 characters."""
@@ -321,13 +320,7 @@ class TestIntegrationWithExistingFunctions:
         parsed = json.loads(result["suggestions_json"])
         assert isinstance(parsed, list)
 
-    def test_prompt_includes_all_required_instructions(self, sample_groups, sample_context):
-        """Prompt includes all required instructions for the subagent."""
-        result = prepare_validation_task(
-            groups=sample_groups,
-            context=sample_context,
-            output_path="/tmp/validation.json"
-        )
+        # Prompt includes all required instructions for the subagent.
         prompt = result["prompt"]
 
         # Should include task instructions
@@ -341,6 +334,7 @@ class TestIntegrationWithExistingFunctions:
         assert "valid" in prompt
         assert "invalid" in prompt
         assert "needs-human-decision" in prompt
+
 
     def test_empty_groups_produces_empty_validation_input(self, sample_context):
         """Empty groups list produces empty validation input."""

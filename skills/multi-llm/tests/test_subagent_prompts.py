@@ -561,8 +561,23 @@ class TestEmbeddedContextAndReply:
         assert "never for a claim you could have checked but did not look at" in prompt
         # Capability-neutral: still correct for a runner that cannot read.
         assert "If\nyou cannot read the repository, judge from the records" in prompt
+        # The reply contract explicitly names `group_index` as the value to
+        # echo back, rather than leaving the subagent to guess which of the
+        # request record's fields the reply's `group_index` refers to.
+        #
+        # The request record itself carries the group's position under that same
+        # `group_index` key in production (`build_validation_batch_records`,
+        # tested via `prepare_batched_validation_tasks` in
+        # test_validation_group_id.py) — this generator treats records as
+        # opaque, so that key rename is verified at the producer, not here.
         assert "echo that group's" in prompt
         assert "`group_index` value back into its result" in prompt
+
+        # The second block is opt-in: with no secondary excerpt the text is
+        # byte-identical to the single-context prompt every other phase sends.
+        assert prompt.count("## Context (") == 1
+        # No stray blank line where the second block would have gone.
+        assert f"{PLAN_EXCERPT}\n\n## Suggestion groups to validate" in prompt
 
     def test_validation_judges_a_plan_omission_against_the_plan_not_the_tree(self):
         """"The plan does not specify X" is a claim about the plan text, so a
@@ -580,6 +595,9 @@ class TestEmbeddedContextAndReply:
         prompt = _unwrapped(build_validation_prompt(
             plan_excerpt=PLAN_EXCERPT, suggestion_records=SUGGESTION_RECORDS
         ))
+        # The new rule narrows the old one, it does not replace it: a claim
+        # about existing code (a name, a line, current behaviour) is still checked
+        # by reading the repository.
         assert "A claim that the plan or the tasks omit something" in prompt
         assert (
             "is judged against the plan or tasks text above, not against the "
@@ -614,15 +632,6 @@ class TestEmbeddedContextAndReply:
         assert prompt.index(PLAN_EXCERPT) < prompt.index(TASKS_EXCERPT)
         assert prompt.index(TASKS_EXCERPT) < prompt.index("aaaa000000000000")
 
-    def test_one_context_renders_exactly_the_prompt_it_always_did(self):
-        """The second block is opt-in: with no secondary excerpt the text is
-        byte-identical to the single-context prompt every other phase sends."""
-        prompt = build_validation_prompt(
-            plan_excerpt=PLAN_EXCERPT, suggestion_records=SUGGESTION_RECORDS
-        )
-        assert prompt.count("## Context (") == 1
-        # No stray blank line where the second block would have gone.
-        assert f"{PLAN_EXCERPT}\n\n## Suggestion groups to validate" in prompt
 
     def test_a_second_context_without_a_label_is_refused(self):
         """An unlabelled `## Context ()` block is the ambiguity two sections
@@ -727,14 +736,16 @@ class TestEmbeddedContextAndReply:
     def test_judge_prompt_verdicts_are_matched_by_id_not_position(self):
         prompt = build_human_decision_judge_prompt(JUDGE_ITEMS)
         assert "never by position" in prompt
+        # A plan-suggestion item (no file) never renders a null/empty `file`
+        # key — the note's presence is keyed on the field actually being
+        # there, not on a placeholder.
         assert '"file"' not in prompt
         assert '"line_range"' not in prompt
 
-    def test_judge_prompt_has_no_read_the_file_note_without_a_file(self):
-        """JUDGE_ITEMS names no file (a plan-suggestion item) -> no note, and
-        the golden fixture stays byte-identical."""
-        prompt = build_human_decision_judge_prompt(JUDGE_ITEMS)
+        # JUDGE_ITEMS names no file (a plan-suggestion item) -> no note, and
+        # the golden fixture stays byte-identical.
         assert "you may read" not in prompt.lower()
+
 
     def test_judge_prompt_embeds_file_and_line_range_and_permits_reading_it(self):
         """F9: a code-fix item (carrying file/line_range) gets both embedded

@@ -67,6 +67,17 @@ class TestVibeProvider:
         assert argv[-2:] == ["-p", self.PROMPT]
         assert provider.prompt_argv_index == -1
 
+        # Both are verbatim in the pinned argv table, never placeholders.
+        #
+        # `--max-price` is the roster's only USD cap but is checked BETWEEN turns —
+        # a single completion under a 0.0000001 cap ran to completion with the full
+        # answer — so `--max-turns` is the bound that actually stops a runaway.
+        # 2.26.1 still runs that completion to its end, then reports the run
+        # `Stopped: price_limit` and exits 3 (the `price-limit` fixture row).
+
+        assert argv[argv.index("--max-price") + 1] == vibe_module.MAX_PRICE_USD
+        assert argv[argv.index("--max-turns") + 1] == vibe_module.MAX_TURNS
+
     def test_the_model_never_reaches_argv(self, provider):
         """vibe has no `--model` flag; the alias rides VIBE_ACTIVE_MODEL."""
         argv = provider.build_command(self.PROMPT, self.MODEL)
@@ -99,19 +110,6 @@ class TestVibeProvider:
         assert provider.get_env(self.MODEL)["VIBE_DEFAULT_AGENT"] == agent
         assert not {"--auto-approve", "--yolo", "--trust"}.intersection(argv)
 
-    def test_the_spend_and_turn_caps_are_policy_constants(self, provider):
-        """Both are verbatim in the pinned argv table, never placeholders.
-
-        `--max-price` is the roster's only USD cap but is checked BETWEEN turns —
-        a single completion under a 0.0000001 cap ran to completion with the full
-        answer — so `--max-turns` is the bound that actually stops a runaway.
-        2.26.1 still runs that completion to its end, then reports the run
-        `Stopped: price_limit` and exits 3 (the `price-limit` fixture row).
-        """
-        argv = provider.build_command(self.PROMPT, self.MODEL)
-
-        assert argv[argv.index("--max-price") + 1] == vibe_module.MAX_PRICE_USD
-        assert argv[argv.index("--max-turns") + 1] == vibe_module.MAX_TURNS
 
     def test_timeout_none_renders_byte_identical_argv(self, provider):
         """§1's guard: no default seconds value sneaks in.

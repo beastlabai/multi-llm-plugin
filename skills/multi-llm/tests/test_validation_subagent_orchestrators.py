@@ -402,12 +402,7 @@ class TestValidationTaskJsonFormat:
         parsed = json.loads(json_str)
         assert parsed == result
 
-    def test_validation_task_prompt_is_string(self):
-        """validation_task prompt is a non-empty string."""
-        from utils.validation import prepare_validation_task
-
-        groups = [{"theme": "Test", "category": "test", "models": [], "suggestions": []}]
-        result = prepare_validation_task(groups, "context", "/tmp/out.json")
+        # validation_task prompt is a non-empty string.
 
         assert isinstance(result["prompt"], str)
         assert len(result["prompt"]) > 0

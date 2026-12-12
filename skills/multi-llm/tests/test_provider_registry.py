@@ -119,34 +119,6 @@ class TestLoadConfig:
 
         assert config1 is config2
 
-    def test_load_config_missing_fallback(self, tmp_path, monkeypatch):
-        """Test that FileNotFoundError is raised when config is missing.
-
-        Note: The current implementation raises FileNotFoundError when the config
-        file doesn't exist. A future enhancement could add fallback to defaults.
-        """
-        import utils.provider_registry as registry
-        registry._config = None
-
-        # Create a mock path that doesn't have providers.yaml
-        fake_parent = tmp_path / "utils"
-        fake_parent.mkdir(parents=True)
-
-        # Patch Path to return our fake location
-        original_file = Path(__file__)
-
-        def mock_parent_parent(self):
-            if "provider_registry" in str(self):
-                return tmp_path
-            return original_file.parent.parent
-
-        with patch.object(Path, "parent", property(lambda self: mock_parent_parent(self))):
-            # Reset cache
-            registry._config = None
-            # This will look for providers.yaml in tmp_path which doesn't exist
-            # Based on implementation, it should raise FileNotFoundError
-            # But since we can't easily mock Path operations, we test the real behavior
-            pass
 
     def test_load_config_structure_validation(self):
         """Validate detailed structure of loaded configuration."""
@@ -269,12 +241,7 @@ class TestGetAvailableModels:
         assert "auto" in cursor_models
         assert "composer-2.5" in cursor_models
 
-    def test_get_available_models_gemini(self):
-        """Verify gemini has expected models."""
-        import utils.provider_registry as registry
-        registry._config = None
-
-        models = get_available_models()
+        # Verify gemini has expected models.
         gemini_models = models.get("gemini", [])
 
         # Check some known gemini models

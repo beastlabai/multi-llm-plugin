@@ -489,17 +489,15 @@ class TestGateCProjectConfigIsolation:
         # what closes it.
         assert env[oc.PROJECT_CONFIG_ENV] == "1"
 
-    def test_the_run_env_closes_the_home_opencode_layer(self, provider, user_xdg):
-        """MEASURED on 1.18.34 (scratch HOME, egress closed): `~/.opencode/` is
-        a config directory opencode loads from its own `Global.Path.home` —
-        `opencode.json[c]`, agents, commands — and neither the XDG redirect
-        nor the project switch reaches it: a provider and an agent declared
-        there showed up in a hermetic `debug config`. `OPENCODE_TEST_HOME`
-        moves that home alone; `HOME`, `auth.json` and the caches stay put."""
-        with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
-            env = _child_env(provider, "opencode/sonnet", PROFILE_AGENT_READONLY)
+        # MEASURED on 1.18.34 (scratch HOME, egress closed): `~/.opencode/` is
+        # a config directory opencode loads from its own `Global.Path.home` —
+        # `opencode.json[c]`, agents, commands — and neither the XDG redirect
+        # nor the project switch reaches it: a provider and an agent declared
+        # there showed up in a hermetic `debug config`. `OPENCODE_TEST_HOME`
+        # moves that home alone; `HOME`, `auth.json` and the caches stay put.
         assert env["OPENCODE_TEST_HOME"] == env["XDG_CONFIG_HOME"]
         assert env.get("HOME") == os.environ.get("HOME")
+
 
     def test_the_capture_pair_re_measures_the_home_layer_on_every_bump(
         self, provider, user_xdg

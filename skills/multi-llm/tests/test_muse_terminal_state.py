@@ -93,6 +93,16 @@ class TestAFailedRunIsNeverAnAnswer:
         assert parsed["data"] is None
         assert TERMINAL_REASON in parsed["error"]
 
+        # ``raw: None`` would silently demote this to rung 4.
+        #
+        # The executor chooses rung 5 over rung 4 by asking whether the adapter
+        # recovered any text at all, and it asks ``parsed["raw"]``. muse's failing
+        # branch returns the whole stream, which is what keeps a failed run that
+        # DID produce output distinguishable from one that produced none.
+
+        assert parsed["raw"] == stdout
+        assert parsed["raw"].strip(), "an empty `raw` is rung 4, not rung 5"
+
     def test_the_fragment_really_does_still_parse(self):
         """Otherwise this row would prove nothing.
 
@@ -135,20 +145,6 @@ class TestAFailedRunIsNeverAnAnswer:
         assert excinfo.value.status == executor.STATUS_UNPARSEABLE
         assert TERMINAL_REASON in excinfo.value.message
 
-    def test_the_failing_branch_keeps_raw_so_the_rung_split_can_read_it(self):
-        """``raw: None`` would silently demote this to rung 4.
-
-        The executor chooses rung 5 over rung 4 by asking whether the adapter
-        recovered any text at all, and it asks ``parsed["raw"]``. muse's failing
-        branch returns the whole stream, which is what keeps a failed run that
-        DID produce output distinguishable from one that produced none.
-        """
-        stdout, stderr = _capture("truncated-json-answer")
-
-        parsed = MuseProvider().parse_output(stdout, stderr)
-
-        assert parsed["raw"] == stdout
-        assert parsed["raw"].strip(), "an empty `raw` is rung 4, not rung 5"
 
     def test_every_failure_row_in_the_set_keeps_its_stream_on_raw(self):
         """The same property across the whole committed set, not one row.

@@ -32,18 +32,6 @@ class TestImportanceOrder:
         """IMPORTANCE_ORDER has correct order from highest to lowest."""
         assert IMPORTANCE_ORDER == ["HIGH", "MEDIUM", "LOW"]
 
-    def test_high_is_first(self):
-        """HIGH is the first (highest) importance level."""
-        assert IMPORTANCE_ORDER[0] == "HIGH"
-
-    def test_low_is_last(self):
-        """LOW is the last (lowest) importance level."""
-        assert IMPORTANCE_ORDER[-1] == "LOW"
-
-    def test_medium_is_middle(self):
-        """MEDIUM is in the middle."""
-        assert IMPORTANCE_ORDER[1] == "MEDIUM"
-
 
 class TestGetHighestImportance:
     """Tests for the get_highest_importance function."""

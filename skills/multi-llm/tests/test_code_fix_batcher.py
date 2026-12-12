@@ -59,8 +59,11 @@ class TestCodeFixBatch:
         assert batch.batch_type == "mixed"
         assert batch.subagent_type == "general-purpose"
         assert batch.total_chars == 0
+        # Test size property with empty fixes list.
         assert batch.size == 0
+        # Test is_full when batch is empty.
         assert batch.is_full is False
+        # Test priority_score with no fixes.
         assert batch.priority_score == 0.0
 
     def test_initialization_with_values(self):
@@ -652,8 +655,10 @@ class TestFormatFixBatchPrompt:
 
         prompt = format_fix_batch_prompt(batch, "plans/feature.md")
         assert "git diff HEAD~1" in prompt
+        # Single fix format includes {prior_changes_context} placeholder.
         assert "{prior_changes_context}" in prompt
         assert "## Changes Applied in Prior Batches" in prompt
+        # F3: no output_dir -> no section, exactly like before this fix.
         assert "## Implementation record" not in prompt
 
     def test_custom_base_ref(self):

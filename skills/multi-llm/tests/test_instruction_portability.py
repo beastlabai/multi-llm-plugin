@@ -498,12 +498,11 @@ class TestPlaceholderManifest:
             f"(add one, with its expected placeholder counts): {sorted(missing)}"
         )
 
-    def test_manifest_has_no_stale_rows(self):
-        on_disk = {_rel(p) for p in _scanned_files()}
         stale = set(PLACEHOLDER_MANIFEST) - on_disk
         assert not stale, (
             f"PLACEHOLDER_MANIFEST names files that no longer exist: {sorted(stale)}"
         )
+
 
     @pytest.mark.parametrize("rel", sorted(PLACEHOLDER_MANIFEST))
     def test_placeholder_counts_match_manifest(self, rel):
@@ -3157,6 +3156,8 @@ class TestLayerTwoPollLoop:
             f"nothing; sentence: {sentence}"
         )
         assert "milliseconds here" in sentence, sentence
+        # The four cores' launch pointer resolves to the `native` sentence,
+        # rendered from `NATIVE_LAUNCH_TIMEOUT_MS`, so the number is never typed.
         assert (f"give that launch call a timeout of its own, the longest the "
                 f"parameter takes: {caps.NATIVE_LAUNCH_TIMEOUT_MS} here, in "
                 "milliseconds") in sentence, sentence

@@ -264,20 +264,19 @@ class TestMuseProvider:
             "--model", "muse-spark-1.2",
             "Analyze this",
         ]
+        # --disable-approval is mandatory: an approval prompt hangs headless runs.
         assert "--disable-approval" in cmd
 
-
-    def test_muse_build_command_disables_sandbox(self, provider):
-        """D6: muse's shell sandbox is bubblewrap, which a stock Ubuntu 24.04
-        cannot start, so every sandboxed write died on `bwrap: loopback`.
-        `--disable-sandbox` turns it off; `--yolo` would also grant workspace
-        trust, which stays the user's own store."""
-        cmd = provider.build_command("Analyze this", "muse-spark-1.2")
+        # D6: muse's shell sandbox is bubblewrap, which a stock Ubuntu 24.04
+        # cannot start, so every sandboxed write died on `bwrap: loopback`.
+        # `--disable-sandbox` turns it off; `--yolo` would also grant workspace
+        # trust, which stays the user's own store.
 
         assert "--disable-sandbox" in cmd
         assert cmd.index("--disable-sandbox") == cmd.index("--disable-approval") + 1
         assert "--yolo" not in cmd
         assert "--trust-workspace" not in cmd
+
 
     def test_muse_build_command_effort_suffix(self, provider):
         """A whitelisted :effort suffix becomes --reasoning-effort."""

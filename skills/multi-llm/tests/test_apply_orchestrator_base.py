@@ -1013,6 +1013,9 @@ class TestEdgeCaseMatrix:
 
         orch = MockApplyOrchestrator(args)
         exit_code = orch.run()
+        # Edge case #3: All items filtered out -> early exit path.
+        # Edge case #14: HTML selections file missing -> falls back gracefully.
+        # Edge case #15: C-level consolidated decisions file missing -> skipped.
         assert exit_code == 0
         # No crash; parse_user_edits, parse_skips, parse_overrides all return empty
 
@@ -3233,20 +3236,7 @@ class TestStateTransitionParity:
 
         assert orch.state.state["schema_version"] == "2.0"
 
-    @pytest.mark.parametrize("config_name", [
-        "apply-suggestions",
-        "apply-fixes",
-        "apply-task-suggestions",
-    ])
-    def test_state_file_stored_in_plan_directory(self, tmp_path, config_name):
-        """State file is stored in plan's output directory for all orchestrators."""
-        config = self.ORCHESTRATOR_CONFIGS[config_name]
-        plan_path = self._setup_plan_for_config(tmp_path, config)
-
-        OrchClass = self._make_orchestrator_class(config)
-        args = _make_args(plan_file=str(plan_path))
-        orch = OrchClass(args)
-        orch.run()
+        # State file is stored in plan's output directory for all orchestrators.
 
         state_file = orch.state.state_file
         # State file should be inside the plan's output directory
@@ -3254,6 +3244,7 @@ class TestStateTransitionParity:
         assert str(state_file).startswith(str(plan_dir)), (
             f"State file {state_file} should be under {plan_dir}"
         )
+
 
     def test_state_human_decision_field_structure(self, tmp_path):
         """Human decisions have correct field structure."""
@@ -4380,34 +4371,7 @@ class TestExitCodeAndPromptParity:
         assert output["phase"] == config["phase_name"]
         assert output["item_count"] == len(groups)
 
-    @pytest.mark.parametrize("config_name", ALL_CONFIG_NAMES)
-    def test_p1_confirmation_prompt_message_content(
-        self, tmp_path, capsys, config_name
-    ):
-        """P-1: Confirmation message mentions user_selections.json, --no-confirm, --yes."""
-        config = self.ORCHESTRATOR_CONFIGS[config_name]
-        plan_path = self._setup_plan_for_config(tmp_path, config)
-        groups = self._sample_groups()
-        validation = self._sample_validation()
-
-        OrchClass = self._make_orchestrator_class(config, groups, validation)
-        args = _make_args(
-            plan_file=str(plan_path),
-            no_confirm=False,
-            yes=False,
-            force=False,
-            approve_all=False,
-            skip_all_human=False,
-            approve_all_low=False,
-            approve_importance=None,
-            dry_run=False,
-        )
-        orch = OrchClass(args)
-
-        with pytest.raises(SystemExit):
-            orch.run()
-
-        captured = capsys.readouterr()
+        # P-1: Confirmation message mentions user_selections.json, --no-confirm, --yes.
         output = json.loads(captured.out)
         msg = output["message"]
 
@@ -4415,6 +4379,10 @@ class TestExitCodeAndPromptParity:
         assert "user_selections.json" in msg
         assert "--no-confirm" in msg
         assert "--yes" in msg
+
+        # P-1: stderr output mentions 'No user preferences detected'.
+        assert "No user preferences detected" in captured.err
+
 
     def test_p1_confirmation_prompt_text_identical_across_orchestrators(self, tmp_path, capsys):
         """P-1: The confirmation prompt message text is identical across all
@@ -4455,35 +4423,6 @@ class TestExitCodeAndPromptParity:
             f"Confirmation messages should be identical, got: {messages}"
         )
 
-    @pytest.mark.parametrize("config_name", ALL_CONFIG_NAMES)
-    def test_p1_stderr_mentions_no_user_preferences(
-        self, tmp_path, capsys, config_name
-    ):
-        """P-1: stderr output mentions 'No user preferences detected'."""
-        config = self.ORCHESTRATOR_CONFIGS[config_name]
-        plan_path = self._setup_plan_for_config(tmp_path, config)
-        groups = self._sample_groups()
-        validation = self._sample_validation()
-
-        OrchClass = self._make_orchestrator_class(config, groups, validation)
-        args = _make_args(
-            plan_file=str(plan_path),
-            no_confirm=False,
-            yes=False,
-            force=False,
-            approve_all=False,
-            skip_all_human=False,
-            approve_all_low=False,
-            approve_importance=None,
-            dry_run=False,
-        )
-        orch = OrchClass(args)
-
-        with pytest.raises(SystemExit):
-            orch.run()
-
-        captured = capsys.readouterr()
-        assert "No user preferences detected" in captured.err
 
     # ==================================================================
     # P-2: --yes suppresses the no-selection confirmation prompt
@@ -6622,7 +6561,12 @@ class TestPerFixDetailInTheSummary:
         assert "1. **Fix the OOB teleport** - Applied" in text
         assert "2. **Drop speedForward** - Applied" in text
         assert "**Notes**: Fix 1: OOB now resyncs lap timing." in text
+        # The default hook returns "" for the sibling phases — no line.
         assert "**Base ref**" not in text
+
+        stripped = [line.strip() for line in text.splitlines()]
+        assert "- File: index.html:725-727" in stripped
+        assert "- File: index.html" in stripped
 
     @pytest.mark.parametrize(
         "verdict,label,count_label",
@@ -6667,13 +6611,6 @@ class TestPerFixDetailInTheSummary:
             assert "Suggestions applied: 2" in text
             assert "Suggestions needing no changes: 3" in text
             assert "Suggestions without verified changes: 1" in text
-
-    def test_a_two_element_line_range_renders_as_a_span(self, tmp_path):
-        orch = self._orchestrator_with_a_fix_batch(tmp_path)
-        text = Path(orch.phase_report().write_apply_summary_report()).read_text(encoding="utf-8")
-        stripped = [line.strip() for line in text.splitlines()]
-        assert "- File: index.html:725-727" in stripped
-        assert "- File: index.html" in stripped
 
 
     def test_a_not_applied_batch_marks_its_fixes_not_applied(self, tmp_path):

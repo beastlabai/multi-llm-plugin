@@ -1060,6 +1060,14 @@ class TestParseUnifiedDiff:
         assert added[0]["new_line"] == 13
         assert added[0]["old_line"] is None
 
+        # total_lines is only meaningful (and only present) alongside
+        # truncated_at — an untruncated diff has nothing to reconcile.
+        assert "truncated_at" not in result
+        assert "total_lines" not in result
+        # Old/new paths extracted from --- a/ and +++ b/ headers.
+        assert result["old_path"] == "src/foo.py"
+        assert result["new_path"] == "src/foo.py"
+
     def test_diff_with_removal(self):
         """Parse a diff with a removed line."""
         diff_text = """\
@@ -1197,15 +1205,6 @@ index 1111111..2222222 100644
         total_captured = sum(len(h["lines"]) for h in result["hunks"])
         assert total_captured == 50
 
-    def test_untruncated_result_has_no_total_lines_key(self):
-        """total_lines is only meaningful (and only present) alongside
-        truncated_at — an untruncated diff has nothing to reconcile."""
-        result = _parse_unified_diff(SAMPLE_SINGLE_FILE_DIFF)
-        assert "truncated_at" not in result
-        assert "total_lines" not in result
-        assert result["old_path"] == "src/foo.py"
-        assert result["new_path"] == "src/foo.py"
-
 
     def test_git_binary_patch_detection(self):
         """GIT binary patch marker also produces binary: true."""
@@ -1282,6 +1281,7 @@ class TestSplitDiffByFile:
         assert "src/foo.py" in result
         assert "src/bar.py" in result
         assert len(result) == 2
+        # Each file chunk contains the diff header and hunks.
         assert "diff --git" in result["src/foo.py"]
         assert "@@ " in result["src/foo.py"]
         assert "diff --git" in result["src/bar.py"]

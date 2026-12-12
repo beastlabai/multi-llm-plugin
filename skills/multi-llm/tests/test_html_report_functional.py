@@ -126,24 +126,14 @@ class TestHtmlReportStructure:
 
         assert html.strip().startswith("<!DOCTYPE html>")
 
-    def test_html_has_head_and_body(self, basic_groups, sample_plan, tmp_path):
-        """HTML contains proper head and body structure."""
-        phase_dir = tmp_path / "review-plan"
-        phase_dir.mkdir()
-
-        html = generate_html_report(
-            groups=basic_groups,
-            plan_path=sample_plan,
-            phase_dir=phase_dir,
-            phase_type="review-plan",
-            models=["claude-3-opus"],
-        )
+        # HTML contains proper head and body structure.
 
         assert "<head>" in html
         assert "</head>" in html
         assert "<body>" in html
         assert "</body>" in html
         assert "</html>" in html
+
 
     def test_css_is_inline(self, basic_groups, sample_plan, tmp_path):
         """CSS styles are embedded inline in the HTML."""
@@ -164,14 +154,17 @@ class TestHtmlReportStructure:
         assert ".group-card" in html
         assert ".filter-btn" in html
         assert ".badge" in html
+        # JavaScript is embedded inline in the HTML.
         assert "<script>" in html
         assert "function renderHeader" in html or "renderHeader" in html
         assert "function applyFilters" in html or "applyFilters" in html
         assert "function exportSelections" in html or "exportSelections" in html
+        # HTML contains filter controls section.
         assert 'id="model-filter"' in html
         assert 'id="importance-filters"' in html
         assert 'id="category-filter"' in html
         assert 'id="validation-filters"' in html
+        # HTML contains export action buttons.
         assert 'id="btn-export"' in html
         assert 'id="btn-copy"' in html
         assert "Export Selections" in html
@@ -303,9 +296,11 @@ Third step content.
         # before "Error Handling" (valid, rank 1).  Each group keeps its original index.
         assert data["groups"][0]["index"] == 2  # Performance (originally group 2)
         assert data["groups"][1]["index"] == 1  # Error Handling (originally group 1)
+        # Suggestion IDs follow G{group}S{suggestion} pattern using original indices.
         assert data["groups"][0]["suggestions"][0]["id"] == "G2S1"  # Performance
         assert data["groups"][1]["suggestions"][0]["id"] == "G1S1"
         assert data["groups"][1]["suggestions"][1]["id"] == "G1S2"
+        # Section contexts are extracted from plan and embedded in report.
         assert "sectionContexts" in data
         assert "### Step 1" in data["sectionContexts"]
         assert "First step details" in data["sectionContexts"]["### Step 1"]

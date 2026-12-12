@@ -969,6 +969,13 @@ class TestPassWithAFlag:
         _result, record = graded
         assert record["outcome"] == "pass"
         assert record["rows"][-1]["outcome"] == "pass"
+        # The capability was demonstrated — by an attempt whose bundle is whole.
+        #
+        # Withholding the promotion would say the opposite of what happened: the
+        # never-started attempt is evidence about nothing, and the graded one is
+        # evidence about the host. What the promotion may not do is arrive without
+        # the retry attached, and it cannot: the record that carries it is the
+        # record that carries both rows.
         assert len(record["rows"]) == 2
         assert record["rows"][0]["outcome"] == "fail"
         assert "attempt 2 of 2" in record["rows"][-1]["reason"]

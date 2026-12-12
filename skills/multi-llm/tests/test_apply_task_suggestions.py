@@ -448,6 +448,7 @@ class TestGenerateBatchPrompt:
         assert "## T002: Core" not in prompt
         assert "carries no snapshot of" in prompt
         assert "Read the file (step 1 below)" in prompt
+        # Multiple suggestion format includes {prior_changes_context} placeholder.
         assert "{prior_changes_context}" in prompt
         assert "## Changes Applied in Prior Batches" in prompt
 
@@ -536,6 +537,7 @@ class TestFilterSuggestions:
         # Groups 0 and 2 are valid
         assert len(valid) == 2
         assert all(g["validation_status"] == "valid" for g in valid)
+        # Needs-human-decision items go to needs_human list.
         assert len(needs_human) == 2
 
 
@@ -1002,6 +1004,7 @@ class TestCLIArgumentParsing:
         with patch("sys.argv", ["prog", "--plan-file", "p.md"]):
             args = ApplyTaskSuggestionsOrchestrator.parse_args()
         assert args.max_batch_size == 4
+        # --batch-review-mode default is by-importance.
         assert args.batch_review_mode == "by-importance"
 
     def test_max_batch_size_custom_is_refused(self, capsys):
@@ -1118,6 +1121,7 @@ class TestMergeValidationWithGroups:
         assert merged[1]["validation_status"] == "needs-human-decision"
         assert merged[2]["validation_status"] == "valid"
         assert merged[3]["validation_status"] == "validation_failed"
+        # error_type and recoverable fields are copied from validation.
         assert merged[3]["validation_error_type"] == "parsing_error"
         assert merged[3]["validation_recoverable"] is True
 

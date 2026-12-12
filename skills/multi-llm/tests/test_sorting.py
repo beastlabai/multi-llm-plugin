@@ -505,19 +505,14 @@ class TestBuildSortConfig:
         """sortConfig has validationOrder matching the module constant."""
         config = build_sort_config()
         assert config["validationOrder"] == VALIDATION_ORDER
+        # sortConfig has importanceOrder matching the module constant.
         assert config["importanceOrder"] == IMPORTANCE_ORDER
+        # sortConfig has unknownStatusRank = 5.
         assert config["unknownStatusRank"] == 5
+        # sortConfig has unknownImportanceRank = 3.
         assert config["unknownImportanceRank"] == 3
 
-
-    def test_returns_dict(self):
-        """build_sort_config returns a dict."""
-        config = build_sort_config()
-        assert isinstance(config, dict)
-
-    def test_all_expected_keys_present(self):
-        """All four expected keys are present."""
-        config = build_sort_config()
+        # All four expected keys are present.
         expected_keys = {
             "validationOrder",
             "importanceOrder",
@@ -525,6 +520,12 @@ class TestBuildSortConfig:
             "unknownImportanceRank",
         }
         assert set(config.keys()) == expected_keys
+
+
+    def test_returns_dict(self):
+        """build_sort_config returns a dict."""
+        config = build_sort_config()
+        assert isinstance(config, dict)
 
 
 # ============================================================================

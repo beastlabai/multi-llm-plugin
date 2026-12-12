@@ -846,15 +846,13 @@ class TestPerAdapterPatternOverrides:
         )
         assert extra, f"{name} declares no override of its own"
 
-    @pytest.mark.parametrize("name", ["codex", "opencode", "cline", "muse"])
-    def test_an_override_extends_the_base_set_and_never_replaces_it(self, name):
-        provider = get_provider(name)
         assert set(pbase.LLMProvider.auth_error_patterns) <= set(
             provider.auth_error_patterns
         )
         assert set(pbase.LLMProvider.rate_limit_patterns) <= set(
             provider.rate_limit_patterns
         )
+
 
     def test_codex_reads_its_own_401_shape(self):
         assert get_provider("codex").classify_failure(

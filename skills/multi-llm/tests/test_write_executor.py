@@ -2562,6 +2562,14 @@ class TestScheduler:
                   result={"status": "applied", "ids": ["s0"],
                           "files_touched": ["plans/p.md"], "summary": "S"})
         result = env.scheduler([env.apply_task(0)]).run()
+        # N9: the write path never takes a `task_file` argument the way
+        # `run_task_file` does on the read path — `WriteBatchScheduler` is
+        # constructed from an already-materialized task list — but every write
+        # orchestrator persists that same list via `write_task_file_for_phase`
+        # at `{phase_dir}/write_tasks.json` before building the scheduler, so
+        # `subagent_batch_report.json` should name it rather than `null`, the
+        # one field the report otherwise got right (ceilings, runner_versions,
+        # counts, usage all resolved).
         assert result.exit_code == 0
         batch_report = json.loads(
             (env.phase_dir / "subagent_batch_report.json").read_text()
@@ -2827,6 +2835,7 @@ class TestHumanTaskStrategies:
         assert plan.chain == {"T003": "T001", "T005": "T003"}
         assert "depends on skipped task T001" in plan.skipped["T003"]
         assert plan.overrides == {}
+        # #21: `--yes` resolves the strategy on its own; nobody "chose".
         assert "user chose" not in plan.skipped["T001"]
         assert "human-task strategy: skip-dependents" in plan.skipped["T001"]
 

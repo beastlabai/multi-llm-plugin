@@ -786,8 +786,15 @@ class TestFormatBatchForPrompt:
         assert "## Instructions" in result
         assert "Apply ALL suggestions in this batch" in result
         assert "## Return Format" in result
+        # Multiple suggestion format includes {prior_changes_context} placeholder.
         assert "{prior_changes_context}" in result
         assert "## Changes Applied in Prior Batches" in result
+
+        # Prior changes placeholder appears before Instructions section.
+
+        placeholder_pos = result.index("{prior_changes_context}")
+        instructions_pos = result.index("## Instructions")
+        assert placeholder_pos < instructions_pos
 
     def test_handles_missing_suggestion_fields(self):
         """Test formatting handles suggestions with missing fields."""
@@ -820,18 +827,6 @@ class TestFormatBatchForPrompt:
         assert "{prior_changes_context}" in result
         assert "## Changes Applied in Prior Batches" in result
 
-
-    def test_prior_changes_placeholder_before_instructions(self):
-        """Prior changes placeholder appears before Instructions section."""
-        batch = SuggestionBatch()
-        batch.add(make_suggestion())
-        batch.add(make_suggestion())
-
-        result = format_batch_for_prompt(batch, "/plan.md")
-
-        placeholder_pos = result.index("{prior_changes_context}")
-        instructions_pos = result.index("## Instructions")
-        assert placeholder_pos < instructions_pos
 
     def test_prior_changes_placeholder_substitution(self):
         """Placeholder can be substituted with actual prior changes text."""

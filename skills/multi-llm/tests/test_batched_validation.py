@@ -632,19 +632,11 @@ class TestPrepareBatchedValidationTasks:
         )
         assert "reviewed_code_sha256" not in result["inputs"]
 
-    def test_a_phase_with_no_task_list_records_no_tasks_hash(
-        self, sample_groups, sample_context, tmp_path
-    ):
-        """review-plan's `inputs` block is unchanged: the key is present only
-        for a phase that really has a task list under review."""
-        result = prepare_batched_validation_tasks(
-            groups=sample_groups,
-            context=sample_context,
-            output_dir=str(tmp_path),
-            plan_file="/path/to/plan.md",
-        )
+        # review-plan's `inputs` block is unchanged: the key is present only
+        # for a phase that really has a task list under review.
         assert "tasks_sha256" not in result["inputs"]
         assert result["batches"][0]["prompt"].count("## Context (") == 1
+
 
     def test_validation_tasks_file_size_is_bounded_and_stated(self, sample_context):
         """Embedding duplicates the shared excerpt per batch — bounded, not free.

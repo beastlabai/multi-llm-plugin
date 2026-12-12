@@ -2791,20 +2791,17 @@ class TestTheReportReconcilesItsIssueCountWithItsGroupCount:
             "(of 2 groups)"
         ) in report
 
-    def test_a_consensus_finding_names_its_siblings_once_per_member(self, tmp_path):
-        report = self._render(tmp_path)
         # Issues 1 and 3 are the same finding (model order: cursor, cursor, claude).
         assert "_Same finding as #3 (2 models agree); marking any marks all._" in report
         assert "_Same finding as #1 (2 models agree); marking any marks all._" in report
         # The lone finding claims no siblings.
         assert report.count("Same finding as") == 2
 
-    def test_a_shared_verdict_is_labelled_as_the_group_s(self, tmp_path):
-        report = self._render(tmp_path)
         # Two badges for one verdict — counting badges is not counting verdicts.
         assert report.count("**Validation:** Valid (group verdict)") == 2
         assert "**Validation:** ? Needs Review |" in report
         assert "? Needs Review (group verdict)" not in report
+
 
     def test_the_checkbox_contract_survives_the_extra_lines(self, tmp_path):
         """report_parser keys off `### N.` + the very next line, so Skip stays there."""

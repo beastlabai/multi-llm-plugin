@@ -634,6 +634,14 @@ class TestCheckpointAndReports:
         assert recorded[FULL_SPEC] == EXPECTED_USAGE
         assert NONE_SPEC not in recorded
 
+        html = (phase_dir / "report.html").read_text(encoding="utf-8")
+
+        assert EXPECTED_CLAUSE in html
+        # The badge is rendered from `usage_label`, so the template has to read
+        # the key the generator writes.
+        assert "metadata.usage_label" in html
+        assert "reportData.usageTotalLabel" in html
+
     def test_the_models_line_names_the_cost(self, tmp_path):
         phase_dir, _ = self._run(tmp_path)
         report = (phase_dir / "report.md").read_text(encoding="utf-8")
@@ -654,15 +662,6 @@ class TestCheckpointAndReports:
         assert data["usageTotal"] == sum_usage(usage) == EXPECTED_USAGE
         assert data["usageTotalLabel"] == EXPECTED_CLAUSE
 
-    def test_the_html_report_renders_the_clause(self, tmp_path):
-        phase_dir, _ = self._run(tmp_path)
-        html = (phase_dir / "report.html").read_text(encoding="utf-8")
-
-        assert EXPECTED_CLAUSE in html
-        # The badge is rendered from `usage_label`, so the template has to read
-        # the key the generator writes.
-        assert "metadata.usage_label" in html
-        assert "reportData.usageTotalLabel" in html
 
     def test_the_total_sums_every_reporting_model(self, tmp_path):
         """Two reporting slots, one number — the figure an operator looks for."""

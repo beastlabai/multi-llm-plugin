@@ -205,20 +205,15 @@ class TestTheMockRosterTracksTheDeclaration:
             == mock_llm.READ_ONLY_IDENTITIES
         )
 
-    def test_the_exception_is_a_declared_false_adapter_with_an_identity(self):
-        """The exception cannot outlive what it excuses: every member must be
-        on the declared roster, have a fake identity, and NOT refuse there."""
-        from tests.harness.skill_runner import SkillRunner
-        from tests.test_provider_contract import TestDeclaredOutputChannel
-
-        sys.path.insert(0, str(MOCK_LLM.parent))
-        import mock_llm
+        # The exception cannot outlive what it excuses: every member must be
+        # on the declared roster, have a fake identity, and NOT refuse there.
 
         assert DECLARED_FALSE_BUT_WRITES_WHEN_ASKED <= (
             TestDeclaredOutputChannel.CANNOT_WRITE_FILES
         )
         assert DECLARED_FALSE_BUT_WRITES_WHEN_ASKED <= set(SkillRunner.PROVIDERS)
         assert not (DECLARED_FALSE_BUT_WRITES_WHEN_ASKED & mock_llm.READ_ONLY_IDENTITIES)
+
 
     def test_codex_is_asked_for_stdout_and_still_succeeds(self, mock_path, tmp_path):
         """D6, end to end on the fake lane: the shipped prompt asks codex for

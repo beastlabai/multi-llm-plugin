@@ -26,10 +26,11 @@ that left no answer or a deadline kill, the adapter's own verdict
 (``details["failure_category"]``, set by ``invoke_with_provider``), with
 ``None`` taking one transport retry as on Lane B; a failure with no verdict (a
 launch failure, an adapter whose ``classify_failure`` raised) falls back to
-classifying the error line. Every committed failing fixture row, and every row
-as a deadline kill, goes through both lanes' real dispatch loops and must be
-dispatched the same number of times, apart from the one verdict the fan-out
-deliberately stops on (``_LANE_A_STOPS_LANE_B_RETRIES``).
+classifying the error line. Every provider and distinct declared failure outcome
+goes through both real dispatch loops. Parser/classifier variations within an
+outcome are covered by every captured row in ``test_provider_fixture_rows.py``.
+The lanes dispatch the same number of times, apart from the deliberate exception
+(``_LANE_A_STOPS_LANE_B_RETRIES``).
 """
 
 from __future__ import annotations
@@ -781,6 +782,32 @@ def _manifest_rows():
 _ROWS = _manifest_rows()
 
 
+def _dispatch_representatives(rows):
+    """Keep each provider, exit code and declared classifier/lane outcome.
+
+    Every capture still has its parser and outcome contract checked separately;
+    the real retry loops need one example of each outcome they consume.
+    """
+    representatives = {}
+    for provider, name, row in rows:
+        expect = row["expect"]
+        key = (
+            provider, row["exit_code"], expect.get("classify_failure"),
+            json.dumps(expect["lane_status"], sort_keys=True),
+        )
+        representatives.setdefault(key, (provider, name, row))
+    return list(representatives.values())
+
+
+# A deadline takes precedence over successful, partial and fatal-looking output.
+# The capture contract suite retains the complete corpus; these canonical shapes
+# exercise the timeout decision through every provider's retry policy.
+_TIMEOUT_ROWS = [
+    row for row in _ROWS
+    if row[1] in {"success", "truncated", "auth-error", "rate-limit", "context-overflow"}
+]
+
+
 def _assert_the_tag_only_names_itself(untagged, category):
     """A string reader of the tagged line (``classify_streams`` over the error
     line, the fallback's rule) reaches the untagged line's verdict or the
@@ -822,7 +849,9 @@ def test_the_category_tag_only_ever_names_itself(untagged, category):
     _assert_the_tag_only_names_itself(untagged, category)
 
 
-_NONZERO_ROWS = [r for r in _ROWS if r[2].get("exit_code", 0) != 0]
+_NONZERO_ROWS = _dispatch_representatives(
+    [r for r in _ROWS if r[2].get("exit_code", 0) != 0]
+)
 
 #: The adapter verdict the lanes answer differently on purpose: a 403 or a
 #: denied tool. The executor's ``_classify_failed_run`` does not forward it, so
@@ -1037,10 +1066,10 @@ def test_a_non_zero_exit_row_gets_the_executors_call(
     _assert_lanes_agree(verdict, lane_a, lane_b)
 
 
-_EXIT_ZERO_FAILING_ROWS = [
+_EXIT_ZERO_FAILING_ROWS = _dispatch_representatives([
     r for r in _ROWS
     if r[2].get("exit_code", 0) == 0 and r[2]["expect"]["success"] is False
-]
+])
 
 
 @pytest.mark.parametrize(
@@ -1105,8 +1134,8 @@ def test_spawn_failed_stops_both_lanes_only_on_a_non_zero_exit(
 
 @pytest.mark.parametrize(
     "provider_name,row_name,row",
-    _ROWS,
-    ids=[f"{p}/{n}" for p, n, _ in _ROWS],
+    _TIMEOUT_ROWS,
+    ids=[f"{p}/{n}" for p, n, _ in _TIMEOUT_ROWS],
 )
 def test_a_deadline_kill_is_a_timeout_whatever_the_row_streamed(
     monkeypatch, tmp_path, provider_name, row_name, row

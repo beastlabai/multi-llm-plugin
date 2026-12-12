@@ -974,18 +974,15 @@ class TestClaudeCodeAgentPromptPosition:
             "is the §9.8 defect (exit 1, zero requests, at 2.1.233)"
         )
 
-    @pytest.mark.parametrize("profile", ["agent-readonly", "agent-write"])
-    def test_a_separator_shields_the_prompt_and_it_stays_last(self, provider, profile):
-        """`--` before the prompt: verified working at 2.1.233 (1 request, exit 0).
-
-        The prompt stays `argv[-1]`, which is what every `cmd[:-1]` override and
-        the cross-adapter `agent-write` invariant in this file rely on.
-        """
-        argv = provider.build_agent_command(self.PROMPT, "sonnet", profile)
+        # `--` before the prompt: verified working at 2.1.233 (1 request, exit 0).
+        #
+        # The prompt stays `argv[-1]`, which is what every `cmd[:-1]` override and
+        # the cross-adapter `agent-write` invariant in this file rely on.
 
         assert argv[-1] == self.PROMPT
         assert argv[-2] == "--"
         assert argv.count("--") == 1
+
 
     @pytest.mark.parametrize("profile", ["agent-readonly", "agent-write"])
     def test_the_stdin_argv_drops_the_separator_with_the_prompt(

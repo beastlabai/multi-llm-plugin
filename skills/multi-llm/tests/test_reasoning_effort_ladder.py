@@ -229,27 +229,31 @@ class TestEveryRegisteredProviderDeclaresItsPosition:
             "(`spellings=`) or a second-axis variant (`variants=`) — never a rung."
         )
 
-    @pytest.mark.parametrize("provider_name", _registry_provider_names())
-    def test_rungs_are_stated_in_ladder_order_without_repeats(self, provider_name):
-        """A declaration that reorders the ladder reads as a different order."""
-        ladder = _ladder(provider_name)
+        # A declaration that reorders the ladder reads as a different order.
         positions = [LADDER_POSITION[rung] for rung in ladder.rungs]
 
         assert positions == sorted(positions)
         assert len(set(ladder.rungs)) == len(ladder.rungs)
 
-    @pytest.mark.parametrize("provider_name", _registry_provider_names())
-    def test_no_accepted_name_is_unexplained(self, provider_name):
-        """Every accepted name is a rung, a declared spelling, or a declared variant.
-
-        This is what stops the ladder becoming decorative — a name that slipped
-        into a whitelist with no declaration behind it has no answer to "which
-        rung is that", which is the state the whole task replaces.
-        """
-        ladder = _ladder(provider_name)
+        # Every accepted name is a rung, a declared spelling, or a declared variant.
+        #
+        # This is what stops the ladder becoming decorative — a name that slipped
+        # into a whitelist with no declaration behind it has no answer to "which
+        # rung is that", which is the state the whole task replaces.
         explained = set(ladder.rungs) | set(ladder.local_names) | set(ladder.variants)
 
         assert ladder.accepted <= explained
+
+        # Rule 2, from the other side: an off-ladder name is a mode, not a rung.
+        #
+        # The accepted-set model must let variant names *through* rather than
+        # rejecting them — but only names the shared table recognises as a second
+        # axis, so a typo cannot enter the tree disguised as one.
+        off_ladder = ladder.accepted - LADDER_RUNGS - set(ladder.local_names)
+
+        assert off_ladder <= SECOND_AXIS_VARIANTS
+        assert set(ladder.variants) <= SECOND_AXIS_VARIANTS
+
 
     @pytest.mark.parametrize("provider_name", _registry_provider_names())
     def test_local_spellings_name_a_rung_and_are_not_rungs(self, provider_name):
@@ -282,21 +286,6 @@ class TestEveryRegisteredProviderDeclaresItsPosition:
             )
             assert ladder.resolve(local) == canonical
 
-    @pytest.mark.parametrize("provider_name", _registry_provider_names())
-    def test_off_ladder_accepted_names_are_declared_second_axis_variants(
-        self, provider_name
-    ):
-        """Rule 2, from the other side: an off-ladder name is a mode, not a rung.
-
-        The accepted-set model must let variant names *through* rather than
-        rejecting them — but only names the shared table recognises as a second
-        axis, so a typo cannot enter the tree disguised as one.
-        """
-        ladder = _ladder(provider_name)
-        off_ladder = ladder.accepted - LADDER_RUNGS - set(ladder.local_names)
-
-        assert off_ladder <= SECOND_AXIS_VARIANTS
-        assert set(ladder.variants) <= SECOND_AXIS_VARIANTS
 
     @pytest.mark.parametrize("provider_name", _registry_provider_names())
     def test_variants_are_never_normalized_onto_a_rung(self, provider_name):
@@ -418,6 +407,10 @@ class TestTheUnionOverTheRegistry:
             union |= set(_ladder(name).rungs)
 
         assert union <= LADDER_RUNGS
+        # A rung nothing accepts is a rung nothing measured.
+        #
+        # The ladder is a union of measurements, not an aspiration: if this goes
+        # red the honest fix is to drop the rung, not to add it to an adapter.
         assert LADDER_RUNGS - union == set()
 
 

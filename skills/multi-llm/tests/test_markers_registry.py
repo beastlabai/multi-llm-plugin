@@ -103,14 +103,13 @@ class TestEveryEmittedMarkerIsHandledOrDeclaredNotForTheHost:
             "docs/development/markers.md."
         )
 
-    def test_every_not_for_host_entry_is_still_emitted_and_still_uncited(self):
-        emitted, cited = rm.scan_emissions(), rm.scan_citations()
         stale = sorted(m for m in rm.NOT_FOR_HOST if m not in emitted)
         handled = sorted(m for m in rm.NOT_FOR_HOST if m in cited)
         assert not stale, f"NOT_FOR_HOST entries no source emits any more: {stale}"
         assert not handled, (
             f"NOT_FOR_HOST entries an instruction now cites; drop them from the list: {handled}"
         )
+
 
     def test_every_reason_key_is_defined_and_used(self):
         unknown = sorted({k for k in rm.NOT_FOR_HOST.values() if k not in rm.REASONS})

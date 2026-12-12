@@ -278,14 +278,13 @@ class TestCheckWorkflowPrerequisites:
         assert len(output["missing"]) == 1
         assert output["missing"][0]["phase"] == "apply-suggestions"
         assert output["missing"][0]["valid_count"] == 2  # 2 valid suggestions
+        # Prompt is included in output when prerequisites not met.
         assert "prompt" in output
         assert "question" in output["prompt"]
         assert "options" in output["prompt"]
         assert len(output["prompt"]["options"]) == 3
 
-    def test_unapplied_suggestions_includes_importance_breakdown(self, plan_with_review_results):
-        """Missing prerequisite includes importance breakdown."""
-        output = self.run_prereq_check(plan_with_review_results, "generate-tasks")
+        # Missing prerequisite includes importance breakdown.
 
         assert output["prerequisites_met"] is False
         breakdown = output["missing"][0]["importance_breakdown"]

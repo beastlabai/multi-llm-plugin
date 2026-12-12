@@ -147,8 +147,10 @@ class TestGenerateTasksMarkdown:
         assert "**Dependencies**: None" in result
         # T002 depends on T001
         assert "**Dependencies**: T001" in result
+        # Test that files to create/modify are shown.
         assert "**Files to create**: src/main.py" in result
         assert "**Files to modify**: src/main.py" in result
+        # Test that complexity is shown.
         assert "**Complexity**: low" in result
         assert "**Complexity**: medium" in result
 
@@ -377,7 +379,9 @@ class TestGenerateDependencyDiagram:
         assert 'T003["T003: Add tests"]' in result
         assert "T001 --> T002" in result
         assert "T002 --> T003" in result
+        # Test that tasks with no dependencies have no incoming edges.
         assert "--> T001" not in result
+        # Test that nodes are styled by complexity.
         assert "style T001 fill:#90ee90" in result  # low = green
         assert "style T002 fill:#f4a460" in result  # medium = orange
         assert "style T003 fill:#f4a460" in result  # medium = orange
@@ -495,26 +499,7 @@ class TestUpdatePlanTasksScript:
         assert "### Task T001" in tasks_content
         assert "### Task T002" in tasks_content
 
-    def test_script_updates_plan_file(self, temp_dir, sample_tasks_json):
-        """Test that the script updates the plan with tasks reference."""
-        # Create plan file
-        plan_path = temp_dir / "my-plan.md"
-        plan_path.write_text("# My Plan\n\nSome content here.\n", encoding="utf-8")
-
-        # Create tasks JSON
-        tasks_json_path = temp_dir / "tasks.json"
-        tasks_json_path.write_text(json.dumps(_document(sample_tasks_json)), encoding="utf-8")
-
-        # Run script
-        script_path = Path(__file__).parent.parent / "update_plan_tasks.py"
-        result = subprocess.run(
-            [sys.executable, str(script_path),
-             "--plan-file", str(plan_path),
-             "--tasks-file", str(tasks_json_path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
+        # Test that the script updates the plan with tasks reference.
 
         assert result.returncode == 0, f"Script failed: {result.stderr}"
 
@@ -522,6 +507,7 @@ class TestUpdatePlanTasksScript:
         plan_content = plan_path.read_text(encoding="utf-8")
         assert "<!-- TASKS_FILE:" in plan_content
         assert "## Implementation Tasks" in plan_content
+
 
     def test_script_dry_run(self, temp_dir, sample_tasks_json):
         """Test that dry-run mode doesn't modify files."""

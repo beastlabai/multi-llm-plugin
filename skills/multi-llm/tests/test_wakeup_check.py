@@ -329,6 +329,8 @@ class TestTheShimSaysSo:
         # The hook's refusal repeats this, so the two must not disagree.
         assert "once nothing else is left to do, end your turn" in paragraph
         assert "is how you wait" not in paragraph
+        # Racing 08's host sent a batch back with `SendMessage` when its
+        # diff broke the game; the shim makes that the rule.
         assert "send the batch back to the subagent that ran it with `SendMessage`" in paragraph
         assert "Never edit a batch's files yourself" in paragraph
 

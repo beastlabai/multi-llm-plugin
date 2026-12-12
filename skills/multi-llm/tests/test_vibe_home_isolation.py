@@ -224,6 +224,7 @@ class TestVibeEnvSurface:
         env = VibeProvider().resolve_env(MODEL)
 
         assert env["VIBE_API_RETRY_MAX_ELAPSED_TIME"] == str(vibe_module.API_RETRY_BUDGET_S)
+        # Both default TRUE upstream, and the dep tree carries sentry + otel.
         assert env["VIBE_ENABLE_TELEMETRY"] == "false"
         assert env["VIBE_ENABLE_UPDATE_CHECKS"] == "false"
         assert env["VIBE_ENABLE_NOTIFICATIONS"] == "false"

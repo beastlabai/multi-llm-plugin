@@ -154,7 +154,9 @@ class TestGenerateGroupId:
         """Works with 'suggestions' key."""
         group_id = generate_group_id(sample_group)
         assert group_id is not None
+        # ID is 16 characters long.
         assert len(group_id) == 16
+        # ID is a valid hex string.
         assert all(c in '0123456789abcdef' for c in group_id)
 
     def test_works_with_issues_key(self, sample_group_with_issues):

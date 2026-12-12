@@ -295,8 +295,10 @@ class TestPiToolAllowlist:
         from utils.providers.pi import PI_TOOLS
 
         assert PI_TOOLS == ("read", "grep", "find", "bash", "write")
+        # An unknown name would be dropped silently, never refused.
         assert set(PI_TOOLS) <= self.BUILTINS
         assert len(set(PI_TOOLS)) == len(PI_TOOLS)
+        # ``write`` covers the output file; ``edit`` stays out (D3.1).
         assert "edit" not in PI_TOOLS
 
 

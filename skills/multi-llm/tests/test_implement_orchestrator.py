@@ -2078,35 +2078,7 @@ class TestOutputFormat:
         assert "total_tasks" in data
         assert "batches" in data
 
-    def test_task_output_contains_required_fields(self, sample_plan_with_tasks, mock_state_manager, temp_dir):
-        """Test that task output contains all required fields."""
-        from implement_orchestrator import main
-
-        output_path = temp_dir / "output.json"
-
-        with patch('implement_orchestrator.parse_args') as mock_args, \
-             patch('implement_orchestrator.get_or_create_state', return_value=mock_state_manager), \
-             patch('implement_orchestrator.record_pre_existing_changes'), \
-             patch('implement_orchestrator.get_output_paths', return_value=temp_dir / "tasks.md"), \
-             patch('implement_orchestrator.get_relative_output_path', return_value="tasks.md"), \
-             patch('sys.exit'):
-
-            mock_args.return_value = MagicMock(
-                plan_file=str(sample_plan_with_tasks),
-                output=str(output_path),
-                resume=False,
-                task=None,
-                dry_run=False,
-                # Declared explicitly: MagicMock auto-creates unknown
-                # attributes as TRUTHY mocks, which would silently turn
-                # --exec-subagents and --detach on for this test.
-                exec_subagents=False,
-                dry_run_subagents=False,
-                detach=False,
-                internal_worker=False,
-            )
-
-            main()
+        # Test that task output contains all required fields.
 
         data = json.loads(output_path.read_text(encoding="utf-8"))
         task = data["batches"][0]["tasks"][0]
@@ -2119,6 +2091,7 @@ class TestOutputFormat:
         assert "subagent_type" in task
         assert "depends_on" in task
         assert "status" in task
+
 
     def test_generated_at_is_valid_iso_format(self, sample_plan_with_tasks, mock_state_manager, temp_dir):
         """Test that generated_at is valid ISO format timestamp."""

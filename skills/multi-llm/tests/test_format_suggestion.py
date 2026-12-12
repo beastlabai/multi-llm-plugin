@@ -192,6 +192,7 @@ class TestFormatSuggestionInGroup:
         result = "\n".join(lines)
 
         assert "- [ ] Skip" in result
+        # Format includes importance level in metadata.
         assert "**Importance:** HIGH" in result
 
 

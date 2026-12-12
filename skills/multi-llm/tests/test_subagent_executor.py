@@ -2049,6 +2049,15 @@ class TestSalvageFoundNothing:
         # it — the model's result file stays absent, exactly as it was.
         assert not (tmp_path / "codex_gpt-5_5.json").exists()
 
+        # The diagnostic the empty array threw away is the point of the shape.
+
+        assert self.SENTINEL_REASON in report.outcomes[0].reason
+        written = json.loads(
+            (tmp_path / executor.BATCH_REPORT_FILENAME).read_text(encoding="utf-8")
+        )
+        assert written["counts"] == {"salvage_unrecoverable": 1}
+        assert self.SENTINEL_REASON in written["tasks"][0]["reason"]
+
     def test_the_sentinel_is_terminal_and_never_retried(
         self, tmp_path, runner_env, monkeypatch
     ):
@@ -2072,18 +2081,6 @@ class TestSalvageFoundNothing:
         # position on the transport ladder to put it on.
         assert outcome.rung is None
 
-    def test_the_subagents_own_reason_reaches_the_batch_report(
-        self, tmp_path, runner_env, monkeypatch
-    ):
-        """The diagnostic the empty array threw away is the point of the shape."""
-        report = self._run(tmp_path, runner_env, monkeypatch, self._sentinel())
-
-        assert self.SENTINEL_REASON in report.outcomes[0].reason
-        written = json.loads(
-            (tmp_path / executor.BATCH_REPORT_FILENAME).read_text(encoding="utf-8")
-        )
-        assert written["counts"] == {"salvage_unrecoverable": 1}
-        assert self.SENTINEL_REASON in written["tasks"][0]["reason"]
 
     def test_a_sentinel_with_no_reason_still_fails_and_says_so(
         self, tmp_path, runner_env, monkeypatch
