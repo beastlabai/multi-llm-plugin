@@ -396,9 +396,7 @@ def test_manifest_declares_every_canonical_row(provider):
     )
 
 
-@pytest.mark.parametrize("provider,row_name", ROW_IDS,
-                         ids=[f"{p}-{r}" for p, r in ROW_IDS])
-def test_row_is_well_formed(provider, row_name):
+def _assert_row_is_well_formed(provider, row_name):
     row = _row(provider, row_name)
 
     assert set(row) <= _ALLOWED_ROW, (
@@ -468,9 +466,7 @@ def test_row_is_well_formed(provider, row_name):
         )
 
 
-@pytest.mark.parametrize("provider,row_name", ROW_IDS,
-                         ids=[f"{p}-{r}" for p, r in ROW_IDS])
-def test_row_parses_as_declared(provider, row_name):
+def _assert_row_parses_as_declared(provider, row_name):
     """The captured bytes through the real adapter's ``parse_output``."""
     row = _row(provider, row_name)
     if "not_applicable" in row:
@@ -503,9 +499,7 @@ def test_row_parses_as_declared(provider, row_name):
         )
 
 
-@pytest.mark.parametrize("provider,row_name", ROW_IDS,
-                         ids=[f"{p}-{r}" for p, r in ROW_IDS])
-def test_row_classifies_as_declared(provider, row_name):
+def _assert_row_classifies_as_declared(provider, row_name):
     """``classify_failure``, wherever the row declares a category.
 
     ``classify_failure: null`` is an assertion in its own right — "nothing was
@@ -591,7 +585,7 @@ def test_a_known_wrong_row_fails_once_its_verdict_is_fixed(
     )
 
     with pytest.raises(AssertionError, match="Delete the row's expect.known_wrong marker"):
-        test_row_classifies_as_declared(provider, row_name)
+        _assert_row_classifies_as_declared(provider, row_name)
 
 
 # --------------------------------------------------------------------------- #
@@ -620,7 +614,7 @@ def _fan_out_view(outcome: dict, provider: str, capture) -> dict:
     """What ``invoke_with_file_output`` returns for ``outcome`` (``capture``'s
     reading) when the model wrote no result file: a hard failure as it is,
     stdout data it accepts as a success, anything else as its "both failed"
-    line, ``details`` kept. ``test_the_fan_out_view_is_invoke_with_file_outputs``
+    line, ``details`` kept. ``_assert_the_fan_out_view_is_invoke_with_file_outputs``
     holds this to the real function."""
     from utils.llm_client import _is_valid_parsed_data
     from utils.provider_outcome import FAILURE_CATEGORY_KEY, rejected_answer_category
@@ -691,9 +685,7 @@ def _retried(provider: str, status: object) -> bool:
     return ladder.record(status).retry
 
 
-@pytest.mark.parametrize("provider,row_name", ROW_IDS,
-                         ids=[f"{p}-{r}" for p, r in ROW_IDS])
-def test_row_reaches_its_lane_status(provider, row_name):
+def _assert_row_reaches_its_lane_status(provider, row_name):
     """Both lanes' status for the captured bytes, against the manifest's pin.
 
     A changed parser or classifier fails here, naming the row and both
@@ -739,9 +731,7 @@ def test_row_reaches_its_lane_status(provider, row_name):
         )
 
 
-@pytest.mark.parametrize("provider,row_name", ROW_IDS,
-                         ids=[f"{p}-{r}" for p, r in ROW_IDS])
-def test_the_fan_out_view_is_invoke_with_file_outputs(
+def _assert_the_fan_out_view_is_invoke_with_file_outputs(
     provider, row_name, monkeypatch, tmp_path
 ):
     """:func:`_fan_out_view` against the real ``invoke_with_file_output``, spawn
@@ -788,4 +778,21 @@ def test_the_fan_out_view_is_invoke_with_file_outputs(
     )
     assert attempt_ladder_status(result, result.get("details") or {}) == (
         _lane_a_status(provider, capture)
+    )
+
+
+@pytest.mark.parametrize("provider,row_name", ROW_IDS,
+                         ids=[f"{p}-{r}" for p, r in ROW_IDS])
+def test_captured_row_contract(provider, row_name, monkeypatch, tmp_path):
+    """A capture's schema, parsed answer, diagnosis and dispatch outcome agree.
+
+    Keep one independently reported case per capture. The checks share the same
+    immutable input, so separate pytest setups add no scenario coverage.
+    """
+    _assert_row_is_well_formed(provider, row_name)
+    _assert_row_parses_as_declared(provider, row_name)
+    _assert_row_classifies_as_declared(provider, row_name)
+    _assert_row_reaches_its_lane_status(provider, row_name)
+    _assert_the_fan_out_view_is_invoke_with_file_outputs(
+        provider, row_name, monkeypatch, tmp_path,
     )

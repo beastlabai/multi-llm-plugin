@@ -192,22 +192,8 @@ class TestFormatSuggestionInGroup:
         result = "\n".join(lines)
 
         assert "- [ ] Skip" in result
-
-    def test_includes_importance_in_metadata(self):
-        """Format includes importance level in metadata."""
-        suggestion = {
-            "title": "Test",
-            "desc": "Desc",
-            "importance": "HIGH",
-            "type": "addition",
-            "reference": "Step 1",
-            "source_model": "model-a",
-        }
-
-        lines = format_suggestion_in_group(suggestion, group_idx=1, suggestion_idx=1)
-        result = "\n".join(lines)
-
         assert "**Importance:** HIGH" in result
+
 
     def test_includes_type_section_model(self):
         """Format includes type, section (reference), and model."""

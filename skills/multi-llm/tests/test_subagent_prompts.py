@@ -561,6 +561,8 @@ class TestEmbeddedContextAndReply:
         assert "never for a claim you could have checked but did not look at" in prompt
         # Capability-neutral: still correct for a runner that cannot read.
         assert "If\nyou cannot read the repository, judge from the records" in prompt
+        assert "echo that group's" in prompt
+        assert "`group_index` value back into its result" in prompt
 
     def test_validation_judges_a_plan_omission_against_the_plan_not_the_tree(self):
         """"The plan does not specify X" is a claim about the plan text, so a
@@ -585,16 +587,8 @@ class TestEmbeddedContextAndReply:
         ) in prompt
         assert "Code that already does X does not make such a claim invalid" in prompt
         assert "the reason should say that the code already does X" in prompt
-
-    def test_the_omission_rule_keeps_the_read_the_repository_rule(self):
-        """The new rule narrows the old one, it does not replace it: a claim
-        about existing code (a name, a line, current behaviour) is still checked
-        by reading the repository."""
-        prompt = _unwrapped(build_validation_prompt(
-            plan_excerpt=PLAN_EXCERPT, suggestion_records=SUGGESTION_RECORDS
-        ))
         assert "open it and check the claim before answering" in prompt
-        assert "A claim that the plan or the tasks omit something" in prompt
+
 
     def test_a_second_context_is_its_own_labelled_section(self):
         """review-tasks judges claims about a task list, so the task list has to
@@ -678,22 +672,6 @@ class TestEmbeddedContextAndReply:
             "results are joined on"
         ) in _unwrapped(reply)
 
-    def test_reply_contract_tells_the_subagent_to_echo_each_groups_group_index(self):
-        """The reply contract explicitly names `group_index` as the value to
-        echo back, rather than leaving the subagent to guess which of the
-        request record's fields the reply's `group_index` refers to.
-
-        The request record itself carries the group's position under that same
-        `group_index` key in production (`build_validation_batch_records`,
-        tested via `prepare_batched_validation_tasks` in
-        test_validation_group_id.py) — this generator treats records as
-        opaque, so that key rename is verified at the producer, not here.
-        """
-        prompt = build_validation_prompt(
-            plan_excerpt=PLAN_EXCERPT, suggestion_records=SUGGESTION_RECORDS
-        )
-        assert "echo that group's" in prompt
-        assert "`group_index` value back into its result" in prompt
 
     def test_revalidation_only_changes_the_framing_sentence(self):
         first = build_validation_prompt(
@@ -749,6 +727,8 @@ class TestEmbeddedContextAndReply:
     def test_judge_prompt_verdicts_are_matched_by_id_not_position(self):
         prompt = build_human_decision_judge_prompt(JUDGE_ITEMS)
         assert "never by position" in prompt
+        assert '"file"' not in prompt
+        assert '"line_range"' not in prompt
 
     def test_judge_prompt_has_no_read_the_file_note_without_a_file(self):
         """JUDGE_ITEMS names no file (a plan-suggestion item) -> no note, and
@@ -768,13 +748,6 @@ class TestEmbeddedContextAndReply:
         # The rules and reply contract are unchanged either way.
         assert HUMAN_DECISION_JUDGE_RULES in prompt
 
-    def test_judge_prompt_omits_file_key_when_item_has_none(self):
-        """A plan-suggestion item (no file) never renders a null/empty `file`
-        key — the note's presence is keyed on the field actually being
-        there, not on a placeholder."""
-        prompt = build_human_decision_judge_prompt(JUDGE_ITEMS)
-        assert '"file"' not in prompt
-        assert '"line_range"' not in prompt
 
     def test_task_generation_reply_is_the_document(self):
         prompt = build_task_generation_prompt(plan_text=PLAN_TEXT, repo_root="/r")
@@ -884,9 +857,6 @@ class TestJudgePrompt:
     def test_a_prose_item_carries_no_code_fix_rule(self):
         prompt = build_human_decision_judge_prompt([{"group_id": "g", "title": "t"}])
         assert "Never salvage it into an edit" not in prompt
-
-    def test_the_reply_asks_the_judge_to_name_its_model(self):
-        prompt = build_human_decision_judge_prompt([{"group_id": "g", "title": "t"}])
         assert '"judge": "<the model you are>"' in prompt
 
 

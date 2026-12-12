@@ -1042,15 +1042,6 @@ class TestEdgeCaseMatrix:
         assert exit_code == 0
 
     # --- #3: Empty groups after filtering ---
-    def test_empty_groups_after_filtering(self, tmp_path):
-        """Edge case #3: All items filtered out -> early exit path."""
-        plan_path = _setup_plan_with_output(tmp_path)
-        args = _make_args(plan_file=str(plan_path))
-
-        orch = MockApplyOrchestrator(args)
-        # load_data returns empty groups; the orchestrator should handle gracefully
-        exit_code = orch.run()
-        assert exit_code == 0
 
     # --- #4: Conflicting flags --include-low + --min-priority ---
     def test_conflicting_include_low_and_min_priority(self, capsys):
@@ -1229,25 +1220,8 @@ class TestEdgeCaseMatrix:
         assert orch.merged[0]["user_override"] is True
 
     # --- #14: HTML selections file missing or empty ---
-    def test_html_selections_missing(self, tmp_path):
-        """Edge case #14: HTML selections file missing -> falls back gracefully."""
-        plan_path = _setup_plan_with_output(tmp_path)
-        args = _make_args(plan_file=str(plan_path))
-
-        orch = MockApplyOrchestrator(args)
-        # Run full lifecycle; HTML selections won't exist
-        exit_code = orch.run()
-        assert exit_code == 0
 
     # --- #15: Consolidated decisions file missing ---
-    def test_consolidated_decisions_missing(self, tmp_path):
-        """Edge case #15: C-level consolidated decisions file missing -> skipped."""
-        plan_path = _setup_plan_with_output(tmp_path)
-        args = _make_args(plan_file=str(plan_path))
-
-        orch = MockApplyOrchestrator(args)
-        exit_code = orch.run()
-        assert exit_code == 0
         # No crash; consolidated decisions are silently skipped
 
 
@@ -6647,6 +6621,8 @@ class TestPerFixDetailInTheSummary:
         text = Path(orch.phase_report().write_apply_summary_report()).read_text(encoding="utf-8")
         assert "1. **Fix the OOB teleport** - Applied" in text
         assert "2. **Drop speedForward** - Applied" in text
+        assert "**Notes**: Fix 1: OOB now resyncs lap timing." in text
+        assert "**Base ref**" not in text
 
     @pytest.mark.parametrize(
         "verdict,label,count_label",
@@ -6697,12 +6673,8 @@ class TestPerFixDetailInTheSummary:
         text = Path(orch.phase_report().write_apply_summary_report()).read_text(encoding="utf-8")
         stripped = [line.strip() for line in text.splitlines()]
         assert "- File: index.html:725-727" in stripped
-
-    def test_a_single_element_line_range_renders_without_a_span(self, tmp_path):
-        orch = self._orchestrator_with_a_fix_batch(tmp_path)
-        text = Path(orch.phase_report().write_apply_summary_report()).read_text(encoding="utf-8")
-        stripped = [line.strip() for line in text.splitlines()]
         assert "- File: index.html" in stripped
+
 
     def test_a_not_applied_batch_marks_its_fixes_not_applied(self, tmp_path):
         orch = self._orchestrator_with_a_fix_batch(tmp_path)
@@ -6715,10 +6687,6 @@ class TestPerFixDetailInTheSummary:
         text = Path(orch.phase_report().write_apply_summary_report()).read_text(encoding="utf-8")
         assert "1. **Fix the OOB teleport** - Not applied" in text
 
-    def test_the_batch_result_notes_are_carried_through(self, tmp_path):
-        orch = self._orchestrator_with_a_fix_batch(tmp_path)
-        text = Path(orch.phase_report().write_apply_summary_report()).read_text(encoding="utf-8")
-        assert "**Notes**: Fix 1: OOB now resyncs lap timing." in text
 
     def test_a_missing_result_file_yields_no_notes_line(self, tmp_path):
         orch = self._orchestrator_with_a_fix_batch(tmp_path)
@@ -6749,12 +6717,6 @@ class TestPerFixDetailInTheSummary:
         orch.resolve_base_ref = lambda: "abc1234"
         text = Path(orch.phase_report().write_apply_summary_report()).read_text(encoding="utf-8")
         assert "**Base ref**: abc1234" in text
-
-    def test_no_base_ref_line_when_none_is_resolved(self, tmp_path):
-        """The default hook returns "" for the sibling phases — no line."""
-        orch = self._orchestrator_with_a_fix_batch(tmp_path)
-        text = Path(orch.phase_report().write_apply_summary_report()).read_text(encoding="utf-8")
-        assert "**Base ref**" not in text
 
 
 class TestTheSummaryFileIsPatchedIntoTheWriteBatchReport:

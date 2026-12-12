@@ -189,6 +189,7 @@ class TestFilterItems:
         assert valid[0]["group_index"] == 1
         assert len(needs_human) == 0
         assert len(skipped) == 0
+        assert valid[0]["_importance"] == "HIGH"
 
     def test_filter_invalid_items(self, invalid_group):
         """Test that invalid items go to skipped list."""
@@ -359,12 +360,6 @@ class TestFilterItems:
         )
 
         assert len(report["warnings"]) > 0
-
-    def test_importance_added_to_group(self, valid_group):
-        """Test that _importance is added to each group."""
-        valid, needs_human, skipped, report = filter_items([valid_group])
-
-        assert valid[0]["_importance"] == "HIGH"
 
 
 class TestMinPriority:

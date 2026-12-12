@@ -329,11 +329,6 @@ class TestTheShimSaysSo:
         # The hook's refusal repeats this, so the two must not disagree.
         assert "once nothing else is left to do, end your turn" in paragraph
         assert "is how you wait" not in paragraph
-
-    def test_it_sends_a_batch_back_rather_than_editing_it(self):
-        """Racing 08's host sent a batch back with `SendMessage` when its
-        diff broke the game; the shim makes that the rule."""
-        paragraph = self._paragraph()
         assert "send the batch back to the subagent that ran it with `SendMessage`" in paragraph
         assert "Never edit a batch's files yourself" in paragraph
 

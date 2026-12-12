@@ -969,25 +969,10 @@ class TestPassWithAFlag:
         _result, record = graded
         assert record["outcome"] == "pass"
         assert record["rows"][-1]["outcome"] == "pass"
-
-    def test_and_it_says_it_was_retried_where_a_reader_counts(self, graded):
-        _result, record = graded
         assert len(record["rows"]) == 2
         assert record["rows"][0]["outcome"] == "fail"
         assert "attempt 2 of 2" in record["rows"][-1]["reason"]
         assert "retry.json" in record["rows"][-1]["reason"]
-
-    def test_the_promotion_still_stands_and_carries_the_flag_with_it(self, graded):
-        """The capability was demonstrated — by an attempt whose bundle is whole.
-
-        Withholding the promotion would say the opposite of what happened: the
-        never-started attempt is evidence about nothing, and the graded one is
-        evidence about the host. What the promotion may not do is arrive without
-        the retry attached, and it cannot: the record that carries it is the
-        record that carries both rows.
-        """
-        _result, record = graded
         assert record["promotions"], (
             "a graded, green attempt promotes what it demonstrated")
         assert {edit["evidence"] for edit in record["promotions"]} == {ROW_A}
-        assert len(record["rows"]) == 2

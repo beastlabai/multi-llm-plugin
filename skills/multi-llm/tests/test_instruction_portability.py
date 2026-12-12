@@ -3157,6 +3157,9 @@ class TestLayerTwoPollLoop:
             f"nothing; sentence: {sentence}"
         )
         assert "milliseconds here" in sentence, sentence
+        assert (f"give that launch call a timeout of its own, the longest the "
+                f"parameter takes: {caps.NATIVE_LAUNCH_TIMEOUT_MS} here, in "
+                "milliseconds") in sentence, sentence
 
     @pytest.mark.parametrize("rel", sorted(FAN_OUT_POLL))
     def test_the_launch_timeout_is_pointed_at_not_promised_away(self, rel):
@@ -3178,15 +3181,6 @@ class TestLayerTwoPollLoop:
         assert "7200000" not in flat, (
             f"{rel} hard-codes the launch timeout; the number is the shim's (D5)")
 
-    def test_the_place_the_launch_pointer_names_states_the_number(self):
-        """The four cores' launch pointer resolves to the `native` sentence,
-        rendered from `NATIVE_LAUNCH_TIMEOUT_MS`, so the number is never typed."""
-        from utils import host_capabilities as caps
-
-        sentence = caps.verb_sentence("claude-code", "detach")
-        assert (f"give that launch call a timeout of its own, the longest the "
-                f"parameter takes: {caps.NATIVE_LAUNCH_TIMEOUT_MS} here, in "
-                "milliseconds") in sentence, sentence
 
     def test_resume_detection_does_not_reaggregate_away_unfinished_models(self):
         """Fable's second pass, finding 1: case (d) read every per-model-files,

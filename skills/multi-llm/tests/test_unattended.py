@@ -1264,11 +1264,6 @@ class TestDocumentedResolutions:
             "the skip-by-default branch was decided by a TTY probe (D6 row 12)"
         )
         assert "--review-tasks" in text, "the explicit opt-in must be named"
-
-    def test_phase_failure_recovery_is_fail_closed_under_yes(self):
-        text = (SKILL_ROOT / "instructions" / "full-workflow.md").read_text(
-            encoding="utf-8"
-        )
         assert '"ask whether to continue" still applies' not in text, (
             "row 14: unattended, a crash is a terminal condition, never a question"
         )

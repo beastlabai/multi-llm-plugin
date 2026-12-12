@@ -448,6 +448,8 @@ class TestGenerateBatchPrompt:
         assert "## T002: Core" not in prompt
         assert "carries no snapshot of" in prompt
         assert "Read the file (step 1 below)" in prompt
+        assert "{prior_changes_context}" in prompt
+        assert "## Changes Applied in Prior Batches" in prompt
 
     def test_prompt_still_tells_the_runner_to_read_the_file_first(self, tasks_content):
         """Step 1 of both prompt formats still says to read the live file."""
@@ -518,31 +520,6 @@ class TestGenerateBatchPrompt:
         assert "{prior_changes_context}" in prompt
         assert "## Changes Applied in Prior Batches" in prompt
 
-    def test_multi_suggestion_includes_prior_changes_placeholder(self, tasks_content):
-        """Multiple suggestion format includes {prior_changes_context} placeholder."""
-        suggestions = [
-            {
-                "title": "Add validation",
-                "type": "addition",
-                "reference": "T001",
-                "importance": "HIGH",
-                "description": "Add input validation.",
-            },
-            {
-                "title": "Fix error handling",
-                "type": "modification",
-                "reference": "T001",
-                "importance": "MEDIUM",
-                "description": "Fix error handling.",
-            },
-        ]
-        batch = self._make_batch(suggestions, section_key="### Task T001: Setup")
-        orch = self._make_orchestrator(tasks_content=tasks_content)
-        prompt = orch._generate_single_batch_prompt(batch)
-
-        assert "{prior_changes_context}" in prompt
-        assert "## Changes Applied in Prior Batches" in prompt
-
 
 # ---------------------------------------------------------------------------
 # Tests: filter_items() (from utils.filtering)
@@ -559,13 +536,8 @@ class TestFilterSuggestions:
         # Groups 0 and 2 are valid
         assert len(valid) == 2
         assert all(g["validation_status"] == "valid" for g in valid)
-
-    def test_needs_human_items_identified(self, merged_groups):
-        """Needs-human-decision items go to needs_human list."""
-        valid, needs_human, skipped, report = filter_items(merged_groups)
-
-        # Group 1 (needs-human-decision) + Group 3 (validation_failed)
         assert len(needs_human) == 2
+
 
     def test_skip_all_human_skips_human_items(self, merged_groups):
         """skip_all_human=True skips all human-review items."""
@@ -1030,6 +1002,7 @@ class TestCLIArgumentParsing:
         with patch("sys.argv", ["prog", "--plan-file", "p.md"]):
             args = ApplyTaskSuggestionsOrchestrator.parse_args()
         assert args.max_batch_size == 4
+        assert args.batch_review_mode == "by-importance"
 
     def test_max_batch_size_custom_is_refused(self, capsys):
         """--max-batch-size had no effect; another value than 4 is refused at
@@ -1067,11 +1040,6 @@ class TestCLIArgumentParsing:
                 args = ApplyTaskSuggestionsOrchestrator.parse_args()
             assert args.batch_review_mode == mode
 
-    def test_batch_review_mode_default(self):
-        """--batch-review-mode default is by-importance."""
-        with patch("sys.argv", ["prog", "--plan-file", "p.md"]):
-            args = ApplyTaskSuggestionsOrchestrator.parse_args()
-        assert args.batch_review_mode == "by-importance"
 
     def test_skip_flag(self):
         """--skip flag is parsed."""
@@ -1150,13 +1118,9 @@ class TestMergeValidationWithGroups:
         assert merged[1]["validation_status"] == "needs-human-decision"
         assert merged[2]["validation_status"] == "valid"
         assert merged[3]["validation_status"] == "validation_failed"
-
-    def test_error_type_copied(self, sample_groups, sample_validation):
-        """error_type and recoverable fields are copied from validation."""
-        merged = merge_validation_with_groups(sample_groups, sample_validation)
-
         assert merged[3]["validation_error_type"] == "parsing_error"
         assert merged[3]["validation_recoverable"] is True
+
 
     def test_missing_validation_defaults_to_needs_human(self, sample_groups):
         """Groups without validation default to needs-human-decision."""

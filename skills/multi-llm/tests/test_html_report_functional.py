@@ -164,64 +164,18 @@ class TestHtmlReportStructure:
         assert ".group-card" in html
         assert ".filter-btn" in html
         assert ".badge" in html
-
-    def test_javascript_is_inline(self, basic_groups, sample_plan, tmp_path):
-        """JavaScript is embedded inline in the HTML."""
-        phase_dir = tmp_path / "review-plan"
-        phase_dir.mkdir()
-
-        html = generate_html_report(
-            groups=basic_groups,
-            plan_path=sample_plan,
-            phase_dir=phase_dir,
-            phase_type="review-plan",
-            models=["claude-3-opus"],
-            template_style="flat",
-        )
-
         assert "<script>" in html
-        # Check for key JS function names from flat template
         assert "function renderHeader" in html or "renderHeader" in html
         assert "function applyFilters" in html or "applyFilters" in html
         assert "function exportSelections" in html or "exportSelections" in html
-
-    def test_filters_section_present(self, basic_groups, sample_plan, tmp_path):
-        """HTML contains filter controls section."""
-        phase_dir = tmp_path / "review-plan"
-        phase_dir.mkdir()
-
-        html = generate_html_report(
-            groups=basic_groups,
-            plan_path=sample_plan,
-            phase_dir=phase_dir,
-            phase_type="review-plan",
-            models=["claude-3-opus"],
-            template_style="flat",
-        )
-
-        # Filter section elements from flat template
         assert 'id="model-filter"' in html
         assert 'id="importance-filters"' in html
         assert 'id="category-filter"' in html
         assert 'id="validation-filters"' in html
-
-    def test_export_buttons_present(self, basic_groups, sample_plan, tmp_path):
-        """HTML contains export action buttons."""
-        phase_dir = tmp_path / "review-plan"
-        phase_dir.mkdir()
-
-        html = generate_html_report(
-            groups=basic_groups,
-            plan_path=sample_plan,
-            phase_dir=phase_dir,
-            phase_type="review-plan",
-            models=["claude-3-opus"],
-            template_style="flat",
-        )
-
         assert 'id="btn-export"' in html
         assert 'id="btn-copy"' in html
         assert "Export Selections" in html
+
 
     def test_report_data_json_is_valid(self, basic_groups, sample_plan, tmp_path):
         """Embedded report data JSON is valid and parseable."""
@@ -349,49 +303,13 @@ Third step content.
         # before "Error Handling" (valid, rank 1).  Each group keeps its original index.
         assert data["groups"][0]["index"] == 2  # Performance (originally group 2)
         assert data["groups"][1]["index"] == 1  # Error Handling (originally group 1)
-
-    def test_suggestion_ids_correctly_generated(self, multi_group_data, multi_section_plan, tmp_path):
-        """Suggestion IDs follow G{group}S{suggestion} pattern using original indices."""
-        phase_dir = tmp_path / "review-plan"
-        phase_dir.mkdir()
-
-        html = generate_html_report(
-            groups=multi_group_data,
-            plan_path=multi_section_plan,
-            phase_dir=phase_dir,
-            phase_type="review-plan",
-            models=["claude-3-opus", "gpt-4", "gemini-2.5-flash"],
-        )
-
-        data = extract_report_data(html)
-
-        # After priority sorting: groups[0] = Performance (originally G2),
-        # groups[1] = Error Handling (originally G1).
-        # IDs are assigned at build time using the original index, before sorting.
         assert data["groups"][0]["suggestions"][0]["id"] == "G2S1"  # Performance
-        # Error Handling suggestions
         assert data["groups"][1]["suggestions"][0]["id"] == "G1S1"
         assert data["groups"][1]["suggestions"][1]["id"] == "G1S2"
-
-    def test_section_contexts_extracted_and_embedded(self, multi_group_data, multi_section_plan, tmp_path):
-        """Section contexts are extracted from plan and embedded in report."""
-        phase_dir = tmp_path / "review-plan"
-        phase_dir.mkdir()
-
-        html = generate_html_report(
-            groups=multi_group_data,
-            plan_path=multi_section_plan,
-            phase_dir=phase_dir,
-            phase_type="review-plan",
-            models=["claude-3-opus", "gpt-4", "gemini-2.5-flash"],
-        )
-
-        data = extract_report_data(html)
-
-        # Section contexts should be present
         assert "sectionContexts" in data
         assert "### Step 1" in data["sectionContexts"]
         assert "First step details" in data["sectionContexts"]["### Step 1"]
+
 
     def test_log_snippets_embedded(self, multi_group_data, multi_section_plan, tmp_path):
         """Log snippets are embedded when log files exist."""

@@ -794,14 +794,11 @@ class TestTheRunbooksSayWhatARetryRanAndWhatAFileWas:
         text = _flat(name)
         assert "`[SKIP] <model> - already has results`" in text
         assert "tell the user which model re-ran and which kept its result" in text
-
-    @pytest.mark.parametrize("name", _REVIEW_RUNBOOKS)
-    def test_the_report_step_relays_the_result_file_lines(self, name):
-        text = _flat(name)
         assert "`[RESULT_FILE_MISNAMED] <model> wrote its result to <file> instead of <file>; …`" in text
         assert "`[RESULT_SET_ASIDE] <file> is not the result file of any model this review ran (…)`" in text
         assert "`**Result files:**`" in text
         assert "Never guess where such a file came from" in text
+
 
     def test_the_documented_skip_line_is_what_both_lanes_print(self):
         for path in ("code_review_orchestrator.py", "utils/review_orchestrator_base.py"):

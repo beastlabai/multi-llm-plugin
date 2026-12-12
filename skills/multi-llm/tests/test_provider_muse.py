@@ -264,12 +264,8 @@ class TestMuseProvider:
             "--model", "muse-spark-1.2",
             "Analyze this",
         ]
-
-    def test_muse_build_command_disables_approval(self, provider):
-        """--disable-approval is mandatory: an approval prompt hangs headless runs."""
-        cmd = provider.build_command("Analyze this", "muse-spark-1.2")
-
         assert "--disable-approval" in cmd
+
 
     def test_muse_build_command_disables_sandbox(self, provider):
         """D6: muse's shell sandbox is bubblewrap, which a stock Ubuntu 24.04

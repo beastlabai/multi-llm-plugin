@@ -609,6 +609,9 @@ def test_the_tool_routes_are_told_to_list_them():
     # Fix round 22: the `markdown` it says to copy lists them.
     assert "the manual tasks it lists included" in line
     assert "Workflow complete." in line
+    assert "It says \"Workflow complete.\" only when it is `complete`" in line
+    assert "never write those words yourself" in line
+    assert "even when a notice lists manual tasks" in line
 
 
 def test_the_tool_routes_are_told_to_relay_them_on_any_result():
@@ -645,19 +648,6 @@ def test_no_doc_says_only_the_complete_block_renders_them():
         assert "only the complete block renders them" not in text, path
     text = " ".join((SKILL_ROOT / contract).read_text(encoding="utf-8").split())
     assert "every block renders them, after a command block's commands too" in text
-
-
-def test_the_tool_routes_say_workflow_complete_only_on_a_complete_result():
-    """OpenCode racing run 4, phase 06: after implement, with a `command`
-    naming review-code and a notice listing the manual tasks left, the host
-    wrote "Workflow complete. Manual tasks left …". The line now says when
-    the sentence belongs, and that it never does otherwise."""
-    import modes
-
-    line = modes.TOOL_USER_NEXT_STEP_LINE
-    assert "It says \"Workflow complete.\" only when it is `complete`" in line
-    assert "never write those words yourself" in line
-    assert "even when a notice lists manual tasks" in line
 
 
 # ---------------------------------------------------------------------------

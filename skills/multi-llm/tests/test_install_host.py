@@ -482,6 +482,7 @@ class TestCheckAssertions:
         result = check(self.HOST, skill, env, project)
         assert [row.number for row in result.rows] == [1, 2, 3, 4, 5]
         assert result.ok, [(r.number, r.detail) for r in result.failures]
+        assert any("[NOT_YET_LOADED]" in note for note in result.notes)
 
     def test_row_one_fails_when_no_shim_is_installed(
         self, skill, env, project, ready
@@ -800,13 +801,6 @@ class TestCheckAssertions:
         assert hi.runner_available("definitely-not-a-provider") is False
         assert init_config._available_providers({}) == []
 
-    def test_the_reload_state_is_reported_and_does_not_fail(
-        self, skill, env, project, ready
-    ):
-        install(self.HOST, skill, env, project)
-        result = check(self.HOST, skill, env, project)
-        assert result.ok
-        assert any("[NOT_YET_LOADED]" in note for note in result.notes)
 
     def test_a_non_installable_host_runs_rows_three_to_five(
         self, skill, env, project, ready

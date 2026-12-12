@@ -418,18 +418,8 @@ class TestTheUnionOverTheRegistry:
             union |= set(_ladder(name).rungs)
 
         assert union <= LADDER_RUNGS
-
-    def test_every_rung_is_claimed_by_at_least_one_registered_provider(self):
-        """A rung nothing accepts is a rung nothing measured.
-
-        The ladder is a union of measurements, not an aspiration: if this goes
-        red the honest fix is to drop the rung, not to add it to an adapter.
-        """
-        union = set()
-        for name in _registry_provider_names():
-            union |= set(_ladder(name).rungs)
-
         assert LADDER_RUNGS - union == set()
+
 
     def test_every_off_ladder_name_in_the_tree_is_declared_somewhere(self):
         """Across the registry, only spellings and second-axis variants are off-ladder."""

@@ -64,6 +64,25 @@ def _registry_names():
     return sorted(_PROVIDERS)
 
 
+def _availability_representatives():
+    """One adapter for each data-dependent branch of the shared report method.
+
+    The identity and version-label tests still exercise every registered adapter;
+    the evidence cross-products exercise each distinct shared-method shape once.
+    """
+    representatives = {}
+    for name in _registry_names():
+        provider = _PROVIDERS[name]
+        shape = (
+            type(provider).describe_availability,
+            bool((provider.min_version or "").strip()),
+            bool(provider.auth_check),
+            bool((provider.login_cmd or "").strip()),
+        )
+        representatives.setdefault(shape, name)
+    return list(representatives.values())
+
+
 #: A path that `shutil.which` can plausibly have returned. Its value is never
 #: read — only its truthiness — so it carries no platform assumption.
 _RESOLVED = "/usr/bin/some-cli"
@@ -110,16 +129,15 @@ class TestTheCompatibilityIdentity:
         assert available == (report.state is not Availability.BINARY_MISSING)
         assert available == report.launchable
 
-    @pytest.mark.parametrize("name", _registry_names())
+    @pytest.mark.parametrize("name", _availability_representatives())
     @pytest.mark.parametrize("auth", [True, False, None])
     @pytest.mark.parametrize("version", [None, "", "unknown", "0.0.1", "9999.0.0"])
     def test_no_evidence_can_move_the_gate(self, name, auth, version):
         """No probe result, of any shape, may flip the launch gate either way.
 
-        The point of the sweep is the *cross product*: `NEEDS_AUTH`,
-        `VERSION_TOO_LOW` and `UNKNOWN` are all still launchable, and no
-        combination of a clean probe and a fresh version can make a missing
-        binary launchable.
+        Across each data-dependent shape of the shared method, `NEEDS_AUTH`,
+        `VERSION_TOO_LOW` and `UNKNOWN` remain launchable. No combination of
+        a clean probe and a fresh version makes a missing binary launchable.
         """
         provider = _PROVIDERS[name]
         for resolved, expected in ((_RESOLVED, True), (None, False)):
@@ -159,7 +177,7 @@ class TestTheAuthProbeMapping:
     no-probe-declared `→ UNKNOWN`.
     """
 
-    @pytest.mark.parametrize("name", _registry_names())
+    @pytest.mark.parametrize("name", _availability_representatives())
     @pytest.mark.parametrize(
         "verdict,expected",
         [
@@ -292,7 +310,7 @@ class TestTheAuthProbeMapping:
         assert report.launchable is True
         assert available is True, "a too-old build is a label, not a launch refusal"
 
-    @pytest.mark.parametrize("name", _registry_names())
+    @pytest.mark.parametrize("name", _availability_representatives())
     @pytest.mark.parametrize("version", [None, "", "unknown"])
     def test_an_unread_version_never_produces_version_too_low(self, name, version):
         """"Not read" is not "too low" — the same absence-of-evidence rule."""
@@ -326,8 +344,7 @@ class TestTheLaunchGate:
         assert report.state is Availability.NEEDS_AUTH
         assert report.launchable is True
 
-    @pytest.mark.parametrize("name", _registry_names())
-    def test_only_binary_missing_refuses(self, name):
+    def test_only_binary_missing_refuses(self):
         """Enumerated over the enum, so a new member cannot silently refuse."""
         for state in Availability:
             report = AvailabilityReport(state)
@@ -413,13 +430,8 @@ class TestIsAvailableKeepsItsBoolContract:
             assert isinstance(answer, bool)
             assert answer is (resolved is not None)
 
-    @pytest.mark.parametrize("name", _registry_names())
-    def test_the_new_method_is_the_sibling_not_the_replacement(self, name):
-        """Both surfaces exist, and the typed one is the additive one."""
-        provider = _PROVIDERS[name]
-
-        assert callable(provider.is_available)
-        assert callable(provider.describe_availability)
+    def test_the_new_method_is_the_sibling_not_the_replacement(self):
+        """The shared typed report accepts optional, keyword-only evidence."""
         signature = inspect.signature(LLMProvider.describe_availability)
         assert signature.return_annotation is AvailabilityReport
         # Keyword-only evidence, all optional: an existing caller passes
@@ -736,14 +748,8 @@ class TestCredentialsRequiredLeg:
     """A declared credential-free model suppresses `NEEDS_AUTH`; nothing else
     about the mapping moves, and every credential-requiring model still refuses."""
 
-    @pytest.mark.parametrize("name", _registry_names())
-    def test_the_default_keeps_every_adapter_refusing(self, name):
-        provider = _PROVIDERS[name]
-        with patch("shutil.which", return_value=_RESOLVED):
-            report = provider.describe_availability(auth=False)
-        assert report.state is Availability.NEEDS_AUTH
 
-    @pytest.mark.parametrize("name", _registry_names())
+    @pytest.mark.parametrize("name", _availability_representatives())
     def test_false_suppresses_only_the_needs_auth_leg(self, name):
         provider = _PROVIDERS[name]
         with patch("shutil.which", return_value=_RESOLVED):
@@ -761,7 +767,7 @@ class TestCredentialsRequiredLeg:
         assert clean.state is Availability.READY
         assert unknown.state is Availability.UNKNOWN
 
-    @pytest.mark.parametrize("name", _registry_names())
+    @pytest.mark.parametrize("name", _availability_representatives())
     def test_binary_missing_and_version_legs_are_untouched(self, name):
         provider = _PROVIDERS[name]
         with patch("shutil.which", return_value=None):

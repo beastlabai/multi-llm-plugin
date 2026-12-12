@@ -462,7 +462,6 @@ Step 3 content.
 Content here.
 
 
-
 ### Step 2
 More content.
 """
@@ -806,6 +805,10 @@ Second step details.
         assert "Error Handling" in html
         assert "Performance" in html
         assert "Add try-catch block" in html
+        assert '"totalGroups": 2' in html
+        assert '"totalSuggestions": 2' in html
+        assert '"validCount": 1' in html
+        assert '"needsHumanCount": 1' in html
 
     def test_handles_empty_groups(self, sample_plan, tmp_path):
         """Handles empty groups list."""
@@ -854,23 +857,6 @@ Second step details.
         assert "Error: Template Not Found" in html
         assert "<!DOCTYPE html>" in html
 
-    def test_includes_summary_statistics(self, sample_groups, sample_plan, tmp_path):
-        """HTML includes summary statistics."""
-        phase_dir = tmp_path / "review-plan"
-        phase_dir.mkdir()
-
-        html = generate_html_report(
-            groups=sample_groups,
-            plan_path=sample_plan,
-            phase_dir=phase_dir,
-            phase_type="review-plan",
-            models=["claude-3-opus"],
-        )
-
-        assert '"totalGroups": 2' in html
-        assert '"totalSuggestions": 2' in html
-        assert '"validCount": 1' in html
-        assert '"needsHumanCount": 1' in html
 
     def test_includes_failed_models(self, sample_groups, sample_plan, tmp_path):
         """HTML includes failed models info."""

@@ -295,19 +295,10 @@ class TestPiToolAllowlist:
         from utils.providers.pi import PI_TOOLS
 
         assert PI_TOOLS == ("read", "grep", "find", "bash", "write")
-
-    def test_the_list_is_built_in_vocabulary_only(self):
-        """An unknown name would be dropped silently, never refused."""
-        from utils.providers.pi import PI_TOOLS
-
         assert set(PI_TOOLS) <= self.BUILTINS
         assert len(set(PI_TOOLS)) == len(PI_TOOLS)
-
-    def test_edit_is_not_allowed(self):
-        """``write`` covers the output file; ``edit`` stays out (D3.1)."""
-        from utils.providers.pi import PI_TOOLS
-
         assert "edit" not in PI_TOOLS
+
 
     def test_no_name_carries_a_separator(self):
         """A comma or a space inside a name would split or merge names."""

@@ -108,8 +108,18 @@ def _file_text(mode, capsys, *extra) -> str:
 # The pages are the --to-file text, every byte once
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"size-{s or 'default'}")
-@pytest.mark.parametrize("mode", CORE_MODES + NO_CORE_MODES)
+# Every mode keeps a default-size round trip. Paging arithmetic is shared;
+# alternate sizes need one populated core and one mode without a core.
+_PAGE_CASES = [
+    (mode, None) for mode in CORE_MODES + NO_CORE_MODES
+] + [
+    (mode, size)
+    for mode in ("review-plan", "status")
+    for size in SIZES if size is not None
+]
+
+
+@pytest.mark.parametrize("mode,size", _PAGE_CASES)
 def test_the_pages_joined_are_the_core_exactly(repo, mode, size, capsys):
     pages = _all_pages(mode, capsys, size)
     joined = "".join(body for _header, _banner, body in pages)
@@ -126,18 +136,12 @@ def test_the_pages_joined_are_the_core_exactly(repo, mode, size, capsys):
     sha = hashlib.sha256(joined.encode("utf-8")).hexdigest()[:12]
     assert {(h["count"], h["sha"]) for h, _b, _p in pages} == {(str(len(pages)), sha)}
     assert all(body.endswith("\n") and body for _h, _b, body in pages)
-
-
-@pytest.mark.parametrize("size", SIZES, ids=lambda s: f"size-{s or 'default'}")
-@pytest.mark.parametrize("mode", CORE_MODES)
-def test_no_page_prints_more_than_its_size(repo, mode, size, capsys):
-    """Between its two lines a page holds at most the page size, page 1's
-    banner included, unless one line alone is longer."""
     limit = size or multi_llm.CORE_PAGE_SIZE_DEFAULT
-    for header, banner, body in _all_pages(mode, capsys, size):
-        printed = len((banner + body).encode("utf-8"))
-        one_line = body.count("\n") == 1
-        assert printed <= limit or one_line, (header.group(0), printed)
+    for header, banner, body in pages:
+        printed_bytes = len((banner + body).encode("utf-8"))
+        assert printed_bytes <= limit or body.count("\n") == 1, (
+            header.group(0), printed_bytes,
+        )
 
 
 def _host_section_invariants(pages, joined, host="codex"):

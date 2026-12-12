@@ -505,21 +505,10 @@ class TestBuildSortConfig:
         """sortConfig has validationOrder matching the module constant."""
         config = build_sort_config()
         assert config["validationOrder"] == VALIDATION_ORDER
-
-    def test_contains_importance_order(self):
-        """sortConfig has importanceOrder matching the module constant."""
-        config = build_sort_config()
         assert config["importanceOrder"] == IMPORTANCE_ORDER
-
-    def test_unknown_status_rank(self):
-        """sortConfig has unknownStatusRank = 5."""
-        config = build_sort_config()
         assert config["unknownStatusRank"] == 5
-
-    def test_unknown_importance_rank(self):
-        """sortConfig has unknownImportanceRank = 3."""
-        config = build_sort_config()
         assert config["unknownImportanceRank"] == 3
+
 
     def test_returns_dict(self):
         """build_sort_config returns a dict."""

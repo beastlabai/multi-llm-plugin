@@ -147,13 +147,11 @@ class TestGenerateTasksMarkdown:
         assert "**Dependencies**: None" in result
         # T002 depends on T001
         assert "**Dependencies**: T001" in result
-
-    def test_files_displayed(self, sample_tasks_json):
-        """Test that files to create/modify are shown."""
-        result = generate_tasks_markdown(sample_tasks_json, "plan.md")
-
         assert "**Files to create**: src/main.py" in result
         assert "**Files to modify**: src/main.py" in result
+        assert "**Complexity**: low" in result
+        assert "**Complexity**: medium" in result
+
 
     def test_a_task_that_declares_no_files_still_renders_both_lines(self):
         """An empty file list is rendered as `none`, never as a missing line.
@@ -199,12 +197,6 @@ class TestGenerateTasksMarkdown:
         assert [t.files_to_create for t in parsed] == [[]]
         assert [t.files_to_modify for t in parsed] == [[]]
 
-    def test_complexity_displayed(self, sample_tasks_json):
-        """Test that complexity is shown."""
-        result = generate_tasks_markdown(sample_tasks_json, "plan.md")
-
-        assert "**Complexity**: low" in result
-        assert "**Complexity**: medium" in result
 
     def test_the_declared_complexity_survives_the_round_trip(self, sample_tasks_json):
         """Render then re-parse: the decomposer reads the line it was given.
@@ -385,13 +377,11 @@ class TestGenerateDependencyDiagram:
         assert 'T003["T003: Add tests"]' in result
         assert "T001 --> T002" in result
         assert "T002 --> T003" in result
-
-    def test_no_incoming_edges_for_root_tasks(self, sample_tasks_json):
-        """Test that tasks with no dependencies have no incoming edges."""
-        result = generate_dependency_diagram(sample_tasks_json)
-
-        # T001 has no dependencies, so nothing should point to it
         assert "--> T001" not in result
+        assert "style T001 fill:#90ee90" in result  # low = green
+        assert "style T002 fill:#f4a460" in result  # medium = orange
+        assert "style T003 fill:#f4a460" in result  # medium = orange
+
 
     def test_title_truncation(self):
         """Test that long titles are truncated to ~40 chars."""
@@ -417,13 +407,6 @@ class TestGenerateDependencyDiagram:
 
         assert 'T001["T001: Short title"]' in result
 
-    def test_complexity_styling(self, sample_tasks_json):
-        """Test that nodes are styled by complexity."""
-        result = generate_dependency_diagram(sample_tasks_json)
-
-        assert "style T001 fill:#90ee90" in result  # low = green
-        assert "style T002 fill:#f4a460" in result  # medium = orange
-        assert "style T003 fill:#f4a460" in result  # medium = orange
 
     def test_high_complexity_styling(self):
         """Test high complexity gets red color."""

@@ -155,6 +155,7 @@ class TestGenerateGroupId:
         group_id = generate_group_id(sample_group)
         assert group_id is not None
         assert len(group_id) == 16
+        assert all(c in '0123456789abcdef' for c in group_id)
 
     def test_works_with_issues_key(self, sample_group_with_issues):
         """Works with 'issues' key instead of 'suggestions'."""
@@ -162,10 +163,6 @@ class TestGenerateGroupId:
         assert group_id is not None
         assert len(group_id) == 16
 
-    def test_id_is_16_characters_long(self, sample_group):
-        """ID is 16 characters long."""
-        group_id = generate_group_id(sample_group)
-        assert len(group_id) == 16
 
     def test_id_is_deterministic(self, sample_group):
         """ID is deterministic (same input = same output)."""
@@ -202,12 +199,6 @@ class TestGenerateGroupId:
         group_id = generate_group_id(empty_group)
         assert group_id is not None
         assert len(group_id) == 16
-
-    def test_id_is_hex_string(self, sample_group):
-        """ID is a valid hex string."""
-        group_id = generate_group_id(sample_group)
-        # Should only contain hex characters
-        assert all(c in '0123456789abcdef' for c in group_id)
 
 
 # --- TestHandlePlanHashChange ---

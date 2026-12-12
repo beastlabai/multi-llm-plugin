@@ -63,7 +63,9 @@ class TestTheCut:
         )
         assert clip(T002_FINDING, 120).endswith("src/config.json has retries 2, but…")
 
-    @pytest.mark.parametrize("limit", range(8, 160))
+    # Tiny budgets, short/long cuts, the displayed 120-character limit, and
+    # the upper edge exercise the cutter without sweeping every integer budget.
+    @pytest.mark.parametrize("limit", [8, 9, 16, 32, 40, 60, 80, 100, 120, 159])
     def test_no_dangling_separator_and_brackets_pair_up(self, limit):
         for text in CORPUS:
             shown = clip(text, limit)

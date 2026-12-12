@@ -392,6 +392,8 @@ class TestMergeValidationWithGroups:
         assert merged[1]["validation_status"] == "needs-human-decision"
         assert merged[2]["validation_status"] == "valid"
         assert merged[3]["validation_status"] == "invalid"
+        assert merged[0]["validation_confidence"] == 0.95
+        assert merged[1]["validation_confidence"] == 0.5
 
     def test_includes_validation_reason(self, sample_grouped_issues, sample_validation_results):
         """Includes validation reason in merged groups."""
@@ -400,12 +402,6 @@ class TestMergeValidationWithGroups:
         assert merged[0]["validation_reason"] == "Real issue confirmed"
         assert merged[1]["validation_reason"] == "Ambiguous whether this is needed"
 
-    def test_includes_validation_confidence(self, sample_grouped_issues, sample_validation_results):
-        """Includes validation confidence in merged groups."""
-        merged = merge_validation_with_groups(sample_grouped_issues, sample_validation_results)
-
-        assert merged[0]["validation_confidence"] == 0.95
-        assert merged[1]["validation_confidence"] == 0.5
 
     def test_copies_error_type_if_present(self, sample_grouped_issues, sample_validation_with_failures):
         """Copies error_type field if present."""
@@ -661,26 +657,10 @@ class TestFormatFixForOutput:
         result = format_fix_for_output(group, 0)
 
         assert result["line_range"] == [42, 50]
-
-    def test_includes_anchor_text(self, sample_grouped_issues):
-        """Includes anchor_text in output."""
-        group = sample_grouped_issues[0]
-        group["validation_status"] = "valid"
-
-        result = format_fix_for_output(group, 0)
-
         assert result["anchor_text"] == "user.name"
-
-    def test_determines_subagent_type(self, sample_grouped_issues):
-        """Determines appropriate subagent type."""
-        group = sample_grouped_issues[0]  # Python file
-        group["validation_status"] = "valid"
-
-        result = format_fix_for_output(group, 0)
-
         assert "subagent_type" in result
-        # general-purpose for generic Python file
         assert result["subagent_type"] == "general-purpose"
+
 
     def test_combines_descriptions_for_multiple_suggestions(self):
         """Combines descriptions for groups with multiple suggestions."""

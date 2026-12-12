@@ -60,10 +60,8 @@ class TestQwenCodeProvider:
         assert argv[0] == "qwen"
         assert argv[-1] == self.PROMPT
         assert "-p" not in argv and "--prompt" not in argv
-
-    def test_declared_prompt_index_matches_the_rendered_argv(self, provider):
-        argv = provider.build_command(self.PROMPT, self.MODEL)
         assert argv[provider.prompt_argv_index] == self.PROMPT
+
 
     def test_the_shipped_tool_tier_is_on_every_invocation(self, provider):
         """§6.5: `--max-tool-calls 0` is a rung BELOW tier 1 and always emitted."""

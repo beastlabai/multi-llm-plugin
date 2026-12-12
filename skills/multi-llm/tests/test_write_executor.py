@@ -2567,25 +2567,8 @@ class TestScheduler:
             (env.phase_dir / "subagent_batch_report.json").read_text()
         )
         assert batch_report["runner_versions"] == {"codex:gpt-5.5": "0.163.0"}
-
-    def test_the_batch_report_names_write_tasks_json(self, env):
-        """N9: the write path never takes a `task_file` argument the way
-        `run_task_file` does on the read path — `WriteBatchScheduler` is
-        constructed from an already-materialized task list — but every write
-        orchestrator persists that same list via `write_task_file_for_phase`
-        at `{phase_dir}/write_tasks.json` before building the scheduler, so
-        `subagent_batch_report.json` should name it rather than `null`, the
-        one field the report otherwise got right (ceilings, runner_versions,
-        counts, usage all resolved)."""
-        env.edits([_patch_edit(env.plan)],
-                  result={"status": "applied", "ids": ["s0"],
-                          "files_touched": ["plans/p.md"], "summary": "S"})
-        result = env.scheduler([env.apply_task(0)]).run()
-        assert result.exit_code == 0
-        batch_report = json.loads(
-            (env.phase_dir / "subagent_batch_report.json").read_text()
-        )
         assert batch_report["task_file"] == str(env.phase_dir / "write_tasks.json")
+
 
     def test_a_run_that_dispatched_every_batch_but_skipped_finalization_fails(
         self, env
@@ -2844,13 +2827,9 @@ class TestHumanTaskStrategies:
         assert plan.chain == {"T003": "T001", "T005": "T003"}
         assert "depends on skipped task T001" in plan.skipped["T003"]
         assert plan.overrides == {}
-
-    def test_the_deferred_reason_names_the_strategy_not_a_user_choice(self):
-        """#21: `--yes` resolves the strategy on its own; nobody "chose"."""
-        plan = resolve_human_task_plan(self._graph(),
-                                       strategy=STRATEGY_SKIP_DEPENDENTS)
         assert "user chose" not in plan.skipped["T001"]
         assert "human-task strategy: skip-dependents" in plan.skipped["T001"]
+
 
     def test_skip_continue_records_a_dependency_override_per_unblocked_task(self):
         plan = resolve_human_task_plan(self._graph(),

@@ -59,6 +59,9 @@ class TestCodeFixBatch:
         assert batch.batch_type == "mixed"
         assert batch.subagent_type == "general-purpose"
         assert batch.total_chars == 0
+        assert batch.size == 0
+        assert batch.is_full is False
+        assert batch.priority_score == 0.0
 
     def test_initialization_with_values(self):
         """Test initialization with custom values."""
@@ -76,10 +79,6 @@ class TestCodeFixBatch:
         assert batch.subagent_type == "general-purpose"
         assert batch.total_chars == 100
 
-    def test_size_property_empty(self):
-        """Test size property with empty fixes list."""
-        batch = CodeFixBatch()
-        assert batch.size == 0
 
     def test_size_property_with_fixes(self):
         """Test size property with fixes."""
@@ -94,10 +93,6 @@ class TestCodeFixBatch:
         assert batch.fix_count == batch.size
         assert batch.fix_count == 2
 
-    def test_is_full_when_empty(self):
-        """Test is_full when batch is empty."""
-        batch = CodeFixBatch()
-        assert batch.is_full is False
 
     def test_is_full_at_limit(self):
         """Test is_full when batch reaches MAX_FIXES_PER_BATCH."""
@@ -111,10 +106,6 @@ class TestCodeFixBatch:
         batch.fixes = [{"id": i} for i in range(MAX_FIXES_PER_BATCH - 1)]
         assert batch.is_full is False
 
-    def test_priority_score_empty(self):
-        """Test priority_score with no fixes."""
-        batch = CodeFixBatch()
-        assert batch.priority_score == 0.0
 
     def test_priority_score_high_importance(self):
         """Test priority_score with HIGH importance fix."""
@@ -661,6 +652,9 @@ class TestFormatFixBatchPrompt:
 
         prompt = format_fix_batch_prompt(batch, "plans/feature.md")
         assert "git diff HEAD~1" in prompt
+        assert "{prior_changes_context}" in prompt
+        assert "## Changes Applied in Prior Batches" in prompt
+        assert "## Implementation record" not in prompt
 
     def test_custom_base_ref(self):
         """Test custom base_ref is used."""
@@ -705,15 +699,6 @@ class TestFormatFixBatchPrompt:
         prompt = format_fix_batch_prompt(batch, "plans/feature.md")
         assert "Use desc key description" in prompt
 
-    def test_single_fix_includes_prior_changes_placeholder(self):
-        """Single fix format includes {prior_changes_context} placeholder."""
-        batch = CodeFixBatch(file_key="src/main.py")
-        batch.add(make_fix())
-
-        prompt = format_fix_batch_prompt(batch, "plans/feature.md")
-
-        assert "{prior_changes_context}" in prompt
-        assert "## Changes Applied in Prior Batches" in prompt
 
     def test_multiple_fixes_includes_prior_changes_placeholder(self):
         """Multiple fix format includes {prior_changes_context} placeholder."""
@@ -726,13 +711,6 @@ class TestFormatFixBatchPrompt:
         assert "{prior_changes_context}" in prompt
         assert "## Changes Applied in Prior Batches" in prompt
 
-    def test_implementation_record_omitted_without_output_dir(self):
-        """F3: no output_dir -> no section, exactly like before this fix."""
-        batch = CodeFixBatch(file_key="src/main.py")
-        batch.add(make_fix())
-
-        prompt = format_fix_batch_prompt(batch, "plans/feature.md")
-        assert "## Implementation record" not in prompt
 
     def test_implementation_record_omitted_with_no_implement_entries(self, tmp_path):
         """No prior_changes.jsonl at all -> no section (the common case: most

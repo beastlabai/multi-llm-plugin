@@ -142,6 +142,13 @@ class TestR1PlanReviewSkipsWhatAnImplementerSortsOut:
         lines = _lines(PLAN_PROMPT)
         assert self.STEP_2 in lines
         assert self.STEP_3 in lines
+        assert (
+            "  - high = critical gaps, security issues, architectural flaws, "
+            "blockers"
+        ) in lines
+        assert (
+            "  - medium = missing details, unclear requirements, potential issues"
+        ) in lines
 
     def test_the_skip_line_follows_the_task_list(self):
         text = _render(PLAN_PROMPT)
@@ -155,16 +162,6 @@ class TestR1PlanReviewSkipsWhatAnImplementerSortsOut:
 
     def test_the_low_rubric_asks_for_a_real_problem(self):
         assert self.LOW_RUBRIC in _lines(PLAN_PROMPT)
-
-    def test_the_medium_and_high_rubrics_are_unchanged(self):
-        lines = _lines(PLAN_PROMPT)
-        assert (
-            "  - high = critical gaps, security issues, architectural flaws, "
-            "blockers"
-        ) in lines
-        assert (
-            "  - medium = missing details, unclear requirements, potential issues"
-        ) in lines
 
 
 class TestR2AlternativesAnswerThePlansReasoning:

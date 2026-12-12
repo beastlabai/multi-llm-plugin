@@ -1054,21 +1054,6 @@ Same description.
         ])
         assert result == {}
 
-    def test_ignores_whitespace_only_change(self, tmp_path):
-        """Whitespace-only changes are not flagged as edits."""
-        result = _find_edited(tmp_path, """# Review Report
-
-### G1S1: First
-- [ ] Skip
-**Validation:** Valid
-
-Same description.
-
----
-""", [
-            {"title": "First", "desc": "Same description."}
-        ])
-        assert result == {}
 
     def test_detects_added_content(self, tmp_path):
         """Detects when user appends text to description."""

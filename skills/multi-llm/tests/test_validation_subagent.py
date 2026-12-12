@@ -143,6 +143,19 @@ class TestBuildValidationSubagentPrompt:
         )
         assert "Implementation Plan" in prompt
         assert "REST API with user authentication" in prompt
+        assert '"valid"' in prompt or "'valid'" in prompt
+        assert '"invalid"' in prompt or "'invalid'" in prompt
+        assert "needs-human-decision" in prompt
+        assert "group_index" in prompt
+        assert "status" in prompt
+        assert "reason" in prompt
+        assert "confidence" in prompt
+        assert "schema_version" in prompt
+        assert "2.1" in prompt  # v2.1 includes group_id support
+        assert "metadata" in prompt
+        assert "timestamp" in prompt
+        assert isinstance(prompt, str)
+        assert len(prompt) > 0
 
     def test_includes_suggestions_json(self, sample_context):
         """Prompt includes the suggestions JSON."""
@@ -165,75 +178,6 @@ class TestBuildValidationSubagentPrompt:
         )
         assert output_path in prompt
 
-    def test_includes_valid_status_option(self, sample_context):
-        """Prompt includes 'valid' as a status option."""
-        prompt = build_validation_subagent_prompt(
-            context=sample_context,
-            suggestions_json="[]",
-            output_path="/tmp/validation.json"
-        )
-        assert '"valid"' in prompt or "'valid'" in prompt
-
-    def test_includes_invalid_status_option(self, sample_context):
-        """Prompt includes 'invalid' as a status option."""
-        prompt = build_validation_subagent_prompt(
-            context=sample_context,
-            suggestions_json="[]",
-            output_path="/tmp/validation.json"
-        )
-        assert '"invalid"' in prompt or "'invalid'" in prompt
-
-    def test_includes_needs_human_decision_status_option(self, sample_context):
-        """Prompt includes 'needs-human-decision' as a status option."""
-        prompt = build_validation_subagent_prompt(
-            context=sample_context,
-            suggestions_json="[]",
-            output_path="/tmp/validation.json"
-        )
-        assert "needs-human-decision" in prompt
-
-    def test_includes_json_output_format(self, sample_context):
-        """Prompt includes JSON output format instructions."""
-        prompt = build_validation_subagent_prompt(
-            context=sample_context,
-            suggestions_json="[]",
-            output_path="/tmp/validation.json"
-        )
-        assert "group_index" in prompt
-        assert "status" in prompt
-        assert "reason" in prompt
-        assert "confidence" in prompt
-
-    def test_includes_schema_version(self, sample_context):
-        """Prompt includes schema version in output format."""
-        prompt = build_validation_subagent_prompt(
-            context=sample_context,
-            suggestions_json="[]",
-            output_path="/tmp/validation.json"
-        )
-        assert "schema_version" in prompt
-        assert "2.1" in prompt  # v2.1 includes group_id support
-
-    def test_includes_metadata_section(self, sample_context):
-        """Prompt includes metadata section in output format."""
-        prompt = build_validation_subagent_prompt(
-            context=sample_context,
-            suggestions_json="[]",
-            output_path="/tmp/validation.json"
-        )
-        assert "metadata" in prompt
-        assert "timestamp" in prompt
-
-    def test_returns_string(self, sample_context):
-        """Function returns a string."""
-        prompt = build_validation_subagent_prompt(
-            context=sample_context,
-            suggestions_json="[]",
-            output_path="/tmp/validation.json"
-        )
-        assert isinstance(prompt, str)
-        assert len(prompt) > 0
-
 
 # ============================================================================
 # Tests for prepare_validation_task()
@@ -250,17 +194,13 @@ class TestPrepareValidationTask:
             output_path="/tmp/validation.json"
         )
         assert isinstance(result, dict)
-
-    def test_contains_prompt_key(self, sample_groups, sample_context):
-        """Result contains 'prompt' key."""
-        result = prepare_validation_task(
-            groups=sample_groups,
-            context=sample_context,
-            output_path="/tmp/validation.json"
-        )
         assert "prompt" in result
         assert isinstance(result["prompt"], str)
         assert len(result["prompt"]) > 0
+        assert "groups_count" in result
+        assert result["groups_count"] == len(sample_groups)
+        assert result["model_hint"] == "auto"
+
 
     def test_contains_output_path_key(self, sample_groups, sample_context):
         """Result contains 'output_path' key."""
@@ -273,15 +213,6 @@ class TestPrepareValidationTask:
         assert "output_path" in result
         assert result["output_path"] == output_path
 
-    def test_contains_groups_count_key(self, sample_groups, sample_context):
-        """Result contains 'groups_count' key with correct count."""
-        result = prepare_validation_task(
-            groups=sample_groups,
-            context=sample_context,
-            output_path="/tmp/validation.json"
-        )
-        assert "groups_count" in result
-        assert result["groups_count"] == len(sample_groups)
 
     def test_contains_suggestions_json_key(self, sample_groups, sample_context):
         """Result contains 'suggestions_json' key."""
@@ -307,14 +238,6 @@ class TestPrepareValidationTask:
         assert "model_hint" in result
         assert result["model_hint"] == "test-model"
 
-    def test_default_model_is_auto(self, sample_groups, sample_context):
-        """Default model is 'auto'."""
-        result = prepare_validation_task(
-            groups=sample_groups,
-            context=sample_context,
-            output_path="/tmp/validation.json"
-        )
-        assert result["model_hint"] == "auto"
 
     def test_handles_empty_groups(self, sample_context):
         """Handles empty groups list."""

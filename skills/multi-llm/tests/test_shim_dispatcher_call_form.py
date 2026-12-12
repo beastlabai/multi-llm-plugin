@@ -37,9 +37,6 @@ class TestSectionSixSaysHowToRunACall:
         assert "from the directory this session started in (normally the repository root)" in lead
         assert "never `cd` in a Bash call" in lead
         assert "keeps the new directory for every later call" in lead
-
-    def test_alone_and_exactly_as_written(self):
-        lead = _section_six_lead()
         assert "alone in its Bash call and spelled exactly as written here" in lead
         assert "the skill directory as printed" in lead
         assert "nothing chained before or after it" in lead

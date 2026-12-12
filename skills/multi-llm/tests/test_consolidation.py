@@ -760,6 +760,8 @@ class TestGenerateConsolidatedReport:
         path = generate_consolidated_report([cg], groups, str(tmp_path), "my-feature")
         content = Path(path).read_text(encoding="utf-8")
         assert "## CG1 [abc123def456]: Test Group" in content
+        assert "# Consolidated Plan Review Report: my-feature" in content
+        assert "Consolidation:" in content
 
     def test_includes_skip_checkbox(self, tmp_path):
         """Report includes skip checkbox."""
@@ -768,16 +770,10 @@ class TestGenerateConsolidatedReport:
         path = generate_consolidated_report([cg], groups, str(tmp_path), "prefix")
         content = Path(path).read_text(encoding="utf-8")
         assert "- [ ] Skip this group" in content
-
-    def test_includes_3_state_validation_checkboxes(self, tmp_path):
-        """Report includes valid/invalid/needs-human checkboxes."""
-        cg = self._make_consolidated_group()
-        groups = [_make_group()]
-        path = generate_consolidated_report([cg], groups, str(tmp_path), "prefix")
-        content = Path(path).read_text(encoding="utf-8")
         assert "- [ ] Mark valid" in content
         assert "- [ ] Mark invalid" in content
         assert "- [ ] Needs human attention" in content
+
 
     def test_includes_details_blocks(self, tmp_path):
         """Report includes <details> blocks with original suggestions."""
@@ -788,15 +784,6 @@ class TestGenerateConsolidatedReport:
         assert "<details>" in content
         assert "Original Theme" in content
         assert "</details>" in content
-
-    def test_report_header_contains_stats(self, tmp_path):
-        """Report header contains consolidation statistics."""
-        cg = self._make_consolidated_group()
-        groups = [_make_group()]
-        path = generate_consolidated_report([cg], groups, str(tmp_path), "my-feature")
-        content = Path(path).read_text(encoding="utf-8")
-        assert "# Consolidated Plan Review Report: my-feature" in content
-        assert "Consolidation:" in content
 
 
 # ===========================================================================

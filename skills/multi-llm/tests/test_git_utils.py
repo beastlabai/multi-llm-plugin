@@ -1203,12 +1203,9 @@ index 1111111..2222222 100644
         result = _parse_unified_diff(SAMPLE_SINGLE_FILE_DIFF)
         assert "truncated_at" not in result
         assert "total_lines" not in result
-
-    def test_old_new_paths_from_headers(self):
-        """Old/new paths extracted from --- a/ and +++ b/ headers."""
-        result = _parse_unified_diff(SAMPLE_SINGLE_FILE_DIFF)
         assert result["old_path"] == "src/foo.py"
         assert result["new_path"] == "src/foo.py"
+
 
     def test_git_binary_patch_detection(self):
         """GIT binary patch marker also produces binary: true."""
@@ -1285,19 +1282,15 @@ class TestSplitDiffByFile:
         assert "src/foo.py" in result
         assert "src/bar.py" in result
         assert len(result) == 2
+        assert "diff --git" in result["src/foo.py"]
+        assert "@@ " in result["src/foo.py"]
+        assert "diff --git" in result["src/bar.py"]
+        assert "@@ " in result["src/bar.py"]
 
     def test_empty_diff(self):
         """Empty diff returns empty dict."""
         result = _split_diff_by_file("")
         assert result == {}
-
-    def test_each_chunk_contains_complete_diff(self):
-        """Each file chunk contains the diff header and hunks."""
-        result = _split_diff_by_file(SAMPLE_MULTI_FILE_DIFF)
-        assert "diff --git" in result["src/foo.py"]
-        assert "@@ " in result["src/foo.py"]
-        assert "diff --git" in result["src/bar.py"]
-        assert "@@ " in result["src/bar.py"]
 
 
 class TestCaptureDiffHunks:

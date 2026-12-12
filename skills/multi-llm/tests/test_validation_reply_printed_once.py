@@ -68,9 +68,6 @@ class TestTheContract:
             "once: a reply that adds a correction, a note or a second object "
             "after the first does not parse."
         ) in text
-
-    def test_it_says_a_neighbouring_hash_moves_the_verdict(self):
-        text = " ".join(_VALIDATION_REPLY_CONTRACT.split())
         assert (
             "a wrong hash discards the result, and the hash of another group "
             "in this batch puts your verdict on that group."

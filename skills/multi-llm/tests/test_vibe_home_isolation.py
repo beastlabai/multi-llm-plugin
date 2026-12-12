@@ -224,6 +224,9 @@ class TestVibeEnvSurface:
         env = VibeProvider().resolve_env(MODEL)
 
         assert env["VIBE_API_RETRY_MAX_ELAPSED_TIME"] == str(vibe_module.API_RETRY_BUDGET_S)
+        assert env["VIBE_ENABLE_TELEMETRY"] == "false"
+        assert env["VIBE_ENABLE_UPDATE_CHECKS"] == "false"
+        assert env["VIBE_ENABLE_NOTIFICATIONS"] == "false"
 
     def test_the_safe_agent_is_pinned_in_env_as_well_as_argv(self, sentinel_home):
         """§6.5's rung, belt-and-braces against an argv regression.
@@ -237,13 +240,6 @@ class TestVibeEnvSurface:
         assert env["VIBE_DEFAULT_AGENT"] == "plan"
         assert "--agent" in VibeProvider().build_command("PROMPT", MODEL)
 
-    def test_telemetry_and_updates_are_off(self, sentinel_home):
-        """Both default TRUE upstream, and the dep tree carries sentry + otel."""
-        env = VibeProvider().resolve_env(MODEL)
-
-        assert env["VIBE_ENABLE_TELEMETRY"] == "false"
-        assert env["VIBE_ENABLE_UPDATE_CHECKS"] == "false"
-        assert env["VIBE_ENABLE_NOTIFICATIONS"] == "false"
 
     def test_effort_is_emitted_unconditionally(self, sentinel_home):
         """An ambient `VIBE_THINKING` must not reach an unsuffixed spec.

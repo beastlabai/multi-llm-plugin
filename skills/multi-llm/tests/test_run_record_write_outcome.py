@@ -253,16 +253,11 @@ class TestTheTwoVocabulariesStayCoupled:
             f"the driver can emit {sorted(emitted - enum)}, which "
             f"`record.schema.json` does not name — every row recording it would "
             f"have its record REFUSED, not shortened")
-
-    def test_the_schema_admits_no_word_the_map_cannot_emit(self):
-        enum = set(harness.load_record_schema()["properties"]["rows"]["items"]
-                   ["properties"]["write_outcome"]["enum"])
-        emitted = {schema_word for _, schema_word
-                   in harness.WRITE_OUTCOME_SEVERITY}
         assert enum <= emitted, (
             f"{sorted(enum - emitted)} is spelled in the schema but nothing "
             f"writes it — a column a reviewer can never see is a claim about "
             f"coverage the rig does not have")
+
 
     def test_every_product_word_but_the_deliberate_one_is_mapped(self):
         """`no-op` was in this gap for six days; nothing else is in it now."""
@@ -279,16 +274,6 @@ class TestTheTwoVocabulariesStayCoupled:
             f"one reaches the record only as prose in `reason`; that is the "
             f"documented fate of `policy-violation` alone, and a deliberate "
             f"decision each time")
-
-    def test_the_map_names_only_words_the_product_still_uses(self):
-        from utils import subagent_executor as executor
-
-        product = {executor.WRITE_APPLIED, executor.WRITE_CLEAN_FAILURE,
-                   executor.WRITE_NO_OP, executor.WRITE_PARTIAL,
-                   executor.WRITE_SCHEMA_REJECTED,
-                   executor.WRITE_POLICY_VIOLATION}
-        mapped = {product_word for product_word, _
-                  in harness.WRITE_OUTCOME_SEVERITY}
         assert mapped <= product, (
             f"{sorted(mapped - product)} is mapped but no longer a word the "
             f"write executor records — a rename would leave the row summarized "
