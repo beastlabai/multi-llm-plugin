@@ -140,6 +140,7 @@ class TestDispatchLifecycle:
     def test_each_dispatch_gets_a_seeded_private_root(self, provider, monkeypatch):
         monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-abc123")
         stopped = []
+        preexisting_retained = set(hermes._HOMES.retained_dirs())
         monkeypatch.setattr(hermes, "stop_gateway", lambda root, **_: stopped.append(root) or True)
         with provider.hermetic_dispatch(PROFILE_GENERATE, "m/x") as refusal:
             assert refusal is None
@@ -158,7 +159,10 @@ class TestDispatchLifecycle:
             with provider.hermetic_dispatch(PROFILE_GENERATE, "m/x"):
                 assert provider.get_env("m/x")["HERMES_HOME"] != root
         assert stopped[-1] == root
-        assert len(stopped) == 2
+        # Earlier runs can leave a retained daemon home in this shared temp namespace;
+        # its confirmed cleanup precedes the two roots created by this test.
+        assert set(stopped[:-2]) == preexisting_retained
+        assert len(stopped) == len(preexisting_retained) + 2
 
     def test_the_gateway_is_stopped_when_the_dispatch_raises(self, provider, monkeypatch):
         stopped = []
