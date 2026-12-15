@@ -11,6 +11,7 @@ each writer made before.
 from __future__ import annotations
 
 import json
+import errno
 import os
 import stat
 import sys
@@ -67,6 +68,128 @@ def _unchanged(outside: Path, *names: str) -> None:
 def _swap(folder: Path, to: Path) -> None:
     folder.rename(folder.with_name(folder.name + ".moved"))
     os.symlink(to, folder)
+
+
+@POSIX
+@HELD
+class TestDarwinLockCreation:
+    """A transient openat ENOENT never weakens containment or exclusivity."""
+
+    @pytest.mark.parametrize("failures", [1, 2])
+    @pytest.mark.parametrize("supplied_fd", [False, True])
+    def test_retry_keeps_the_same_folder_flags_and_exclusive_lock(
+            self, plan, monkeypatch, failures, supplied_fd):
+        from types import SimpleNamespace
+        from utils import process_control as pc
+
+        phase = plan.parent / "feature/implement"
+        path = phase / ".lock"
+        real_open = os.open
+        calls = []
+        opened = []
+
+        def racing_open(name, flags, mode=0o777, *, dir_fd=None):
+            if name == ".lock" and dir_fd is not None:
+                calls.append((name, flags, mode, dir_fd))
+                if len(calls) <= failures:
+                    # Another creator has already left the durable inode.
+                    fd = real_open(name, flags, mode, dir_fd=dir_fd)
+                    os.close(fd)
+                    raise FileNotFoundError(errno.ENOENT, "injected Darwin race", name)
+            fd = real_open(name, flags, mode, dir_fd=dir_fd)
+            opened.append(fd)
+            return fd
+
+        descriptor = os.open(phase, os.O_RDONLY | os.O_DIRECTORY) if supplied_fd else None
+        lock = pc.PhaseLock(str(path))
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(pc, "sys", SimpleNamespace(platform="darwin"))
+                patch.setattr(os, "open", racing_open)
+                lock.acquire({"owner": "first"}, dir_fd=descriptor)
+            assert len(calls) == failures + 1
+            assert all(call == calls[0] for call in calls)
+            assert calls[0][1] & os.O_NOFOLLOW
+            assert json.loads(path.read_text()) == {"owner": "first"}
+            with pytest.raises(pc.LockUnavailable):
+                pc.PhaseLock(str(path)).acquire({"owner": "second"})
+        finally:
+            lock.release()
+            if descriptor is not None:
+                os.close(descriptor)
+        for fd in opened:
+            with pytest.raises(OSError):
+                os.fstat(fd)
+        assert path.is_file(), "releasing must preserve the durable lock inode"
+
+    @pytest.mark.parametrize("platform, error, attempts", [
+        ("darwin", errno.ENOENT, 3), ("linux", errno.ENOENT, 1),
+        ("darwin", errno.EACCES, 1), ("darwin", errno.ELOOP, 1),
+    ])
+    def test_permanent_or_unrelated_open_errors_still_refuse(
+            self, plan, monkeypatch, platform, error, attempts):
+        from types import SimpleNamespace
+        from utils import process_control as pc
+
+        real_open = os.open
+        calls = []
+        descriptors = []
+
+        def failing_open(name, flags, mode=0o777, *, dir_fd=None):
+            if name == ".lock" and dir_fd is not None:
+                calls.append(dir_fd)
+                raise OSError(error, "injected open error", name)
+            fd = real_open(name, flags, mode, dir_fd=dir_fd)
+            descriptors.append(fd)
+            return fd
+
+        path = plan.parent / "feature/implement/.lock"
+        lock = pc.PhaseLock(str(path))
+        with monkeypatch.context() as patch:
+            patch.setattr(pc, "sys", SimpleNamespace(platform=platform))
+            patch.setattr(os, "open", failing_open)
+            with pytest.raises(OSError) as caught:
+                lock.acquire({"owner": "refused"})
+        assert caught.value.errno == error
+        assert len(calls) == attempts
+        assert not path.exists()
+        assert pc.held_phase_lock(str(path)) is None
+        for fd in descriptors:
+            with pytest.raises(OSError):
+                os.fstat(fd)
+
+    @pytest.mark.parametrize("replacement", ["symlink", "hardlink", "fifo"])
+    def test_retry_refuses_a_replaced_lock_file(self, plan, tmp_path, monkeypatch, replacement):
+        from types import SimpleNamespace
+        from utils import process_control as pc
+
+        path = plan.parent / "feature/implement/.lock"
+        victim = tmp_path / "victim"
+        victim.write_bytes(VICTIM)
+        real_open = os.open
+        calls = []
+
+        def replace_on_failure(name, flags, mode=0o777, *, dir_fd=None):
+            if name == ".lock" and dir_fd is not None:
+                calls.append(dir_fd)
+                if len(calls) == 1:
+                    if replacement == "symlink":
+                        path.symlink_to(victim)
+                    elif replacement == "hardlink":
+                        os.link(victim, path)
+                    else:
+                        os.mkfifo(path)
+                    raise FileNotFoundError(errno.ENOENT, "injected race", name)
+            return real_open(name, flags, mode, dir_fd=dir_fd)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(pc, "sys", SimpleNamespace(platform="darwin"))
+            patch.setattr(os, "open", replace_on_failure)
+            with pytest.raises(OSError):
+                pc.PhaseLock(str(path)).acquire({"owner": "refused"})
+        assert len(calls) == 2
+        assert victim.read_bytes() == VICTIM
+        assert pc.held_phase_lock(str(path)) is None
 
 
 # ---------------------------------------------------------------------------

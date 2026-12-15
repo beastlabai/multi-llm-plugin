@@ -628,9 +628,10 @@ def _child(code: str, *args: str, cwd) -> subprocess.Popen:
 #: record says it got there, then waits (bounded) for the other one.
 _RENDEZVOUS_RECORD = r"""
 import os, sys, time
+from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from utils import batch_done
-sync_dir, phase_dir, task_id = sys.argv[2:5]
+sync_dir, phase_dir, task_id, entry = sys.argv[2:6]
 census = batch_done._tracked_after_batch
 def at_the_census(*args, **kwargs):
     open(os.path.join(sync_dir, task_id), "w").close()
@@ -639,8 +640,11 @@ def at_the_census(*args, **kwargs):
         time.sleep(0.02)
     return census(*args, **kwargs)
 batch_done._tracked_after_batch = at_the_census
-sys.exit(batch_done.main(["--phase-dir", phase_dir, "--task-id", task_id,
-                          "--status", "completed"]))
+if entry == "record":
+    batch_done.record_batch(Path(phase_dir), task_id, "completed")
+else:
+    sys.exit(batch_done.main(["--phase-dir", phase_dir, "--task-id", task_id,
+                              "--status", "completed"]))
 """
 
 #: Each raw writer of state.json, as the host runs it.
@@ -695,20 +699,21 @@ class TestStateWritesAreSerialized:
             plan, out, "implement", _parallel_batches(), "implement")
         return out / "state.json", phase_dir
 
+    @pytest.mark.parametrize("entry", ["command", "record"])
     def test_two_parallel_records_keep_both_task_statuses(
-        self, implement_phase, tmp_path
+        self, implement_phase, tmp_path, entry
     ):
         state_path, phase_dir = implement_phase
         sync = tmp_path / "sync"
         sync.mkdir()
 
         children = [
-            _child(_RENDEZVOUS_RECORD, sync, phase_dir, task, cwd=tmp_path)
+            _child(_RENDEZVOUS_RECORD, sync, phase_dir, task, entry, cwd=tmp_path)
             for task in ("T001", "T002")
         ]
         for child in children:
-            _out, err = child.communicate(timeout=60)
-            assert child.returncode == 0, err
+            out, err = child.communicate(timeout=60)
+            assert child.returncode == 0, f"stdout:\n{out}\nstderr:\n{err}"
 
         assert json.loads(state_path.read_text(encoding="utf-8"))["task_status"] == {
             "T001": "completed", "T002": "completed",

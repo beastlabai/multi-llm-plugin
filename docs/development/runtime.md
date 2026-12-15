@@ -204,6 +204,15 @@ Lock acquisition translates the anchored prefix to its resolved spelling, leavin
 every component below it unresolved for the descriptor walk. This supports macOS's
 `/var` alias for `/private/var` and relative plan paths without accepting linked
 phase directories. A repointed alias is checked against the original anchor and refused.
+On Darwin, a descriptor-relative `openat(O_CREAT)` can transiently return `ENOENT`
+when another process creates the same lock file concurrently
+([upstream reproducer](https://github.com/golang/go/issues/81246)). Lock acquisition
+allows at most three immediate attempts for that error on Darwin, always using
+the same held directory and no-follow flags. Other errors and persistent `ENOENT`
+still refuse; the file type, link count and exclusive lock checks remain mandatory.
+The macOS planner CI failure reported this error while two planners created `.lock`;
+the log does not establish the kernel race as the exact cause. Fault injection
+checks the retry and refusal boundaries; native CI supplies platform confirmation.
 
 **A review run (review-plan, review-tasks, review-code) holds `{phase}/.lock` from its entry to
 its exit, foreground or detached** (`detach.PhaseRun`, code health U81 round 3). The phase mains
