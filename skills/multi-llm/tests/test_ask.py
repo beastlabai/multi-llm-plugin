@@ -2053,39 +2053,40 @@ class TestTheAskLaneQueueWaitIsNotBudgetSpent:
     HEAD = "claude-code:sonnet"
     TAIL = "claude-code:haiku"
 
-    def test_a_parked_slot_records_its_wait_apart_from_its_own_run(self, plan):
-        import time
-
-        import utils.review_orchestrator_base as base
+    def test_a_parked_slot_records_its_wait_apart_from_its_own_run(self, plan, monkeypatch):
+        from utils import progress_tracker
 
         head = self.HEAD
+        tail = self.TAIL
+        now = [0.0]
+        monkeypatch.setattr(progress_tracker, "_monotonic", lambda: now[0])
 
-        class SlowHead(FakeInvoker):
-            """The head takes real time: the tracker rounds to 0.1 s, so an
-            instant head would let the tail's ``queued_s`` round to 0."""
+        class TimedInvoker(FakeInvoker):
+            """Advance only the tracker clock; real I/O speed is not the contract."""
 
             def __call__(self, prompt, model_spec, timeout=None, log_file=None,
                          cwd=None, anchor=None, **kwargs):
                 if model_spec == head:
-                    time.sleep(0.2)
+                    assert models_of(qdir(plan, "Q"))[tail]["state"] == "queued"
+                    now[0] += 300.0
+                else:
+                    now[0] += 60.0
                 return super().__call__(prompt, model_spec, timeout, log_file,
                                         cwd, anchor)
 
-        # No stagger, so only the parked wait can make the tail's `queued_s`
-        # positive. (The autouse fast-backoff floor is 10 ms, which rounds to 0.)
+        # Keep the real fan-out and semaphore. Only model work advances the
+        # tracker clock, so scheduling delays and checkpoint I/O cannot flake
+        # the separation of the tail's queue wait from its own elapsed time.
         with patch("utils.concurrency.PROVIDER_STAGGER_DELAY", 0.0):
             rc = run_ask(["--plan-file", str(plan), "--question", "Q",
                           "--models", self.HEAD, self.TAIL,
-                          "--max-parallel", "1"], SlowHead())
+                          "--max-parallel", "1"], TimedInvoker())
         assert rc == 0
 
-        tail = models_of(qdir(plan, "Q"))[self.TAIL]
-        assert tail["state"] == "done", tail
-        # It waited out the head's 0.2 s run behind the semaphore...
-        assert tail["queued_s"] >= 0.1, tail
-        # ...and its elapsed is its own (instant) run, not the wait: 0.15 s
-        # passes a run rounded up to 0.1 s and fails a leaked 0.2 s wait.
-        assert tail["elapsed_s"] < 0.15, tail
+        models = models_of(qdir(plan, "Q"))
+        assert models[head]["state"] == models[tail]["state"] == "done"
+        assert (models[head]["queued_s"], models[head]["elapsed_s"]) == (0, 300)
+        assert (models[tail]["queued_s"], models[tail]["elapsed_s"]) == (300, 60)
 
 
 class TestEveryAskSourceLandsOnTheMap:
