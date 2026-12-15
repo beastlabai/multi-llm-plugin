@@ -1387,6 +1387,39 @@ def format_output(provider: str, content: str) -> str:
     return formatter(content)
 
 
+def cursor_parser(prog=None):
+    """One argument contract for mock execution and launcher help."""
+    parser = argparse.ArgumentParser(prog=prog, description="Mock cursor-agent CLI")
+    parser.add_argument("--print", dest="print_mode", action="store_true")
+    # `-f`/`--yolo` are still what the real CLI accepts, so the mock still
+    # accepts them — but the adapter no longer emits them (M1/§3.1).
+    parser.add_argument("-f", "--force", "--yolo", action="store_true")
+    # What `CursorAgentProvider.build_command` really emits now. Both are
+    # load-bearing twice over: an unrecognised flag is an argparse **exit 2
+    # that reads as a provider failure** (the same trap this file already
+    # records for opencode's `--agent`), and M1's §5.4.1 capability gate
+    # sniffs the *help text* of whichever binary the lane resolves — this
+    # one included — so a flag missing from `--help` is silently dropped and
+    # the fixtures then assert an argv the real CLI would never emit.
+    # argparse renders both into `--help` from these two lines; the help
+    # strings are there so a truncated rendering still shows the tokens.
+    parser.add_argument(
+        "--trust",
+        action="store_true",
+        help="Trust the current workspace without prompting",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["plan", "ask"],
+        default=None,
+        help="Start in the given execution mode (plan | ask)",
+    )
+    parser.add_argument("--output-format", dest="output_format", default="json")
+    parser.add_argument("--model", default="auto")
+    parser.add_argument("prompt", nargs="?", default="")
+    return parser
+
+
 def parse_provider_args(provider: str) -> tuple[argparse.Namespace, str]:
     """Parse command-line arguments based on provider.
 
@@ -1399,34 +1432,7 @@ def parse_provider_args(provider: str) -> tuple[argparse.Namespace, str]:
         Tuple of (parsed args namespace, prompt string)
     """
     if provider == "cursor-agent":
-        parser = argparse.ArgumentParser(description="Mock cursor-agent CLI")
-        parser.add_argument("--print", dest="print_mode", action="store_true")
-        # `-f`/`--yolo` are still what the real CLI accepts, so the mock still
-        # accepts them — but the adapter no longer emits them (M1/§3.1).
-        parser.add_argument("-f", "--force", "--yolo", action="store_true")
-        # What `CursorAgentProvider.build_command` really emits now. Both are
-        # load-bearing twice over: an unrecognised flag is an argparse **exit 2
-        # that reads as a provider failure** (the same trap this file already
-        # records for opencode's `--agent`), and M1's §5.4.1 capability gate
-        # sniffs the *help text* of whichever binary the lane resolves — this
-        # one included — so a flag missing from `--help` is silently dropped and
-        # the fixtures then assert an argv the real CLI would never emit.
-        # argparse renders both into `--help` from these two lines; the help
-        # strings are there so a truncated rendering still shows the tokens.
-        parser.add_argument(
-            "--trust",
-            action="store_true",
-            help="Trust the current workspace without prompting",
-        )
-        parser.add_argument(
-            "--mode",
-            choices=["plan", "ask"],
-            default=None,
-            help="Start in the given execution mode (plan | ask)",
-        )
-        parser.add_argument("--output-format", dest="output_format", default="json")
-        parser.add_argument("--model", default="auto")
-        parser.add_argument("prompt", nargs="?", default="")
+        parser = cursor_parser()
         args = parser.parse_args()
         return args, args.prompt
 

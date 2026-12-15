@@ -163,9 +163,14 @@ def install_mock_llm(bin_dir: Path, name: str, mock_llm: Path = MOCK_LLM) -> Pat
     bin_dir.mkdir(parents=True, exist_ok=True)
     if _IS_WINDOWS:
         identity = "claude-code" if name == "claude" else name
+        help_text = None
+        if identity == "cursor-agent" and mock_llm.resolve() == MOCK_LLM.resolve():
+            from tests.mocks.mock_llm import cursor_parser
+
+            help_text = cursor_parser(prog=name).format_help()
         return _install_windows(
             bin_dir, name, [sys.executable, str(mock_llm)],
-            {"MOCK_LLM_PROVIDER": identity},
+            {"MOCK_LLM_PROVIDER": identity}, help_text=help_text,
         )
     target = bin_dir / name
     try:
@@ -236,7 +241,8 @@ def write_sh_command(path: Path, source: str) -> Path:
 
 
 def _install_windows(
-    bin_dir: Path, name: str, argv: List[str], env: Dict[str, str]
+    bin_dir: Path, name: str, argv: List[str], env: Dict[str, str],
+    *, help_text: Optional[str] = None,
 ) -> Path:
     """Write ``<name>.cmd`` and the ``mocks/<name>.js`` it dispatches to."""
     if _NODE is None:
@@ -249,7 +255,7 @@ def _install_windows(
     trampoline = bin_dir / SCRIPT_SUBDIR / f"{name}.js"
     trampoline.parent.mkdir(parents=True, exist_ok=True)
     with open(trampoline, "w", encoding="utf-8", newline="\n") as handle:
-        handle.write(_node_trampoline_source(argv, env))
+        handle.write(_node_trampoline_source(argv, env, help_text=help_text))
     shim = launcher_file(bin_dir, name)
     with open(shim, "w", encoding="utf-8", newline="\r\n") as handle:
         handle.write(_cmd_shim_source(name))
@@ -271,7 +277,9 @@ def _cmd_shim_source(name: str) -> str:
     )
 
 
-def _node_trampoline_source(argv: List[str], env: Dict[str, str]) -> str:
+def _node_trampoline_source(
+    argv: List[str], env: Dict[str, str], *, help_text: Optional[str] = None,
+) -> str:
     """``spawnSync`` with an argv list: no shell, so the prompt reaches the
     script byte for byte, quotes, newlines and percent signs included. Paths are
     JSON literals so backslashes and spaces survive."""
@@ -282,6 +290,14 @@ def _node_trampoline_source(argv: List[str], env: Dict[str, str]) -> str:
         'const { spawnSync } = require("child_process");\n'
         f"const ARGV = {json.dumps(argv)};\n"
         f"const ENV = {json.dumps(env)};\n"
+        # Answer the default mock's exact help probe without another interpreter.
+        # Plugins retain their Python argument parser and test-mode guard.
+        f"const HELP = {json.dumps(help_text)};\n"
+        'if (HELP !== null && process.env.MULTI_LLM_TEST_MODE === "1" &&\n'
+        '    !process.env.MOCK_LLM_PLUGIN && process.argv.length === 3 &&\n'
+        '    process.argv[2] === "--help") {\n'
+        '  process.stdout.write(HELP, () => process.exit(0));\n'
+        '} else {\n'
         "const res = spawnSync(ARGV[0], ARGV.slice(1).concat(process.argv.slice(2)), {\n"
         '  stdio: "inherit",\n'
         "  env: Object.assign({}, process.env, ENV),\n"
@@ -292,6 +308,7 @@ def _node_trampoline_source(argv: List[str], env: Dict[str, str]) -> str:
         "  process.exit(127);\n"
         "}\n"
         "process.exit(res.status === null ? 1 : res.status);\n"
+        "}\n"
     )
 
 

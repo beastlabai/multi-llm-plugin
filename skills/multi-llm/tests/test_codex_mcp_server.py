@@ -3388,13 +3388,6 @@ class TestTheWayForwardLeadsTheResult:
                         state=STATES["needs_human"], exit=CODES["needs_human"])]}
         return harness.run(IMPLEMENT, [launch_step(), blocked], meta=self.META, **kwargs)
 
-    def _pad_runbook(self, harness):
-        # A runbook and an output the size of the real ones (~40 000 and ~6 000
-        # characters), so the result is cut the way 06b's was.
-        harness.runbook.write_text(runbook_text().replace(
-            "# Core\n", "# Core\n" + "WORKFLOW-PADDING: a step the model owes.\n" * 1000),
-            encoding="utf-8")
-
     def test_a_blocked_run_leads_with_the_resume_command(self, harness):
         envelope, result, _, _ = self._blocked(harness)
         assert list(envelope)[:4] == ["ok", "state", "user_next_step", "resume_command"]
@@ -3409,18 +3402,38 @@ class TestTheWayForwardLeadsTheResult:
         # `stderr`, inside the dropped middle.
         assert json.dumps(envelope["options"]) in codex_cut(text)
 
-    def test_a_budget_handoff_leads_with_the_reattach_and_the_abort(self, harness):
-        """Fix round 8: a handoff (`ok: true`, `state: running`, runbook
-        attached) has its way forward in `next` and `abort_command`, which sat
-        after the environment, the relays and the progress lines."""
-        self._pad_runbook(harness)
-        envelope, result, _, _ = harness.run(
-            IMPLEMENT, [launch_step(run_id="RID-T")] + [poll_step(2, sleep=0.2)] * 50,
-            meta=self.META, extra_env={"MLLM_TEST_POLL_BUDGET_MS": "1000"})
+    def test_a_budget_handoff_leads_with_the_reattach_and_the_abort(self, monkeypatch):
+        """Handoff commands survive host truncation with a paged runbook.
+
+        Exercise ordering without making interpreter startup compete for a
+        one-second polling budget; wire-level budget tests cover that boundary.
+        """
+        module = _server_module()
+        monkeypatch.setattr(module, "load_surface", lambda: (SURFACE, None))
+        monkeypatch.setattr(module, "load_mcp_config", lambda: (60, [], []))
+        server = module.Server(None, environ={})
+        call = module.Call(1, IMPLEMENT, None)
+        call.run_id = "RID-T"
+        call.watched = IMPLEMENT
+        row = {"name": "implement"}
+
+        def instructions_child(_call, argv, _timeout, **kwargs):
+            assert argv == list(SURFACE["dispatcher"]["instructions"]) + [
+                "implement", SURFACE["dispatcher"]["host_option"], SURFACE["host"]]
+            child = module.ChildRun(argv)
+            child.code = CODES["ok"]
+            child.stdout = runbook_text().replace("{MODE}", "implement").replace(
+                "# Core\n", "# Core\n" + "WORKFLOW-PADDING: a step the model owes.\n" * 1000)
+            return child
+
+        monkeypatch.setattr(server, "run_child", instructions_child)
+        outcome = server.handoff(call)
+        server.attach_runbook(call, row, outcome)
+        envelope = server.envelope(call, outcome)
         assert envelope["ok"] is True and envelope["state"] == STATES["running"]
         assert list(envelope)[:5] == ["ok", "state", "next", "abort_command", "message"]
         assert list(envelope)[-2:] == ["runbook", "runbook_pages"]
-        text = result["content"][0]["text"]
+        text = json.dumps(envelope, ensure_ascii=False)
         assert codex_cut(text) != text
         for key in ("next", "abort_command"):
             assert json.dumps(envelope[key]) in codex_cut(text), key
