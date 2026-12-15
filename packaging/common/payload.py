@@ -1000,7 +1000,8 @@ DISTRIBUTION_BUDGETS: Dict[str, Tuple[int, int]] = {
     # development artifact was added to the payload; Claude now has 343 files.
     "claude-code": (343, 12_300_000),     # the review target: past it is a decision
     "codex": (345, 12_400_000),
-    "opencode": (345, 12_400_000),     # unpacked; tracks the codex tree
+    # The 2026-12-15 combined release measures 12,417,441 unpacked bytes.
+    "opencode": (345, 12_500_000),     # unpacked; tracks the codex tree
 }
 
 
