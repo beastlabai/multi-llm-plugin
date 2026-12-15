@@ -3202,12 +3202,20 @@ class TestACommitRunIsNamedByItsPinnedRange:
 
     @pytest.mark.parametrize("row", RANGE_ROWS, ids=[row["name"] for row in RANGE_ROWS])
     def test_a_handoff_hands_back_the_pinned_range(self, harness, row):
-        handoff, calls = self._handoff(harness, row)
+        handoff, _ = self._handoff(harness, row)
         assert handoff["state"] == STATES["running"], handoff
         assert handoff["next"]["plan"] == PINNED
         assert handoff["abort_command"]["plan"] == PINNED
         assert PHRASE not in json.dumps([handoff["next"], handoff["abort_command"]])
-        # Inside the server the polls name the brief the launch printed.
+
+    @pytest.mark.parametrize("row", RANGE_ROWS, ids=[row["name"] for row in RANGE_ROWS])
+    def test_a_poll_names_the_brief_the_launch_printed(self, harness, row):
+        # A budget handoff may validly precede the first poll on a busy host.
+        # Check poll addressing with a completed run and the ordinary budget.
+        completed, _, calls, _ = harness.run(
+            range_call(row["name"]),
+            [commit_launch(mode=row["name"]), poll_step(0)], meta=WRITE_META)
+        assert completed["ok"] is True, completed
         polls = [c for c in calls if dispatcher_argv(c)[0] == DISPATCHER["poll"][0]]
         assert polls and all(dispatcher_argv(c)[1] == _absolute_brief(harness)
                              for c in polls)

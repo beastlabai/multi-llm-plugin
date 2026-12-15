@@ -6920,8 +6920,8 @@ class TestEveryAttemptTakesALaunchTurn:
     """PERF-6: inside a task fan-out slot, every attempt is spaced, retries too.
 
     The retry loop runs on a worker thread, so it takes the turn through the
-    slot that `asyncio.to_thread` copied into it; the spawn is instant here, so
-    any gap between the two spawns is the launch spacing alone.
+    slot that `asyncio.to_thread` copied into it. An injected limiter clock
+    measures requested spacing independently of OS scheduling and file I/O.
     """
 
     INTERVAL = 0.3
@@ -6947,13 +6947,25 @@ class TestEveryAttemptTakesALaunchTurn:
 
         runner_env.use("codex:gpt-5.5")
         spawned = []
+        clock = [100.0]
+        pauses = []
 
         def fake_spawn(**_kwargs):
-            spawned.append(time.monotonic())
+            spawned.append(clock[0])
             return self._Capture()
 
         monkeypatch.setattr(dispatch_spawn, "_spawn", fake_spawn)
-        limiter = LaunchLimiter({"codex": self.INTERVAL})
+        limiter = LaunchLimiter({"codex": self.INTERVAL}, clock=lambda: clock[0])
+        wait_turn = limiter.wait_turn_blocking
+
+        def pause(_event, seconds):
+            pauses.append(seconds)
+            clock[0] += seconds
+
+        def controlled_wait(*args, **kwargs):
+            return wait_turn(*args, **kwargs, pause=pause)
+
+        monkeypatch.setattr(limiter, "wait_turn_blocking", controlled_wait)
 
         async def in_a_slot():
             async with limiter.slot("codex", label="t0 codex:gpt-5.5"):
@@ -6961,10 +6973,13 @@ class TestEveryAttemptTakesALaunchTurn:
 
         outcome = asyncio.run(in_a_slot())
         assert len(spawned) == 2, outcome
-        assert spawned[1] - spawned[0] >= self.INTERVAL - 0.01, spawned
+        assert spawned == pytest.approx([100.0, 100.0 + self.INTERVAL])
+        assert pauses == pytest.approx([self.INTERVAL])
 
-        # Outside a fan-out slot nothing is spaced: the retry spawns at once.
+        # Outside a fan-out slot no limiter wait is requested.
         spawned.clear()
+        pauses.clear()
         self._dispatch(tmp_path)
         assert len(spawned) == 2
-        assert spawned[1] - spawned[0] < self.INTERVAL, spawned
+        assert spawned[1] == spawned[0]
+        assert pauses == []
