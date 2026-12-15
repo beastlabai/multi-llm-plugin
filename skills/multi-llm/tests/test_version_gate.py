@@ -540,6 +540,29 @@ class TestTheSharedFlagGate:
     def test_a_missing_binary_is_unsupported(self, tmp_path):
         assert read_help_tokens(str(tmp_path / "never-created")) == frozenset()
 
+    @pytest.mark.parametrize("probe", ["help", "version"])
+    def test_probe_timeout_stays_unconfirmed_and_reports_reason_without_output(
+            self, monkeypatch, capsys, probe):
+        calls = []
+
+        def timeout(argv, **kwargs):
+            calls.append(kwargs)
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"], output="secret-output")
+
+        monkeypatch.setattr(version_gate.subprocess, "run", timeout)
+        for _ in range(2):
+            if probe == "help":
+                assert not read_help_tokens("fake-cli")
+            else:
+                assert not version_gate.read_cli_version(
+                    "fake-cli", version_argv=("--version",), parse=lambda *_: "1.0")
+        assert len(calls) == 1
+        assert calls[0]["timeout"] == (15 if sys.platform == "win32" else 5)
+        stderr = capsys.readouterr().err
+        assert stderr.count("timed out after") == 1
+        assert "capabilities remain unconfirmed" in stderr
+        assert "secret-output" not in stderr
+
     def test_one_help_spawn_per_binary_per_process(self, tmp_path):
         counter = tmp_path / "spawns"
         binary = _write_cli(

@@ -860,15 +860,20 @@ not a private temp-then-`os.replace` copy. The guarantees, each pinned by an inj
   file), and narrowed to owner-only before its first byte. Either way it gets its final mode only
   once written.
 - The mode is applied before the `fsync`, then `os.replace`, then on POSIX the directory is
-  flushed. Any exception, `KeyboardInterrupt` included, closes the descriptor (a failed `os.fdopen`
-  included), gives a temp file made read-only by its final mode its owner write bit back (Windows
+  flushed. Windows access/sharing/lock violations (errors 5, 32, 33) retry the same
+  temp file up to 20 times with 50 ms waits, allowing a short-lived reader or scanner
+  to release it. Other errors fail immediately; persistent denial still fails without
+  changing permissions or unlinking the destination. Any final exception, `KeyboardInterrupt`
+  included, closes the descriptor (a failed `os.fdopen` included), gives a temp file made
+  read-only by its final mode its owner write bit back (Windows
   deletes no read-only file, and refuses to replace a read-only target), removes it, and leaves the
   old bytes.
 - With `dir_fd` the target is one name in a directory the caller holds open, and the create, the
   rename, a removal and the directory flush are all relative to that descriptor: a link swapped in
   for the directory, or for a folder above it, after it was opened is never followed (POSIX only;
   `atomic_io.DIR_FD_SUPPORTED`). `before_replace` is called once the file is written, given its
-  mode and flushed, just before the rename; what it raises aborts the write like any failure.
+  mode and flushed, before each rename attempt (including after a retry wait); what it
+  raises aborts the write like any failure.
 
 A call site states only how it differs, through a parameter:
 

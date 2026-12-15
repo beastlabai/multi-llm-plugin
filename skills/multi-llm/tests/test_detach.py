@@ -678,6 +678,35 @@ class TestRaces:
         finally:
             handle.finish(1)
 
+    def test_terminal_checkpoint_survives_transient_windows_sharing_denial(self, tmp_path, monkeypatch):
+        plan = _plan(tmp_path)
+        phase = _phase_dir(plan)
+        handle = detach.RunHandle(
+            str(phase), run_id="run-sharing-denial", mode="review-plan",
+            plan_file=str(plan), detached=False,
+        )
+        handle.start()
+        real_replace = os.replace
+        denials = []
+
+        def replace(source, target, **kwargs):
+            if Path(target).name == ".status.json" and not denials:
+                denials.append(True)
+                error = PermissionError("poller holds checkpoint")
+                error.winerror = 5
+                raise error
+            return real_replace(source, target, **kwargs)
+
+        try:
+            monkeypatch.setattr(os, "replace", replace)
+            handle.finish(0)
+            assert denials == [True]
+            run = _terminal_once(phase)
+            assert run["state"] == "done"
+            assert run["exit_code"] == 0
+        finally:
+            handle.finish(1)
+
     def test_a_stale_lock_is_broken_exactly_once(self, tmp_path):
         """And the stale run's own writes are refused, not merged."""
         plan = _plan(tmp_path)

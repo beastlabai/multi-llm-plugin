@@ -12,6 +12,7 @@ import errno
 import os
 import stat
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -62,6 +63,106 @@ def _fail_with(exception):
     def fail(*_args, **_kwargs):
         raise exception
     return fail
+
+
+class TestWindowsReplacementContention:
+    @pytest.mark.parametrize("winerror", [5, 32, 33])
+    def test_transient_denial_retries_the_same_bytes_and_rechecks_containment(
+            self, tmp_path, monkeypatch, winerror):
+        target = tmp_path / "checkpoint"
+        target.write_bytes(b"old")
+        error = PermissionError("reader holds destination")
+        error.winerror = winerror
+        real_replace = os.replace
+        attempts, checks, waits = [], [], []
+
+        def replace(source, dest, **kwargs):
+            attempts.append(source)
+            assert Path(source).read_bytes() == b"new"
+            if len(attempts) < 3:
+                assert target.read_bytes() == b"old"
+                raise error
+            real_replace(source, dest, **kwargs)
+
+        monkeypatch.setattr(os, "replace", replace)
+        monkeypatch.setattr(atomic_io.time, "sleep", waits.append)
+        atomic_write_bytes(target, b"new", before_replace=lambda: checks.append(True))
+        assert len(attempts) == len(checks) == 3
+        assert len(set(attempts)) == 1
+        assert waits == [atomic_io._REPLACE_DELAY_S] * 2
+        assert target.read_bytes() == b"new"
+        assert _names(tmp_path) == ["checkpoint"]
+
+    @pytest.mark.parametrize("winerror", [None, 5, 32, 33, 112])
+    def test_persistent_or_unrelated_errors_preserve_old_file_and_remove_temp(
+            self, tmp_path, monkeypatch, winerror):
+        target = tmp_path / "checkpoint"
+        target.write_bytes(b"old")
+        error = PermissionError("denied")
+        if winerror is not None:
+            error.winerror = winerror
+        waits = []
+        monkeypatch.setattr(os, "replace", _fail_with(error))
+        monkeypatch.setattr(atomic_io.time, "sleep", waits.append)
+        with pytest.raises(PermissionError, match="denied"):
+            atomic_write_bytes(target, b"new")
+        assert len(waits) == (atomic_io._REPLACE_ATTEMPTS - 1 if winerror in {5, 32, 33} else 0)
+        assert target.read_bytes() == b"old"
+        assert _names(tmp_path) == ["checkpoint"]
+
+    def test_containment_failure_after_wait_aborts_before_another_replace(self, tmp_path, monkeypatch):
+        target = tmp_path / "checkpoint"
+        target.write_bytes(b"old")
+        error = PermissionError("busy")
+        error.winerror = 32
+        checks = []
+
+        def check():
+            checks.append(True)
+            if len(checks) == 2:
+                raise OSError("directory moved")
+
+        monkeypatch.setattr(os, "replace", _fail_with(error))
+        monkeypatch.setattr(atomic_io.time, "sleep", lambda _: None)
+        with pytest.raises(OSError, match="directory moved"):
+            atomic_write_bytes(target, b"new", before_replace=check)
+        assert len(checks) == 2
+        assert target.read_bytes() == b"old"
+        assert _names(tmp_path) == ["checkpoint"]
+
+    @pytest.mark.skipif(os.name != "nt", reason="Windows denies replacing an open reader")
+    def test_real_reader_closes_after_windows_refuses_first_replace(self, tmp_path, monkeypatch):
+        target = tmp_path / "checkpoint"
+        target.write_bytes(b"old")
+        reader = target.open("rb")
+        denied = threading.Event()
+        released = threading.Event()
+        real_replace = os.replace
+
+        def release_reader():
+            if denied.wait(30):
+                reader.close()
+            released.set()
+
+        def replace(*args, **kwargs):
+            try:
+                return real_replace(*args, **kwargs)
+            except PermissionError:
+                denied.set()
+                assert released.wait(30)
+                raise
+
+        thread = threading.Thread(target=release_reader)
+        thread.start()
+        try:
+            monkeypatch.setattr(os, "replace", replace)
+            atomic_write_bytes(target, b"new")
+            assert denied.is_set(), "the test must exercise a real Windows sharing denial"
+            assert target.read_bytes() == b"new"
+        finally:
+            denied.set()
+            thread.join(30)
+            reader.close()
 
 
 class _Watched:

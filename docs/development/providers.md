@@ -116,6 +116,12 @@ and the owners read each name through its owner (`failure_classifier.classify_st
 Patch a moved name where it lives; `tests/test_provider_base_moved_names.py` fails any test
 that patches one on `base`, and pins the table, the layering and the classifier's purity.
 
+Help and gated-version reads have a bounded startup budget: five seconds on POSIX,
+fifteen on Windows, where an npm shim may start several interpreters. A timeout or
+launch exception confirms no capabilities, remains cached for the process, and emits
+a diagnostic naming the failure type without echoing captured output or exception text.
+This budget applies only to capability probes, not inference or retries of model calls.
+
 ## Configuration and runner resolution
 
 **Config layering** (`provider_registry.load_config`): base `providers.yaml` → auto-discovered

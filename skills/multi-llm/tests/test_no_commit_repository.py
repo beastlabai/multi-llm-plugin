@@ -476,7 +476,18 @@ class ToolCall:
         return [self.launch, *self.polls]
 
     def explain(self) -> str:
-        return "\n\n".join(call.explain() for call in self.calls())
+        details = "\n\n".join(call.explain() for call in self.calls())
+        log = self.launch.banner("log")
+        if log:
+            try:
+                with open(log, "rb") as stream:
+                    stream.seek(0, os.SEEK_END)
+                    stream.seek(max(0, stream.tell() - 12000))
+                    tail = stream.read().decode("utf-8", errors="replace")
+                details += f"\n--- worker log (tail) ---\n{tail}"
+            except OSError as exc:
+                details += f"\n--- worker log unavailable: {exc} ---"
+        return details
 
 
 class NoCommitWorld:
