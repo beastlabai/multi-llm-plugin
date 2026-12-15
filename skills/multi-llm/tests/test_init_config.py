@@ -218,15 +218,15 @@ class TestD2aGuard:
 
     def test_cline_only_injects_first_model(self):
         parsed, _expected, notices = _real_init(["cline"])
-        assert parsed["defaults"]["models"] == ["cline:openrouter/z-ai/glm-5.3"]
-        assert parsed["defaults"]["quick_models"] == ["cline:openrouter/z-ai/glm-5.3"]
+        assert parsed["defaults"]["models"] == ["cline:openrouter/z-ai/glm-5.4"]
+        assert parsed["defaults"]["quick_models"] == ["cline:openrouter/z-ai/glm-5.4"]
         assert any("cline" in n for n in notices)
 
     def test_multi_offpanel_injects_both_and_names_both(self):
         parsed, _expected, notices = _real_init(["gemini", "cline"])
         assert parsed["defaults"]["models"] == [
             "gemini:gemini-4-carbon",
-            "cline:openrouter/z-ai/glm-5.3",
+            "cline:openrouter/z-ai/glm-5.4",
         ]
         # quick_models gets only the FIRST detected provider's first model.
         assert parsed["defaults"]["quick_models"] == ["gemini:gemini-4-carbon"]
@@ -254,9 +254,9 @@ class TestD2aGuard:
         # catalog (whose `models:` key is uncommented at a deeper indent). The
         # provider blocks must stay BARE model ids after D2a.
         cline_catalog = [
-            "openrouter/z-ai/glm-5.3",
+            "openrouter/z-ai/glm-5.4",
             "openrouter/moonshotai/kimi-k3.1-pro",
-            "openrouter/openai/gpt-6.2-astra",
+            "openrouter/openai/gpt-6.3-astra",
         ]
         for detected, catalogs in (
             (["cline"], {"cline": cline_catalog}),

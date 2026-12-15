@@ -67,7 +67,7 @@
 # whose entire premise is that there are none. Nothing below needs a feature the
 # built-in frontend lacks.
 
-FROM docker.io/library/node:22-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d
+FROM docker.io/library/node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 # `-o pipefail` matters: several steps below are `curl … | sha256sum -c -` style
 # pipelines, where the default shell would report the exit status of the last
@@ -82,23 +82,23 @@ ARG MLLM_PIN_MODE=pinned
 # tests/test_container_dockerfile_pins.py, so the two cannot drift apart.
 ARG UV_VERSION=0.13.5
 ARG UV_SHA256=f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
-ARG GOOSE_VERSION=1.61.1
-ARG GOOSE_URL=https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-x86_64-unknown-linux-gnu.tar.bz2
-ARG GOOSE_SHA256=34cd9a484a15564d3f462843359d24e4964ae328be3625024003d29f318e586c
-ARG GROK_VERSION=1.0.104
-ARG GROK_URL=https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.104-linux-x86_64
-ARG GROK_SHA256=04d1d6192c3e9f0f3ae1b646444309d79e6fa9ec02bbcc7ba57f384b8d0406b1
-ARG MUSE_VERSION=1.4.25-R9361.1
-ARG MUSE_URL=https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-linux
-ARG MUSE_SHA256=c1b728fb9732503c5e1869e3ad2f2c9bdb5b2638fb4cf398d6e2c46aa6d8f94a
+ARG GOOSE_VERSION=1.63.0
+ARG GOOSE_URL=https://github.com/aaif-goose/goose/releases/download/v1.63.0/goose-x86_64-unknown-linux-gnu.tar.bz2
+ARG GOOSE_SHA256=0d05907fc27413e74c9b1cde6d53a3756aeffac6f2ceca17eb161e7030a4ea6e
+ARG GROK_VERSION=1.0.112
+ARG GROK_URL=https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.112-linux-x86_64
+ARG GROK_SHA256=ceafd11e39f97a608b7ff467bc7830a4f2102ae5ca2465445f032c12e2233145
+ARG MUSE_VERSION=1.4.28-R10562.1
+ARG MUSE_URL=https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.28-R10562.1&file=muse-x86-linux
+ARG MUSE_SHA256=987080744b3928c3dd9b6ad1165632991b089c044609af7daec1efcd303d4202
 # The documented install is `curl https://cursor.com/install | bash`, and that
 # script is SERVER-RENDERED: it bakes the current version into its body as a
 # literal DOWNLOAD_URL, so the URL is stable while what it installs is not.
 # Piping it into a shell would pin nothing, so the tarball is named by its bytes
 # here instead. The sha256 is ours -- Cursor publishes none.
-ARG CURSOR_AGENT_VERSION=2026.12.04-3564be9
-ARG CURSOR_AGENT_URL=https://downloads.cursor.com/lab/2026.12.04-3564be9/linux/x64/agent-cli-package.tar.gz
-ARG CURSOR_AGENT_SHA256=49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68
+ARG CURSOR_AGENT_VERSION=2026.12.14-b001b4d
+ARG CURSOR_AGENT_URL=https://downloads.cursor.com/lab/2026.12.14-b001b4d/linux/x64/agent-cli-package.tar.gz
+ARG CURSOR_AGENT_SHA256=0459f82c985ffd352d80fcdcfd0bd2eb2e7b6de430a99d18e836d4b8c0581aa0
 # Google's Antigravity CLI. The sha256 is UPSTREAM'S OWN -- the GitHub release
 # API publishes a `digest` per asset -- unlike cursor-agent's, which is ours
 # because Cursor publishes none. The build checks it anyway: a published digest
@@ -106,9 +106,9 @@ ARG CURSOR_AGENT_SHA256=49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef59180382
 #
 # agy RELEASES DAILY (1.1.15 on 2026-08-19, 1.2.7 on 2026-09-19), so this is a
 # pin to re-confirm whenever this file is touched.
-ARG AGY_VERSION=1.5.25
-ARG AGY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.25/agy_cli_linux_x64.tar.gz
-ARG AGY_SHA256=1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210
+ARG AGY_VERSION=1.5.31
+ARG AGY_URL=https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_x64.tar.gz
+ARG AGY_SHA256=5aa8b7ef5fe9c5d008bfceeb9db6ad9519f5a4be4b32d15711e5991e9138d076
 # oh-my-pi. A DOWNLOAD, never the npm layer: the npm package
 # `@oh-my-pi/pi-coding-agent` needs Bun >= 1.3.14 and does not run under node at
 # all, so `npm ci` cannot install it into this image. What ships instead is the
@@ -120,29 +120,29 @@ ARG AGY_SHA256=1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210
 # OWN: the release publishes a SHA256SUMS.txt naming it against
 # `omp-linux-x64`. Confirmed on 2026-09-17 to agree with sha256sum over the
 # fetched file -- which is the point of checking it below anyway.
-ARG OMP_VERSION=19.4.5
-ARG OMP_URL=https://github.com/can1357/oh-my-pi/releases/download/v19.4.5/omp-linux-x64
-ARG OMP_SHA256=2c43c6c31b363462bd03127f29a9ae6a855d9ebb678680f076b34dfd253bb7f0
+ARG OMP_VERSION=19.6.1
+ARG OMP_URL=https://github.com/can1357/oh-my-pi/releases/download/v19.6.1/omp-linux-x64
+ARG OMP_SHA256=ce184ced5af38482d20be7ae5dabe8080ef175e30c1befe7cd6667887bd255a3
 # Vercel's agent, not the unrelated npm JSON viewer named fx.
-ARG FX_VERSION=0.0.18
-ARG FX_URL=https://github.com/vercel-labs/fx/releases/download/v0.0.18/fx-linux-x86_64.tar.gz
-ARG FX_SHA256=e4912040c1fb2a1cda4162fd8f40fc66aa80a1a0a306af6332b5426bdcac99b6
+ARG FX_VERSION=0.0.20
+ARG FX_URL=https://github.com/vercel-labs/fx/releases/download/v0.0.20/fx-linux-x86_64.tar.gz
+ARG FX_SHA256=20bd61ac3d0558344d540f114d05088fc9f9f4cfeacfed394e785c9ac5af684a
 # JetBrains Junie CLI: a jpackage app (launcher + bundled JRE) in a release zip.
 # PROPRIETARY (c) JetBrains, use subject to the JetBrains AI Service Terms; the
 # image holds it for test runs only. The sha256 is upstream's own, from the
 # `update-info.jsonl` index the release channel publishes. The version is the
 # marketing one `--version` prints; the build number (4171.6) names the release.
-ARG JUNIE_VERSION=26.11.4
-ARG JUNIE_URL=https://github.com/JetBrains/junie/releases/download/4231.3/junie-release-4231.3-linux-amd64.zip
-ARG JUNIE_SHA256=9f8e2c58e9c309d7a093e82b77bdd24c7f8fee71ee373d7b52062303f102b26c
+ARG JUNIE_VERSION=26.12.1
+ARG JUNIE_URL=https://github.com/JetBrains/junie/releases/download/4289.5/junie-release-4289.5-linux-amd64.zip
+ARG JUNIE_SHA256=0d9bfa5429e834d079dde4450d19b5296534ba9e6b5eccaa38b72539b6edf082
 # Nous Research Hermes Agent (MIT): no release assets, so the tag's source
 # archive, installed with `uv sync --locked` against the uv.lock it carries. The
 # commit is the tag's, for the install stamp `hermes --version` reads (without
 # one it prints `vunknown`).
-ARG HERMES_VERSION=0.23.6
-ARG HERMES_URL=https://github.com/NousResearch/hermes-agent/archive/refs/tags/v0.23.6.tar.gz
-ARG HERMES_SHA256=bca0f1f0b7a240ae11d0ccda09187701dbd2dab25df52fb8cf20b5cc815b306c
-ARG HERMES_COMMIT=a6d60eda2aa6d0bf59189a79647ca8e35600a141
+ARG HERMES_VERSION=1.0.4
+ARG HERMES_URL=https://github.com/NousResearch/hermes-agent/archive/refs/tags/v1.0.4.tar.gz
+ARG HERMES_SHA256=58ea134a2a8805555c71f23abbcd95693c4d84e007138a14f2894c5c24d64b5a
+ARG HERMES_COMMIT=3158e0779add50282a6fa69e16e4eb2a26a9a623
 # Hermes's interpreter: its uv.lock requires Python 3.14, which nothing else here
 # ships, so it is a checksummed standalone build like PYTHON312 below, from the
 # same python-build-standalone release.

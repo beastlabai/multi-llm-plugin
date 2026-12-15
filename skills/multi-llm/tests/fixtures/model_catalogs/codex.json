@@ -1,6 +1,6 @@
 {
-  "captured": "2026-11-19",
-  "cli_version": "codex-cli 0.170.0",
+  "captured": "2026-12-15",
+  "cli_version": "codex-cli 0.177.4",
   "command": "codex debug models --bundled",
   "ids": [
     "codex-auto-review",
@@ -15,6 +15,7 @@
     "gpt-6.1-terra",
     "gpt-6.2-astra",
     "gpt-6.2-sol",
+    "gpt-6.3-astra",
     "gpt-daybreak-blue-latest",
     "gpt-daybreak-red-latest"
   ]

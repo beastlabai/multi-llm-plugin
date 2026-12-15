@@ -106,7 +106,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 #: container pin (``tests/container/package.json``), asserted. As of this
 #: value the file at SOURCE_PATH is confirmed ABSENT (see the module
 #: docstring's 2026-09-30 note) -- the version records the check, not a read.
-SOURCE_CODEX_VERSION = "0.174.0"
+SOURCE_CODEX_VERSION = "0.177.4"
 
 #: Where that file used to live, relative to ``$CODEX_HOME``. The container
 #: drift row looks here; off the image, or on any codex build that no longer
@@ -119,7 +119,7 @@ SOURCE_SHA256 = "f4eeadb733b28b0c3e714de263a76d6542866a672f3e99bdffcf4dbcdf85e94
 
 #: ISO date of the absence check, not a fresh read of the retired checker.
 #: docs/development/hosts.md#codex-ingestion-provenance
-SOURCE_READ_DATE = "2026-12-06"
+SOURCE_READ_DATE = "2026-12-15"
 
 # ---------------------------------------------------------------------------
 # The server's own interpreter floor

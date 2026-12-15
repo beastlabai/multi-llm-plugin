@@ -634,6 +634,17 @@ listed 616. Most of the missing ids are models OpenRouter no longer serves; the 
 older `:batch` and `:free` entries. Every id omp 19 lists is in the OpenRouter snapshot, and a
 repeat run returns the same list, so the listing is not truncated.
 
+The 2026-12-15 catalog refresh verifies GPT-6.3 Astra, GLM 5.4, MiniMax M4,
+DeepSeek V4.1 Flash 1214, Step 5 and Qwen4 35B A3B in the CLI/OpenRouter
+listings before updating the base model menu and defaults. Reasoning variants
+come from Kilo's actual per-model entries. Nex N2.6 is absent from both the
+OpenRouter API and Kilo listings and is removed. GPT-6.2 Astra Pro remains:
+there is no 6.3 Pro replacement in those catalogs. Claude's public generations
+are unchanged. Cursor's listing needs a login and Antigravity's eligibility
+gate refuses this account, so their existing model IDs are retained rather
+than inferred from another provider's catalog. Grok's unauthenticated native
+listing still names 4.6; OpenRouter's 4.7 does not establish a native CLI ID.
+
 ### Vibe agent compatibility
 
 Vibe 3 removes the `plan` agent. The adapter selects `--agent ask` and
