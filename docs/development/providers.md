@@ -1211,7 +1211,17 @@ one `HOME` share Hermes's host-level gateway lock), and it holds the slot's `OPE
 in `.env` (`0600`), because Hermes runs every turn in a gateway daemon that rebuilds its environment
 and never sees an exported key. That daemon is not a child of the CLI the spawn site starts: it
 runs in a session of its own and keeps retrying after the client is killed. So the context runs
-`hermes gateway stop --yes` against the root on every exit before the root is released, and the
+`hermes gateway stop --yes` against the root on every exit before the root is released.
+Only a zero exit confirms cleanup. Missing binaries, nonzero exits and timeouts retain the
+private root with a durable cleanup marker, including across owner exit and orphan sweeps:
+a dead client owner does not prove an independent gateway stopped. A separate
+obligation marker is created before dispatch, so an owner crash or a later failure to
+write the cleanup marker cannot make an orphan sweep delete the recovery root.
+Active slots' obligation markers do not trigger another slot's recovery. A subsequent Hermes
+dispatch retries the stop against recoverable retained homes before creating another gateway;
+if confirmation still fails it refuses the slot and names `HERMES_HOME` for recovery. The
+root remains 0700 and its credential file 0600 until cleanup succeeds. No PID-only fallback
+kill is attempted. The
 adapter strips any ambient `HERMES_*` rather than honouring a pinned `HERMES_HOME`: a stop aimed at
 the user's own home would end their gateway.
 
@@ -1316,3 +1326,6 @@ lives in this section, not in the adapter.
   and React Native's unrelated `hermes` binary alike. A tarball install without the installer's
   stamp prints `Hermes Agent vunknown (2026.9.24)`; the base `parse_version` would misread that
   date as a version.
+
+A Hermes help probe whose private home cannot be created confirms no capabilities and
+refuses a required-flag gate without launching a subprocess in the user's ambient home.

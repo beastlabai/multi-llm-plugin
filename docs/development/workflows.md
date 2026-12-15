@@ -1362,6 +1362,13 @@ closing scan counts no answer file but one a slot of this run produced with its 
 
 ## Implementation artifacts and state
 
+`implement` validates the loaded Markdown dependency graph before prerequisite decisions
+save state or either dispatch path builds a handoff. Unknown dependencies, self-edges and
+cycles refuse with exit 3 naming the IDs. The shared graph validator deliberately accepts
+legacy IDs such as `T1`; only generated JSON enforces zero-padded `T###` IDs and executor
+metadata. `check-tasks` remains advisory. Repairing the source task list allows the next
+invocation to proceed; a stored resume graph never overrides the current file.
+
 **`implement`'s write phase closes the artifact/resolution/denominator gaps the apply
 phases already closed for themselves.** `run_implement_write_phase` now seeds every materialized task
 `pending` in `state.json` before the scheduler loop starts, so

@@ -639,6 +639,14 @@ class TestKillRunTree:
 # 4. The four kill sites
 # ===========================================================================
 
+def _authorize(phase, record, project):
+    from utils import run_authority
+    run_authority.publish(str(phase), record, str(project))
+    if process_control.signals_by_identity():
+        with process_control._locked_record(str(phase), record["run_id"]):
+            pass
+
+
 def _record(phase, plan, *, pid=4242, start="t0", **extra):
     status_file.claim_run(str(phase), {
         "run_id": RUN_ID, "state": "running", "pid": pid,
@@ -646,6 +654,7 @@ def _record(phase, plan, *, pid=4242, start="t0", **extra):
         "mode": "review-plan", "plan_file": str(plan),
         "heartbeat_at": status_file.now_iso(), "exit_code": None, **extra,
     })
+    _authorize(phase, status_file.read_run(str(phase)), plan.parent)
 
 
 @pytest.fixture
@@ -715,6 +724,7 @@ class TestTheKillSites:
             "run_id": RUN_ID, "pid": 4242, "process_start_time": "t0", "pgid": None,
             "phase_dir": str(phase), "mode": "review-plan",
         })
+        _authorize(phase, json.loads(Path(old).read_text()), root)
         eight_days = time.time() - 8 * 86400
         os.utime(old, (eight_days, eight_days))
         leader = Leader()
@@ -831,6 +841,7 @@ class TestTheKillSites:
                 "run_id": RUN_ID, "pid": 4242, "process_start_time": "t0", "pgid": 77,
                 "phase_dir": str(tmp_path / "elsewhere"), "mode": "review-plan",
             })
+            _authorize(tmp_path / "elsewhere", json.loads(Path(old).read_text()), root)
             os.utime(old, (time.time() - 8 * 86400,) * 2)
             monkeypatch.setattr(process_control, "probe", lambda *_a: process_control.ALIVE)
             run_sweep.sweep(str(root))
@@ -1026,6 +1037,7 @@ class TestTheRealCalls:  # pragma: no cover - Windows
                 "plan_file": str(tmp_path / "plan.md"),
                 "heartbeat_at": status_file.now_iso(), "exit_code": None,
             })
+            _authorize(phase, status_file.read_run(str(phase)), tmp_path)
             # The break is not sent, so this waits out the abort's 10 s grace.
             result = detach.abort_run(str(phase))
             assert result["result"] == "aborted", result
@@ -1059,6 +1071,7 @@ class TestTheRealCalls:  # pragma: no cover - Windows
                 "mode": "review-plan", "plan_file": str(tmp_path / "plan.md"),
                 "heartbeat_at": status_file.now_iso(), "exit_code": None,
             })
+            _authorize(phase, status_file.read_run(str(phase)), tmp_path)
             assert detach.close_out_dead_run(str(phase)) is True
             assert taskkills == []
             _assert_gone(_identities(launched, info))

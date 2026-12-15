@@ -1550,3 +1550,21 @@ class TestHelp:
         assert commit_review.main is not None
         with pytest.raises(SystemExit):
             commit_review.main(["--help"])
+
+
+@pytest.mark.parametrize("original,flags", [(True, ["--no-batch"]), (False, [])])
+def test_changed_apply_layout_refuses_before_commit_metadata(repo, fronted, original, flags):
+    assert _review("--revs", "last 2 commits") == 0
+    brief = _brief_of(repo, _sha(repo, "HEAD~2"), _sha(repo, "HEAD"))
+    _complete_review(brief)
+    out = output_dir_for_brief(brief)
+    phase = out / "apply-fixes"
+    phase.mkdir(exist_ok=True)
+    tasks = phase / "write_tasks.json"
+    tasks.write_text(json.dumps({"batch_layout": {"batching_enabled": original}}))
+    paths = [brief, out / "state.json", tasks]
+    before = [p.read_bytes() for p in paths]
+    fronted.clear()
+    assert _door("apply-commit-fixes", "--revs", "last 2 commits", "--resume", *flags) == 3
+    assert not fronted
+    assert [p.read_bytes() for p in paths] == before

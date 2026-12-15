@@ -798,7 +798,7 @@ class TestImplementOrchestratorAdvisory:
         The plan includes a TASKS_FILE marker so the implement orchestrator
         can find the tasks.
         """
-        plan_content = SAMPLE_PLAN_CONTENT + "\n<!-- TASKS_FILE: tasks/tasks.md -->\n"
+        plan_content = SAMPLE_PLAN_CONTENT + f"\n<!-- TASKS_FILE: {sanitize_prefix(plan_name)}/tasks/tasks.md -->\n"
         plan_path = _create_plan(
             temp_dir,
             plan_name=plan_name,

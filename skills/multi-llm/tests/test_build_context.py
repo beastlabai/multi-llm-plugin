@@ -31,10 +31,9 @@ that is missing — with a stub ``FROM scratch`` + ``COPY . /ctx`` Dockerfile an
 3. **nothing outside the manifest is present** — the direction that keeps the
    allowlist from drifting into a denylist as those trees grow.
 
-Docker is needed for the context-build step only, so the module skips itself when
-no daemon answers. It deliberately carries **no** ``container`` marker: this is
-an ordinary-CI leak guard, not part of the container lane, and a leak guard that
-only runs where the container lane runs is a leak guard that does not run.
+Docker-dependent rows carry the ``container`` marker and probe the daemon only
+inside their fixture. CI selects them explicitly on Linux so the leak guard
+remains enforced without making offline test selection invoke Docker.
 
 The working tree is never written to — the plants go into the throwaway worktree,
 which is removed in fixture teardown on success and on failure alike.
@@ -83,9 +82,6 @@ PLANTED_SECRETS = {
 # --------------------------------------------------------------------------- #
 
 
-_SKIP_REASON = docker_skip_reason()
-
-pytestmark = pytest.mark.skipif(_SKIP_REASON is not None, reason=_SKIP_REASON or "")
 
 
 # --------------------------------------------------------------------------- #
@@ -242,6 +238,11 @@ def exported_context(tmp_path_factory) -> ExportedContext:
     tree: they are uncommitted while this phase is in flight, and a guard that
     only works once it is committed cannot be what proves it before the commit.
     """
+    reason = docker_skip_reason()
+    if reason:
+        if os.environ.get("MLLM_REQUIRE_BUILD_CONTEXT") == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)
     tmp = tmp_path_factory.mktemp("build-context")
     worktree = tmp / "checkout"
 
@@ -287,6 +288,7 @@ def exported_context(tmp_path_factory) -> ExportedContext:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.container
 def test_export_is_not_empty_and_carries_the_product(exported_context):
     """An anchor with a legible failure, ahead of the pattern-by-pattern checks.
 
@@ -314,6 +316,7 @@ def test_export_is_not_empty_and_carries_the_product(exported_context):
     [p for p in MANIFEST if not p.optional],
     ids=[p.pattern for p in MANIFEST if not p.optional],
 )
+@pytest.mark.container
 def test_every_manifest_pattern_is_present(entry, exported_context):
     """Direction 1: nothing the image needs is silently absent.
 
@@ -329,6 +332,7 @@ def test_every_manifest_pattern_is_present(entry, exported_context):
     )
 
 
+@pytest.mark.container
 def test_planted_secrets_are_absent(exported_context):
     """Direction 2: the whole reason the file is allow-nothing-by-default."""
     leaked = [rel for rel in PLANTED_SECRETS if rel in set(exported_context.paths)]
@@ -354,6 +358,7 @@ def test_planted_secrets_are_absent(exported_context):
     assert not carriers, f"the planted sentinel reached the build context via: {carriers}"
 
 
+@pytest.mark.container
 def test_no_exported_path_is_outside_the_manifest(exported_context):
     """Direction 3: what stops the allowlist drifting back into a denylist.
 

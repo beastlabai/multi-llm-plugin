@@ -1007,3 +1007,10 @@ changes:
 #     rationale: >
 #       D4 replaced the host's run_in_background with --detach, so the phase's
 #       .status.json now carries a `run` object and one extra step value.
+
+  - pointer: /phases/implement/artifacts
+    rationale: CH-WRITE-01 creates the phase directory to hold its lifetime lock after prerequisite admission, even when no task is handed out.
+  - pointer: /phases/implement/created_paths
+    rationale: CH-WRITE-01 adds the implement phase .lock before any state write, matching apply and review ownership.
+  - pointer: /phases/implement/exists
+    rationale: The admitted implement invocation now creates its phase directory for its lifetime lock.

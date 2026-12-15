@@ -640,12 +640,17 @@ disk moves:
   Because the live-run check refuses, `--fresh --detach --if-not-running` or `--force` over a live
   detached run also exits 3 now (base cleared the live run's records first); abort the run, then
   start over.
-- **Limit:** a reset under a run of the same phase voids what that run lands after it, and the next
-  run applies those batches again. Not detected: a foreground apply (it holds no phase lock), and
-  any run that takes the lock between the check and the reset's save, the first run of a phase
-  included. The instructions say never to run `--fresh` while another run of the phase is going or
-  starting. Closing it needs a phase lock that foreground apply holds too, taken through the launch
-  gate (`take_for_launch`).
+- Foreground and detached apply operations now hold the same phase lock from entry
+  through reset, scheduling and completion. The launch gate handles detach reattachment
+  before writes; the state-file lock remains innermost and is never held over a model call.
+  Native `write-prompt`/`batch-done` commands take short phase holds and maintain an outstanding
+  batch ledger between commands. While any native batch is outstanding, another apply or
+  implement invocation, `--fresh` and `--mark-completed` refuse. Rebinding the same native
+  batch retains its ownership. There is no clock-based expiry: after stopping an abandoned
+  writer, record its outcome with `util batch-done --status failed --reason abandoned`.
+  Short native utility commands serialize with each other; they never wait behind a model run.
+  Review replacement still uses its existing round checks; this phase ownership rule is not
+  a cross-phase transaction between review and apply.
 - Snapshot manifests are stamped to the second, so an earlier run's snapshot taken in the reset's
   own second is still reused (a script, not a person, gets there).
 - `--resume` wins over `--fresh` for the whole block, the backup re-stamp and the scheduler
@@ -659,8 +664,12 @@ disk moves:
 default (4; 3 for apply-code-fixes) as a usage error at parse time (exit 3 through
 `multi_llm.py`; the apply-commit-fixes front door refuses it before it records the range), because resume evidence is keyed by the
 batch: a stopped run resumed under another cap forms other batches from the same items and applies
-the landed ones again. `--no-batch` changes the layout the same way and is not guarded yet: a
-default-layout stop resumed with `--no-batch` re-sends the landed items (the strict xfail there).
+the landed ones again. `--no-batch` changes the layout the same way. Both dispatch legs stamp
+`write_tasks.json.batch_layout.batching_enabled`; continuation under a different layout
+refuses at setup, before state changes or dispatch. This includes implicit executor resumes.
+Use the original flags to resume, or restore the target and use `--fresh` to start over.
+Legacy task files without the stamp remain readable with a warning to retain their original
+flags. Batch fingerprints keep their existing input binding.
 
 After the loop, on the executor leg only, it calls `record_artifacts` + `detach.record_output_files`
 with the file it edited, `orchestrator_output.json`, `write_batch_report.json` and `prior_changes.jsonl`

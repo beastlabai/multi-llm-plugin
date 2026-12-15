@@ -2824,7 +2824,7 @@ class TestAnUnconfirmedTeardownRefusesEveryEntry:
         assert ((tmp_path / ".status.json").read_bytes(), entry.read_bytes()) == records, \
             "records kept"
         assert sorted(p.name for p in tmp_path.iterdir()) == [
-            ".lock", ".multi-llm", ".status.json"]
+            ".lock", ".status.json"]
         _refusal_names(capsys.readouterr().err, cleanup,
                        entry if held_by == "entry" else tmp_path / ".status.json", tmp_path)
 
@@ -3102,6 +3102,15 @@ class TestTheRegistryDecidesAndAMalformedRecordRefuses:
         _stopped_run(tmp_path, cleanup)
         entry = _kept_entry(tmp_path / "p.md", cleanup, phase_dir=tmp_path, pid=_GONE_PID,
                             pgid=None)
+        from utils import run_authority, process_control
+
+        # Simulate a worker that published authority before starting any CLI.
+        for component in (run_authority.root().parent, run_authority.root(), run_authority.root() / "projects", entry.parent):
+            component.chmod(0o700)
+        run_authority.publish(str(tmp_path), json.loads(entry.read_text()), str(tmp_path))
+        if process_control.signals_by_identity():
+            with process_control._locked_record(str(tmp_path), _LEFT):
+                pass
         self._refused(tmp_path, "foreground")
         _refusal_names(capsys.readouterr().err, cleanup, entry, tmp_path)
         rows = run_sweep.sweep(run_registry.resolve_project_root(str(tmp_path / "p.md")))
@@ -3153,7 +3162,8 @@ class TestTheRegistryDecidesAndAMalformedRecordRefuses:
         assert f"malformed cleanup record of an earlier run in {tmp_path}" in err, err
         assert "reading it failed: RuntimeError: the record broke the read" in err
         assert str(tmp_path / ".status.json") in err
-        assert os.path.join(str(tmp_path), ".multi-llm", "runs") in err
+        from utils import run_registry
+        assert run_registry.registry_dir(str(tmp_path)) in err
         assert "runs --sweep" in err and "stopped before it changed anything" in err
 
     def test_a_run_handle_and_a_commit_front_door_free_their_lock_too(

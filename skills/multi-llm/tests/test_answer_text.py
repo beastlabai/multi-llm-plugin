@@ -252,13 +252,16 @@ def _invoke(spec: str, stdout: str) -> Dict[str, Any]:
         return subprocess.CompletedProcess(cmd, 0, stdout, "")
 
     with patch.object(llm_client, "_run_provider_cli", side_effect=spawn), \
-         patch("shutil.which", return_value=f"/usr/bin/{binary}"):
+         patch("shutil.which", return_value=f"/usr/bin/{binary}"), \
+         patch("utils.providers.hermes.stop_gateway", return_value=True):
         return invoke_with_provider("Q", spec, want_answer_text=True)
 
 
 @pytest.mark.parametrize("prose_id", sorted(PROSES))
 @pytest.mark.parametrize("row,build", ROWS, ids=[row for row, _ in ROWS])
-def test_a_prose_answer_comes_back_whole(row: str, build, prose_id: str) -> None:
+def test_a_prose_answer_comes_back_whole(row: str, build, prose_id: str, tmp_path, monkeypatch) -> None:
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     prose = PROSES[prose_id]
     spec, stdout = build(prose)
 

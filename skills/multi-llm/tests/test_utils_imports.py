@@ -503,6 +503,7 @@ _FRONT_DOOR_HELP = frozenset({
     "utils.readonly_audit", "utils.redact", "utils.retry_ladder", "utils.review_diff",
     "utils.scope_policy", "utils.status_file", "utils.stream_bootstrap", "utils.tasks_marker",
     "utils.text_clip", "utils.unattended", "utils.yaml_io",
+    "utils.run_authority", "utils.state_paths",
 })
 
 #: The project modules each reader path loads (the set it loaded before the
@@ -534,6 +535,7 @@ READER_PATHS: Dict[str, frozenset] = {
         "utils.readonly_audit", "utils.redact", "utils.result_files", "utils.retry_ladder",
         "utils.review_diff", "utils.routes", "utils.run_record", "utils.run_registry",
         "utils.run_status", "utils.runner_selection", "utils.sandbox_walk",
+        "utils.run_authority", "utils.state_paths",
         "utils.schema_validator", "utils.scope_apply", "utils.scope_policy",
         "utils.scope_policy_runs", "utils.state_file", "utils.state_manager",
         "utils.status_commands", "utils.status_file", "utils.status_native", "utils.status_text",

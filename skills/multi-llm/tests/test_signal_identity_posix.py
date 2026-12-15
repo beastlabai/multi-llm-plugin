@@ -40,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from tests.test_kill_tree_posix import _Host, _Sys  # noqa: E402
 from utils import detach, process_control, run_record, run_registry, run_status, run_sweep, status_file  # noqa: E402
-from utils import dispatch_spawn  # noqa: E402
+from utils import dispatch_spawn, run_authority  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 
@@ -745,16 +745,31 @@ def recording(tmp_path, monkeypatch):
     """A detached worker's record, named for this test; the path."""
     if process_control._pidfd_api() is None:
         pytest.skip("launches are recorded on Linux with pidfds and /proc only")
-    path = tmp_path / process_control.cli_record_name(_RUN)
+    path = _record_path(tmp_path, _RUN)
     monkeypatch.setattr(process_control, "_CLI_RECORD", [])
     process_control.record_cli_identities(str(tmp_path), _RUN)
+    path.touch(mode=0o600)
     yield path
     process_control.record_cli_identities(None)
 
 
+_RECORD_PHASES = {}
+
+
+def _record_path(phase, run_id):
+    run_authority.directory(str(phase), create=True)
+    path = Path(detach.cli_record_path(str(phase), run_id))
+    _RECORD_PHASES[str(path)] = str(phase)
+    return path
+
+
+def _record_phase(path):
+    return _RECORD_PHASES[str(path)]
+
+
 def _read(path, run_id=_RUN):
     """The record at *path*, read as run *run_id*'s."""
-    return process_control.read_cli_record(str(path.parent), run_id)
+    return process_control.read_cli_record(_record_phase(path), run_id)
 
 
 def _lines(path):
@@ -802,7 +817,7 @@ class TestAnIdentityAnswersItsOwnIntent:
     def test_a_forged_line_gets_its_process_no_signal(self, tmp_path, monkeypatch):
         phase = tmp_path / "review-plan"
         phase.mkdir()
-        path = Path(detach.cli_record_path(str(phase), "A"))
+        path = _record_path(phase, "A")
         path.write_text(json.dumps({"run": "A", "cli": "forged", "pid": _BYSTANDER,
                                     "start": "victim"}) + "\n", encoding="utf-8")
         os.chmod(path, 0o600)
@@ -924,13 +939,13 @@ class TestTheLaunchRecord:
         b'{"launch":"1.1"}\n{"cli":"1.1","pid":12,"start":"9"}\n',  # no run named
     ])
     def test_what_reads_as_incomplete(self, tmp_path, text):
-        path = tmp_path / process_control.cli_record_name(_RUN)
+        path = _record_path(tmp_path, _RUN)
         path.write_bytes(text)
         assert not _read(path).complete
 
-    def test_no_file_is_nothing_recorded(self, tmp_path):
+    def test_no_file_cannot_prove_nothing_was_started(self, tmp_path):
         assert process_control.read_cli_record(str(tmp_path), "none") == (
-            process_control.CliRecord([], True))
+            process_control.CliRecord([], False))
 
     def test_nothing_is_recorded_where_the_identity_kill_does_not_run(
         self, tmp_path, monkeypatch
@@ -945,7 +960,7 @@ class TestTheLaunchRecord:
         assert process_control._CLI_RECORD == []
         proc, _job = process_control.popen_tree(["true"])
         proc.wait()
-        assert not recording.exists()
+        assert recording.read_bytes() == b""
 
 
 # runner_env (mock provider CLIs on PATH) comes from tests.support, through
@@ -972,8 +987,11 @@ def _detached_run(tmp_path, run_id="run-u77", *, state="running"):
         "detached": True, "mode": "review-plan", "plan_file": str(plan),
         "log_path": str(phase / "orchestrator-run.log"), "state": state,
     }
-    status_file.claim_run(str(phase), record)
     root = run_registry.resolve_project_root(str(plan))
+    run_authority.publish(str(phase), record, root)
+    with process_control._locked_record(str(phase), run_id):
+        pass
+    status_file.claim_run(str(phase), record)
     run_registry.write_entry(root, {
         "run_id": run_id, "pid": _WORKER, "process_start_time": "worker", "pgid": _GROUP,
         "plan_file": str(plan), "phase_dir": str(phase), "mode": "review-plan",
@@ -982,7 +1000,7 @@ def _detached_run(tmp_path, run_id="run-u77", *, state="running"):
 
 
 def _write_record(phase, run_id="run-u77", *, complete=True):
-    path = Path(detach.cli_record_path(str(phase), run_id))
+    path = _record_path(phase, run_id)
     lines = [{"run": run_id, "launch": "1.1"},
              {"run": run_id, "cli": "1.1", "pid": _MEMBER, "start": "member",
               "pgid": _GROUP}]
@@ -1513,12 +1531,12 @@ def _two_runs(tmp_path):
     b = tmp_path / "b"
     a.mkdir()
     b.mkdir()
-    pb = Path(detach.cli_record_path(str(b), "B"))
+    pb = _record_path(b, "B")
     pb.write_text(
         json.dumps({"run": "B", "launch": "1.1"}) + "\n"
         + json.dumps({"run": "B", "cli": "1.1", "pid": _BYSTANDER, "start": "B-cli",
                       "pgid": _BYSTANDER}) + "\n", encoding="utf-8")
-    return a, Path(detach.cli_record_path(str(a), "A")), pb
+    return a, _record_path(a, "A"), pb
 
 
 class TestARecordIsItsRunsAlone:
@@ -1548,7 +1566,7 @@ class TestARecordIsItsRunsAlone:
             process_control.CliRecord([], False))
         if link == "hard link":
             # Two names for one file: neither run's record any more.
-            assert not process_control.read_cli_record(str(pb.parent), "B").complete
+            assert not process_control.read_cli_record(_record_phase(pb), "B").complete
         # Run A's kill reaches nothing of run B's.
         host = _Host({_BYSTANDER: (_BYSTANDER, "B-cli")}, pidfd=True).install(monkeypatch)
         host.bystanders.add(_BYSTANDER)
@@ -1563,13 +1581,13 @@ class TestARecordIsItsRunsAlone:
         linked.symlink_to(pb.parent)
         assert process_control.read_cli_record(str(linked), "B") == (
             process_control.CliRecord([], False))
-        assert process_control.read_cli_record(str(pb.parent), "B").members == [
+        assert process_control.read_cli_record(_record_phase(pb), "B").members == [
             _cli(_BYSTANDER, "B-cli", _BYSTANDER)]
 
     def test_a_record_another_user_owns_is_refused(self, tmp_path, monkeypatch):
         a, pa, pb = _two_runs(tmp_path)
         monkeypatch.setattr(os, "geteuid", lambda: os.getuid() + 1)
-        assert process_control.read_cli_record(str(pb.parent), "B") == (
+        assert process_control.read_cli_record(_record_phase(pb), "B") == (
             process_control.CliRecord([], False))
 
     def test_another_runs_lines_are_ignored_and_reported(self, tmp_path, monkeypatch, capsys):
@@ -1582,9 +1600,10 @@ class TestARecordIsItsRunsAlone:
         ]), encoding="utf-8")
         assert process_control.read_cli_record(str(a), "A") == process_control.CliRecord(
             [_cli(_MEMBER, "member", _GROUP)], True, foreign=1)
+        record = {"run_id": "A", "pid": _WORKER, "pgid": _GROUP, "process_start_time": "worker"}
+        run_authority.publish(str(a), record, str(tmp_path))
         calls = _kills(monkeypatch, "killed")
-        detach.kill_recorded_tree(str(a), {"run_id": "A", "pid": _WORKER, "pgid": _GROUP},
-                                  start_time="worker")
+        detach.kill_recorded_tree(str(a), record, start_time="worker")
         assert calls[0]["members"] == [_cli(_MEMBER, "member", _GROUP)]
         assert "1 line(s) recorded for another run were ignored" in capsys.readouterr().err
 
@@ -1594,67 +1613,28 @@ class TestARecordIsItsRunsAlone:
 # ---------------------------------------------------------------------------
 
 
-class TestAPhaseDirThatCannotHoldTheRecord:
-    """SP-4: a phase dir that cannot be held as the run's own (a symlink,
-    another user's) is no reason to refuse a launch: the record is a later
-    kill's proof, not the CLI's containment. One warning, the launch starts
-    unrecorded, and every reader reads the record incomplete, so no abort or
-    close-out can call the cleanup done."""
+class TestMissingProtectedRecord:
+    """A missing authority record never silently starts an unrecorded child."""
 
-    @staticmethod
-    def _launch(phase_dir, monkeypatch, times=2):
+    @records_here
+    @pytest.mark.parametrize("phase_shape", ["missing", "directory", "symlink"])
+    def test_no_authority_refuses_launch(self, tmp_path, monkeypatch, phase_shape):
+        phase = tmp_path / "phase"
+        if phase_shape == "directory":
+            phase.mkdir()
+        elif phase_shape == "symlink":
+            target = tmp_path / "target"
+            target.mkdir()
+            phase.symlink_to(target, target_is_directory=True)
         monkeypatch.setattr(process_control, "_CLI_RECORD", [])
-        process_control.record_cli_identities(str(phase_dir), "A")
-        spawned = []
-
-        class _Child:
-            pid = 4321
-
-        monkeypatch.setattr(process_control.subprocess, "Popen",
-                            lambda *args, **kwargs: spawned.append(args) or _Child())
+        process_control.record_cli_identities(str(phase), "A")
+        monkeypatch.setattr(process_control, "_popen_tree", lambda *a: pytest.fail("unrecorded spawn"))
         try:
-            for _ in range(times):
+            with pytest.raises(process_control.LaunchRefused, match="nothing was started"):
                 process_control.popen_tree(["sleep", "30"])
         finally:
             process_control.record_cli_identities(None)
-        return spawned
-
-    @records_here
-    def test_a_symlinked_phase_dir_starts_the_child_unrecorded(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        real = tmp_path / "real"
-        real.mkdir()
-        link = tmp_path / "review-plan"
-        link.symlink_to(real, target_is_directory=True)
-        assert len(self._launch(link, monkeypatch)) == 2
-        err = capsys.readouterr().err
-        assert err.count("WARNING: run A's phase dir cannot hold its record") == 1
-        assert "starting them unrecorded" in err
-        assert list(real.iterdir()) == [], "a record was written through the link"
-        assert process_control.read_cli_record(str(link), "A") == (
-            process_control.CliRecord([], False))
-        assert not process_control.close_launch_gate(str(link), "A").complete
-
-    @records_here
-    def test_another_users_phase_dir_starts_the_child_unrecorded(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        phase = tmp_path / "review-plan"
-        phase.mkdir()
-        owner = os.geteuid()
-        monkeypatch.setattr(process_control.os, "geteuid", lambda: owner + 1)
-        assert len(self._launch(phase, monkeypatch)) == 2
-        assert "is not a directory this user owns" in capsys.readouterr().err
-        assert list(phase.iterdir()) == []
-        assert process_control.read_cli_record(str(phase), "A") == (
-            process_control.CliRecord([], False))
-
-    @records_here
-    def test_a_missing_phase_dir_still_refuses(self, tmp_path, monkeypatch):
-        """No phase dir reads as a closed gate: nothing may start there."""
-        with pytest.raises(process_control.LaunchRefused, match="nothing was started"):
-            self._launch(tmp_path / "gone", monkeypatch, times=1)
+        assert not process_control.read_cli_record(str(phase), "A").complete
 
 
 class TestALaunchRacingAnAbort:
@@ -1726,7 +1706,7 @@ class TestALaunchRacingAnAbort:
         assert (f"pidfd {_LATE}", "SIGTERM") in _signals(host)
         assert _LATE in host.zombies and host.hit_bystanders() == []
         assert not _entry_kept(root)
-        assert not Path(detach.cli_record_path(str(phase), "run-u77")).exists()
+        assert not _record_path(phase, "run-u77").exists()
 
     def test_a_launch_whose_identity_never_came_leaves_it_incomplete(
         self, tmp_path, monkeypatch
@@ -1741,13 +1721,14 @@ class TestALaunchRacingAnAbort:
             process_control.record_cli_identities(None)
         assert result["result"] == "incomplete" and result["verdict"] == "unresolved"
         assert _entry_kept(root)
-        assert Path(detach.cli_record_path(str(phase), "run-u77")).exists()
+        assert _record_path(phase, "run-u77").exists()
 
     def test_a_gate_that_cannot_be_closed_leaves_it_incomplete(self, tmp_path, monkeypatch):
         phase, root, host = self._worker_recording(tmp_path, monkeypatch)
         process_control.record_cli_identities(None)
         elsewhere = tmp_path / "elsewhere.clis"
-        Path(detach.cli_record_path(str(phase), "run-u77")).symlink_to(elsewhere)
+        _record_path(phase, "run-u77").unlink()
+        _record_path(phase, "run-u77").symlink_to(elsewhere)
         result = detach.abort_run(str(phase))
         assert result["result"] == "incomplete"
         assert not elsewhere.exists()
@@ -1830,8 +1811,8 @@ class TestWithoutPidfdsTheVerdictIsStillHonest:
         assert host.sent == []
         assert status_file.read_run(str(phase))["cleanup"]["state"] == "incomplete"
         assert _entry(root)["cleanup"]["verdict"] == "skipped"
-        # Nothing is recorded where the kill goes by number.
-        assert not Path(detach.cli_record_path(str(phase), "run-u77")).exists()
+        # The protected empty record remains while cleanup is unconfirmed.
+        assert _record_path(phase, "run-u77").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1877,7 +1858,7 @@ class TestARecordedIdentityIsThisProcesssChild:
         try:
             record = self._launch(phase, host, monkeypatch, owned=False, recycled=True)
             assert (record.members, record.complete) == ([], False)
-            line = _lines(Path(detach.cli_record_path(str(phase), "run-u77")))[-1]
+            line = _lines(_record_path(phase, "run-u77"))[-1]
             assert (line["pid"], line["start"], line["unverified"]) == (_LATE, None, True)
             monkeypatch.setattr(process_control, "probe",
                                 lambda *_a: process_control.ALIVE)
@@ -2096,7 +2077,7 @@ class TestTheWorkerRefusesLaunchesOnceItsTeardownBegan:
         self, tmp_path, monkeypatch
     ):
         phase, root, host, handle, spawned = self._worker(tmp_path, monkeypatch)
-        record = Path(detach.cli_record_path(str(phase), "run-u77"))
+        record = _record_path(phase, "run-u77")
         try:
             handle.finish(0)
             with pytest.raises(process_control.LaunchRefused, match="ending"):
@@ -2334,7 +2315,7 @@ class TestAnExecutorTimeoutThatCouldNotStopItsRunner:
             handle.finish(0)
         finally:
             process_control.record_cli_identities(None)
-        record = Path(detach.cli_record_path(str(phase), "run-u77"))
+        record = _record_path(phase, "run-u77")
         assert record.exists() and _entry_kept(root)
         capsys.readouterr()
         assert run_status.main(["--plan-file", str(plan), "--sweep"]) == 3
@@ -2383,7 +2364,7 @@ class TestARecordThatIsAFifo:
 
     @staticmethod
     def _fifo(tmp_path):
-        path = tmp_path / process_control.cli_record_name(_RUN)
+        path = _record_path(tmp_path, _RUN)
         os.mkfifo(path)
         return path
 
@@ -2544,7 +2525,7 @@ class TestRealProcesses:
         group, worker, member = _orphan(_A_WORKERS_GROUP)
         try:
             start = process_control.process_start_time(worker)
-            record = tmp_path / process_control.cli_record_name(_RUN)
+            record = _record_path(tmp_path, _RUN)
             record.write_text(json.dumps({"run": _RUN, "launch": "1.1"}) + "\n" + json.dumps({
                 "run": _RUN, "cli": "1.1", "pid": member, "pgid": group,
                 "start": process_control.process_start_time(member)}) + "\n",
@@ -2570,7 +2551,8 @@ class TestRealProcesses:
         """Round 2, point 2, end to end: an executor-style launch (a session
         of its own) through the one spawn helper, then the close-out's kill
         from the record once the worker is gone."""
-        path = tmp_path / process_control.cli_record_name(_RUN)
+        path = _record_path(tmp_path, _RUN)
+        path.touch(mode=0o600)
         monkeypatch.setattr(process_control, "_CLI_RECORD", [])
         process_control.record_cli_identities(str(tmp_path), _RUN)
         try:
@@ -2976,7 +2958,7 @@ class TestAMovedGroupOutlivesTheRereadsKill:
         assert (result["result"], result.get("verdict")) == ("incomplete", "unresolved")
         assert _TOOL in host.procs and not [
             how for how, _sig in _signals(host) if how.endswith(str(_TOOL))]
-        assert Path(detach.cli_record_path(str(phase), "run-u77")).exists()
+        assert _record_path(phase, "run-u77").exists()
         assert _entry_kept(root)
         assert status_file.read_run(str(phase))["cleanup"]["state"] == "incomplete"
 
@@ -2986,7 +2968,7 @@ class TestAMovedGroupOutlivesTheRereadsKill:
             tmp_path, monkeypatch, tool_exits_in_second_kill=True)
         assert verdicts == ["unresolved", "killed"]
         assert result["result"] == "aborted", result
-        assert not Path(detach.cli_record_path(str(phase), "run-u77")).exists()
+        assert not _record_path(phase, "run-u77").exists()
         assert not _entry_kept(root)
 
 

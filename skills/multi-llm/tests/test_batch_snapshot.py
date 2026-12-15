@@ -1123,15 +1123,15 @@ class TestALockThatCannotBeTakenIsNotContention:
             raise OSError(errno.EOPNOTSUPP, os.strerror(errno.EOPNOTSUPP))
 
         monkeypatch.setattr(process_control, "_take_fd_lock", unsupported)
-        code, stdout, err = _bind(phase_dir, "apply-batch-0", capsys)
-
-        assert code == 3
-        assert write_prompt.MARKER_PATH not in stdout
-        flat = " ".join(err.split())
-        assert "Another `util write-prompt` holds" not in flat
-        assert flat.startswith("ERROR: Cannot lock ")
-        assert f"{os.strerror(errno.EOPNOTSUPP)} ({errno.errorcode[errno.EOPNOTSUPP]})" in flat
-        assert "running this command again gives the same answer" in flat
+        with pytest.raises(SystemExit) as stopped:
+            _bind(phase_dir, "apply-batch-0", capsys)
+        assert stopped.value.code == 3
+        captured = capsys.readouterr()
+        flat = " ".join((captured.out + captured.err).split())
+        assert write_prompt.MARKER_PATH not in flat
+        assert "another run" not in flat
+        assert "could not lock" in flat
+        assert os.strerror(errno.EOPNOTSUPP) in flat
         assert not (phase_dir / "prompts" / "apply-batch-0.prompt.txt").exists()
 
     def test_the_wait_raises_a_permanent_error_and_waits_out_contention(

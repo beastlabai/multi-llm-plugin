@@ -190,6 +190,17 @@ says the process is gone.
 
 ### One writer per phase dir
 
+Apply and implement also hold their phase lock across each invocation. Native batch ownership
+survives between host commands through `.native-write-lease.json`: no reset or completion is
+allowed until every handed-out batch has an outcome. A conflicting operation exits 3.
+`util write-prompt` and `util batch-done` serialize their short updates on the same
+phase lock, reached through the pinned directory; they wait briefly only for each other.
+An unsupported filesystem lock is a permanent error, not another active operation.
+Phase locks refuse linked or nonregular files. Under an anchored plan directory,
+creation and acquisition walk through directory descriptors on POSIX; a replaced
+output or phase directory cannot redirect a lock write outside that anchor. See
+[write scheduling](write-scheduler.md#write-scheduler-contract) for explicit abandoned-batch recovery.
+
 **A review run (review-plan, review-tasks, review-code) holds `{phase}/.lock` from its entry to
 its exit, foreground or detached** (`detach.PhaseRun`, code health U81 round 3). The phase mains
 take it before they read `state.json` or any file of the phase (review-code's reaggregate after
@@ -638,7 +649,7 @@ identified before it, each by its pid and start time, and each through a pidfd v
 *What a detached worker records* (`process_control.record_cli_identities`, from `begin_worker_run`):
 every process it starts through `popen_tree`, the one spawn every provider run goes through (Lane
 A's CLI in the worker's group; the executor's task in a session of its own), as JSON lines in
-`orchestrator-run.<run_id>.clis` in its phase dir. Each launch writes an intent before the spawn
+`orchestrator-run.<run_id>.clis` under the protected state-home directory for its phase. Each launch writes an intent before the spawn
 and the process's pid, start time and group after it (or `failed`). Only where the identity kill
 runs; elsewhere a spawn is what it was. Read back with `read_cli_record`.
 
@@ -650,35 +661,28 @@ process's child, or that cannot be read, is written as unverified (`"start": nul
 stays unanswered, the record incomplete, and nothing is signalled by it. The launcher reads the
 detached worker's start time under the same rule (its session is the unreaped intermediate's).
 
-A record is its run's alone (`_open_record`), on write and on read: the phase dir is opened with
-`O_DIRECTORY|O_NOFOLLOW` and must be a directory this user owns; the record is opened relative to
-that descriptor with `O_NOFOLLOW` (`O_CREAT|O_APPEND` to write; an identity line never creates it)
-and must be a regular file of this user's with one link. Both opens are `O_NONBLOCK`, so a FIFO or
-device in the record's place is refused by that check instead of waited on; the descriptor is made
-blocking again once it passed. A symlink or hard link to another run's record, a FIFO, or a file
-another user planted, is refused: a launch then does not start, and a read is incomplete. A phase
-dir that cannot be held (a symlink, not a directory, another user's: root in a container working
-in a phase dir an earlier host run made) is no reason to refuse a launch, since the record is a
-later kill's proof and never the CLI's containment: one `WARNING`, and the run's launches start
-unrecorded from then on (`_PhaseDirNotHeld`). Every reader opens the record under the same rule,
-so it reads incomplete there, and an abort or close-out reports its cleanup unconfirmed rather
-than done. (A phase dir later replaced by a directory this user owns, without a record, would read
-as "nothing was started"; so would a record deleted by anything that can write the phase dir. A
-record outside the plan's output folder is the fix for both.) Every line carries the
-run id (`"run"`); a reader ignores a line of another run (a warning on stderr names how many) and
-reads a line that names no run as a torn one. An identity (`cli`) line names a process only as
-the answer to its own intent written before it, once: an identity with no earlier intent, or a
-second one for an intent, names nothing and makes the record incomplete. That does not stop
-whatever can write the phase dir from forging an intent too, but a single appended line no longer
-names a process for the next abort to signal.
+Cleanup authority lives under `state_home()/runs/phases/<sha256(absolute phase dir)>/`.
+The worker publishes its immutable PID, start time and group there before provider dispatch;
+the process record and launch gate are in the same private directory. The cross-plan registry
+lives under `state_home()/runs/projects/<sha256(absolute project root)>/`. The state home must
+be outside repository write grants; Landlock rejects any allow entry covering the protected
+run root. These checks protect against sandboxed writers, not unrestricted same-user processes.
 
-- an intent that cannot be written refuses the launch (`LaunchRefused`, an `OSError`; nothing
-  started), unless the phase dir itself cannot be held (above);
-- an intent with no identity (the worker died between the spawn and the second line, or the line
-  could not be written), a short write (ended by a newline so later lines stay whole), a line that
-  does not parse, a file that cannot be read: the record is incomplete, and the kill's verdict
-  `unresolved`;
-- no file: nothing was started.
+`_open_record` opens the private directory and record without following links, checks ownership,
+regular-file shape and a single link, and uses nonblocking opens so a FIFO cannot hang cleanup.
+Run directories are 0700 and identity files 0600. Launches append only to an initialized record;
+a missing/deleted record is incomplete and refuses new launches. An intent without an identity,
+a torn line, an unreadable file or an unknown identity remains unconfirmed.
+
+Abort and sweep authenticate checkpoint/registry identities against the protected worker record
+before any signal. A mismatch, or an older run with only phase-local records, returns `unresolved`
+and sends no signal from those records. Old project-local registry entries remain visible as
+diagnostics. Moving or deleting the phase directory does not delete authority. Confirmed cleanup
+retires both the process record and worker identity; unconfirmed cleanup retains them.
+
+Every line still carries its run ID. Foreign lines are ignored and reported, and each identity
+must answer its own earlier launch intent exactly once. PID/start checks and pidfd ownership
+remain in force; the protected storage does not replace those checks.
 
 The window this leaves: a process exists before its identity is written, and what it starts before
 the close-out reads the record is in its group, which the read covers but never signals. Execution

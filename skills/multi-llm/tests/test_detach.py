@@ -3640,11 +3640,13 @@ class TestStatusSurface:
             "process_start_time": "999", "state": "running", "detached": True,
             "heartbeat_at": "2020-01-01T00:00:00", "exit_code": None,
         })
-        assert run_status.main(["--plan-file", str(plan), "--sweep"]) == 0
+        assert run_status.main(["--plan-file", str(plan), "--sweep"]) == 3
         out = capsys.readouterr().out
         assert "running -> failed" in out
         run = _terminal_once(phase)
         assert run["error"] == "heartbeat_timeout"
+
+        assert run["cleanup"]["state"] == "incomplete"
 
 
 def _json_body(text: str) -> str:
@@ -3768,9 +3770,10 @@ class TestRegistry:
         assert "dead-one" in capsys.readouterr().out
         assert multi_llm.main(
             ["util", "runs", "--project-root", str(root), "--sweep"]
-        ) == 0
+        ) == 3
         capsys.readouterr()
-        assert run_registry.list_entries(str(root)) == []
+        [kept] = run_registry.list_entries(str(root))
+        assert kept["cleanup"]["state"] == "incomplete"
 
     def test_worker_registers_and_deregisters_itself(self, tmp_path):
         plan = _plan(tmp_path)

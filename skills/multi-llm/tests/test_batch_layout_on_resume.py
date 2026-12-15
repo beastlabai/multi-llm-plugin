@@ -6,7 +6,7 @@ makes two batches, `--no-batch` six. Resume evidence is keyed by the batch
 batch's items read as never done and are dispatched again. This is why
 `--max-batch-size` is refused rather than honoured
 (`apply_orchestrator_base.refuse_unsupported_batch_size`); `--no-batch` still
-changes the layout, and the strict xfail below records what it does today.
+changes the layout, so changed-layout continuation must also be refused.
 """
 
 import json
@@ -64,32 +64,37 @@ class TestNoBatchOnResume(_LayoutRig):
         plan = self._review(repo, "x")
         assert [len(b) for b in self._ids(plan)] == [4, 2]
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
-        "known gap: a stopped default-layout run resumed with --no-batch "
-        "re-sends the four landed items (measured 2026-11-18)"))
-    def test_a_no_batch_resume_never_resends_the_landed_batch(self, repo):
-        def setup(ok, what):
-            # Not an AssertionError: a broken setup must fail the test, not
-            # pass as the expected failure.
-            if not ok:
-                raise RuntimeError(what)
+    @pytest.mark.parametrize("original,changed", [([], ["--no-batch"]), (["--no-batch"], [])])
+    def test_changed_layout_is_refused_without_dispatch(self, repo, original, changed):
+        plan = self._review(repo, "x")
+        ids = self._ids(plan, *original)
+        assert self._run(repo, plan, ids[0], *original, content="run1\n") == 3
+        stopped = plan.read_bytes()
+        phase = self._phase_dir(plan)
+        before = (phase / "write_tasks.json").read_bytes()
+        log = repo.tmp_path / "resume.jsonl"
+        repo.monkeypatch.setenv("MOCK_LLM_CALL_LOG", str(log))
+        assert self._run(repo, plan, sum(ids, []), "--resume", *changed, content="run2\n") == 3
+        assert not log.exists()
+        assert plan.read_bytes() == stopped
+        assert (phase / "write_tasks.json").read_bytes() == before
 
+    @pytest.mark.parametrize("flags", [[], ["--no-batch"]])
+    def test_unchanged_layout_resumes(self, repo, flags):
+        plan = self._review(repo, "x")
+        ids = self._ids(plan, *flags)
+        assert self._run(repo, plan, ids[0], *flags, content="run1\n") == 3
+        assert self._run(repo, plan, sum(ids, []), "--resume", *flags, content="run2\n") == 0
+
+    def test_legacy_layout_is_allowed_with_warning(self, repo, capsys):
         plan = self._review(repo, "x")
         ids = self._ids(plan)
-        setup([len(b) for b in ids] == [4, 2], f"default layout {ids}")
-        # Batch 0 (four items) lands, batch 1 attests to nothing: the loop stops.
-        setup(self._run(repo, plan, ids[0], content="run1\n") == 3, "first run did not stop")
-        setup(self._run(repo, plan, sum(ids, []), "--resume", "--no-batch",
-                        content="run2\n") == 0, "the resume did not finish")
-        phase_dir = self._phase_dir(plan)
-        tasks = {t["task_id"]: t["expected_ids"] for t in json.loads(
-            (phase_dir / "write_tasks.json").read_text())["batches"]}
-        dispatched = {
-            item for row in json.loads((phase_dir / "write_batch_report.json").read_text())["tasks"]
-            if not row.get("from_earlier_run") for item in tasks[row["task_id"]]
-        }
-        # Only the two items of the stopped batch are dispatched again.
-        assert dispatched == set(ids[1])
+        path = self._phase_dir(plan) / "write_tasks.json"
+        document = json.loads(path.read_text())
+        document.pop("batch_layout")
+        path.write_text(json.dumps(document))
+        assert self._run(repo, plan, sum(ids, []), "--resume", content="run1\n") == 0
+        assert "no recorded batch layout" in capsys.readouterr().err
 
 
 class TestMaxBatchSizeOnResume(_LayoutRig):
@@ -151,3 +156,94 @@ def test_the_commit_front_door_refuses_another_cap_before_it_writes(capsys):
     typed = commit_front_door._parse_door(
         "apply-commit-fixes", ["--max-batch-size", "3"], door="--apply-commit-fixes")
     assert typed.namespace.max_batch_size == 3
+
+class TestWriteOwnership(_LayoutRig):
+    @pytest.mark.parametrize("flags", [["--fresh"], ["--mark-completed"], ["--resume"]])
+    def test_outstanding_native_batch_blocks_phase_mutations(self, repo, flags):
+        from utils import native_write_lease
+
+        plan = self._review(repo, "x")
+        ids = self._ids(plan)
+        phase = self._phase_dir(plan)
+        native_write_lease.claim(phase, "apply-batch-0")
+        state_path = phase.parent / "state.json"
+        before = state_path.read_bytes()
+        stopped = plan.read_bytes()
+        log = repo.tmp_path / "blocked.jsonl"
+        repo.monkeypatch.setenv("MOCK_LLM_CALL_LOG", str(log))
+        assert self._run(repo, plan, sum(ids, []), *flags, content="unsafe\n") == 3
+        assert not log.exists()
+        assert state_path.read_bytes() == before
+        assert plan.read_bytes() == stopped
+
+    def test_abandoned_native_batch_can_be_recorded_failed(self, repo):
+        from utils import batch_done, native_write_lease
+
+        plan = self._review(repo, "x")
+        self._ids(plan)
+        phase = self._phase_dir(plan)
+        native_write_lease.claim(phase, "apply-batch-0")
+        assert batch_done.main(["--phase-dir", str(phase), "--task-id", "apply-batch-0",
+                                "--status", "failed", "--reason", "abandoned"]) == 0
+        assert native_write_lease.pending(phase) == []
+
+    def test_foreground_holder_blocks_a_second_apply(self, repo):
+        plan = self._review(repo, "x")
+        ids = self._ids(plan)
+        phase = self._phase_dir(plan)
+        script = '''
+import sys
+from utils.process_control import PhaseLock
+lock = PhaseLock(sys.argv[1])
+lock.acquire({"pid": __import__("os").getpid(), "mode": "apply-suggestions"})
+print("ready", flush=True)
+sys.stdin.read(1)
+lock.release()
+'''
+        skill = str(Path(__file__).resolve().parent.parent)
+        child = subprocess.Popen([sys.executable, "-c", script, str(phase / ".lock")],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                 env={**os.environ, "PYTHONPATH": skill})
+        try:
+            assert child.stdout.readline().strip() == "ready"
+            with pytest.raises(SystemExit) as stopped:
+                self._run(repo, plan, sum(ids, []), "--resume", content="unsafe\n")
+            assert stopped.value.code == 3
+        finally:
+            child.communicate("x", timeout=10)
+        assert child.returncode == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX links")
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "phase-directory", "output-directory"])
+def test_phase_ownership_never_writes_through_a_link(tmp_path, kind):
+    from types import SimpleNamespace
+    from utils import detach, held_folder, process_control
+
+    root = tmp_path / "plan-parent"
+    root.mkdir()
+    held_folder.anchor_plan_dir(root)
+    out = root / "p"
+    out.mkdir()
+    phase = out / "implement"
+    victim_dir = tmp_path / "outside"
+    victim_dir.mkdir()
+    victim = victim_dir / ".lock"
+    victim.write_text("keep me")
+    if kind == "output-directory":
+        out.rmdir()
+        out.symlink_to(victim_dir, target_is_directory=True)
+    elif kind == "phase-directory":
+        phase.symlink_to(victim_dir, target_is_directory=True)
+    else:
+        phase.mkdir()
+        if kind == "symlink":
+            (phase / ".lock").symlink_to(victim)
+        else:
+            os.link(victim, phase / ".lock")
+    with detach.PhaseRun() as ownership, pytest.raises(SystemExit) as refused:
+        ownership.take(str(phase), mode="implement", plan_file=str(root / "p.md"), args=SimpleNamespace())
+    assert refused.value.code == 3
+    assert victim.read_text() == "keep me"
+    assert sorted(p.name for p in victim_dir.iterdir()) == [".lock"]
+    assert process_control.held_phase_lock(str(phase / ".lock")) is None

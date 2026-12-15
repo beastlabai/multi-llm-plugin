@@ -1869,6 +1869,11 @@ class TestAbortRetiresTheMapOnDisk:
             process_control.identity() if aborting
             else {"pid": 2 ** 30, "process_start_time": "12345"}
         )
+        from utils import run_authority
+        run_authority.publish(str(phase), record, str(tmp_path))
+        if process_control.signals_by_identity():
+            with process_control._locked_record(str(phase), record["run_id"]):
+                pass
         status_file.claim_run(str(phase), record)
         self._mid_fan_out(phase, clock)          # the predecessor's fan-out
 

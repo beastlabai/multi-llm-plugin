@@ -995,7 +995,10 @@ DISTRIBUTION_BUDGETS: Dict[str, Tuple[int, int]] = {
     # and the reviewer dry-run preview; none of them development files);
     # measured then: claude-code 12,062,599 bytes, codex tree 337 files /
     # 12,198,111.
-    "claude-code": (340, 12_300_000),     # the review target: past it is a decision
+    # 2026-12-15: three runtime files for native ownership and protected run
+    # identities (native_write_lease, run_authority, state_paths). No test or
+    # development artifact was added to the payload; Claude now has 343 files.
+    "claude-code": (343, 12_300_000),     # the review target: past it is a decision
     "codex": (345, 12_400_000),
     "opencode": (345, 12_400_000),     # unpacked; tracks the codex tree
 }

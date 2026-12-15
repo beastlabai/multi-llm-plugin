@@ -90,7 +90,7 @@ processes is what fills the Windows leg. So, when adding a test:
 
 `.github/workflows/test.yml` has a second job, `test-parallel`, beside the gating
 `test` job: the same suite and the same `-m "not live and not container and not
-package and not codex_jail"` selection on ubuntu, macOS and Windows, run with
+package and not codex_jail"` selection on Windows, run with
 `pytest -n auto --dist loadfile` (pytest-xdist, from the `dev` dependency group).
 `loadfile` keeps each test file on one worker. Locally, four workers finish the
 suite in about six minutes.
@@ -100,8 +100,10 @@ pytest on 2026-11-08, and the suite has about a third more tests since, so the
 serial leg may now come close to its 240-minute cap.
 
 The leg is **non-blocking** (`continue-on-error: true`) and its checks are named
-`test-parallel (<os>)`, so no required check changes. It is a one-week trial,
-because hosted runners are slower than a developer machine and tests that time a
+`test-parallel (windows-latest)`, so no required check changes. The 2026-12-15
+code-health decision retires duplicate Ubuntu/macOS trial runs and retains Windows
+measurement without promoting it to a gate. Hosted runners are slower than a
+developer machine and tests that time a
 2 to 3 s child can flake there. Compare it with the serial legs on the same
 commits: pass rate, flakes (a failure the serial leg does not share) and wall time.
 
@@ -120,7 +122,7 @@ worker count from the log's `created: N/N workers` line. A fix for a
 parallel-only failure goes at its source (a widened budget, a test that no longer
 depends on wall time), never a blanket rerun or `-p no:xdist`.
 
-- **Promote it** when the week is clean: make `test-parallel` the gating job, by
+- **Promote it** when same-commit Windows comparisons are clean: make `test-parallel` the gating job, by
   moving the `-n auto --dist loadfile` flags into `test`'s command and deleting
   the trial job, so the check names `test (<os>)` stay the required ones.
 - **Fall back to file shards** if Windows stays too slow or the flakes do not go

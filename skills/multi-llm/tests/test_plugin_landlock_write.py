@@ -1267,7 +1267,7 @@ class TestTheRollbackEvidenceOfAJailedRepoWideRunLivesOutsideTheGrant:
         target = self._run(repo, monkeypatch, rung=RUNG)
         external = Path(write_safety.external_safety_dir(str(repo.phase_dir)))
         assert external.is_dir()
-        assert external.is_relative_to(tmp_path / "xdg-state")
+        assert external.is_relative_to(Path(os.environ["XDG_STATE_HOME"]))
         assert not external.is_relative_to(repo.root)
         assert (external / "pre_batch" / "T001" / "manifest.json").is_file()
         assert (external / "subagent_audit.jsonl").is_file()

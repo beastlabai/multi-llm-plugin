@@ -8,6 +8,7 @@ hand-made stream shapes the parser must refuse.
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -139,7 +140,7 @@ class TestDispatchLifecycle:
     def test_each_dispatch_gets_a_seeded_private_root(self, provider, monkeypatch):
         monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-abc123")
         stopped = []
-        monkeypatch.setattr(hermes, "stop_gateway", lambda root, **_: stopped.append(root))
+        monkeypatch.setattr(hermes, "stop_gateway", lambda root, **_: stopped.append(root) or True)
         with provider.hermetic_dispatch(PROFILE_GENERATE, "m/x") as refusal:
             assert refusal is None
             env = provider.get_env("m/x")
@@ -161,7 +162,7 @@ class TestDispatchLifecycle:
 
     def test_the_gateway_is_stopped_when_the_dispatch_raises(self, provider, monkeypatch):
         stopped = []
-        monkeypatch.setattr(hermes, "stop_gateway", lambda root, **_: stopped.append(root))
+        monkeypatch.setattr(hermes, "stop_gateway", lambda root, **_: stopped.append(root) or True)
         with pytest.raises(RuntimeError):
             with provider.hermetic_dispatch(PROFILE_GENERATE, "m/x"):
                 raise RuntimeError("spawn failed")
@@ -296,3 +297,70 @@ class TestClassification:
     def test_the_compression_floor_is_not_a_context_overflow(self, provider):
         out = _read("context-overflow.stdout.txt")
         assert provider.classify_failure(out, "", 1) != "context_length_exceeded"
+
+@pytest.mark.parametrize("outcome", [0, 1, "timeout", "missing"])
+def test_stop_confirmation_controls_home_lifetime(provider, monkeypatch, tmp_path, outcome):
+    from utils.providers.private_home import dispatch_homes
+
+    monkeypatch.setattr(hermes.shutil, "which", lambda _: None if outcome == "missing" else "/mock/hermes")
+    def stop(*args, **kwargs):
+        if outcome == "timeout":
+            raise subprocess.TimeoutExpired(args[0], 60)
+        return subprocess.CompletedProcess(args[0], outcome)
+    monkeypatch.setattr(hermes.subprocess, "run", stop)
+    with dispatch_homes(), provider.hermetic_dispatch(PROFILE_GENERATE) as refusal:
+        assert refusal is None
+        root = Path(provider.get_env("")["HERMES_HOME"])
+    assert root.exists() == (outcome != 0)
+    if outcome != 0:
+        hermes.cleanup_home_dirs()
+        assert root.exists()
+        monkeypatch.setattr(hermes._HOMES, "create", lambda: pytest.fail("started a duplicate gateway"))
+        with provider.hermetic_dispatch(PROFILE_GENERATE) as refusal:
+            assert "cleanup is unconfirmed" in refusal
+        monkeypatch.setattr(hermes, "stop_gateway", lambda *a, **k: True)
+        hermes._HOMES.confirm_cleanup(str(root))
+        assert not root.exists()
+
+
+def test_help_probe_failure_never_launches_in_ambient_home(monkeypatch):
+    provider = hermes.HermesProvider()
+    monkeypatch.setattr(provider, "gate_binary", lambda **kwargs: "/mock/hermes")
+    monkeypatch.setenv("HOME", "/ambient/home")
+    monkeypatch.setenv("HERMES_HOME", "/ambient/hermes")
+    def unavailable():
+        raise OSError("no space")
+    monkeypatch.setattr(hermes, "_probe_root", unavailable)
+    monkeypatch.setattr(hermes.subprocess, "run", lambda *a, **k: pytest.fail("probe launched"))
+    assert provider.flag_tokens() == frozenset()
+    with pytest.raises(hermes.HermesFlagsUnconfirmed):
+        provider.build_command("hello", "model")
+
+
+def test_daemon_obligation_survives_owner_loss_and_retention_write_failure(provider, monkeypatch):
+    from utils.providers import private_home
+
+    monkeypatch.setattr(hermes, "stop_gateway", lambda *a, **k: False)
+    monkeypatch.setattr(hermes._HOMES, "retain", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    with provider.hermetic_dispatch(PROFILE_GENERATE):
+        root = Path(provider.get_env("m/x")["HERMES_HOME"])
+    hermes.cleanup_home_dirs()
+    assert root.is_dir()
+    # A fresh registry represents a successor after the client owner died.
+    successor = private_home.PrivateHomes(hermes._HOMES.prefix)
+    monkeypatch.setattr(private_home, "_owner_verdict", lambda *a: private_home.process_control.DEAD)
+    assert str(root) in successor.retained_dirs()
+    assert str(root) not in successor.sweep_orphans()
+    successor.confirm_cleanup(str(root))
+    assert not root.exists()
+
+
+def test_running_daemon_home_is_not_recovered_by_another_slot(provider, monkeypatch):
+    from utils.providers import private_home
+
+    monkeypatch.setattr(hermes, "stop_gateway", lambda *a, **k: True)
+    with provider.hermetic_dispatch(PROFILE_GENERATE):
+        root = Path(provider.get_env("m/x")["HERMES_HOME"])
+        successor = private_home.PrivateHomes(hermes._HOMES.prefix)
+        assert str(root) not in successor.retained_dirs()
+    assert not root.exists()

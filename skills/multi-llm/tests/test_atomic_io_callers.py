@@ -65,7 +65,8 @@ class TestRunRegistryEntries:
     def test_a_link_at_the_old_temp_name_is_not_written_through(self, tmp_path):
         victim = _victim(tmp_path)
         path = Path(run_registry.entry_path(str(tmp_path), "run-1"))
-        path.parent.mkdir(parents=True)
+        from utils import run_authority
+        run_authority.registry_directory(str(tmp_path), create=True)
         planted = Path(str(path) + ".tmp")
         planted.symlink_to(victim)
         assert run_registry.write_entry(str(tmp_path), dict(self._ENTRY)) == str(path)
@@ -76,9 +77,9 @@ class TestRunRegistryEntries:
 
     def test_a_failed_write_returns_none_and_leaves_no_temp(self, tmp_path, monkeypatch):
         _refuse_replace(monkeypatch)
+        directory = Path(run_registry.registry_dir(str(tmp_path)))
         assert run_registry.write_entry(str(tmp_path), dict(self._ENTRY)) is None
-        monkeypatch.undo()
-        assert _names(Path(run_registry.registry_dir(str(tmp_path)))) == []
+        assert _names(directory) == []
 
     @POSIX_LINKS
     def test_a_rewrite_takes_the_current_umask_not_the_old_entrys_mode(self, tmp_path):

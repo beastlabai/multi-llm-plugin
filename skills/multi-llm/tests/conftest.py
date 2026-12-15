@@ -366,7 +366,7 @@ def _isolate_state_home(tmp_path, monkeypatch):
     (``write_safety.claim_external_safety_dir``, review fixes 2026-10-05); with
     the variable unset that is the developer's own ``~/.local/state``.
     """
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path.with_name(tmp_path.name + "-state")))
     yield
 
 

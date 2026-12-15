@@ -95,6 +95,11 @@ jobs:
         # to the runner's temp directory, not the checkout: several tests read this
         # checkout's git status. --durations prints the slowest tests in the log.
         run: uv run --project skills/multi-llm -- pytest skills/multi-llm/tests -m "not live and not container and not package and not codex_jail" --junitxml="${{ runner.temp }}/junit.xml" --durations=25
+      - name: Build-context leak guard
+        if: runner.os == 'Linux'
+        env:
+          MLLM_REQUIRE_BUILD_CONTEXT: '1'
+        run: uv run --project skills/multi-llm -- pytest skills/multi-llm/tests/test_build_context.py -m container
       # Kept for failed runs too: a failure is when the timings matter most. A leg
       # that hit its cap is cancelled and pytest never wrote the file anyway.
       - name: Upload per-test timings
@@ -106,25 +111,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  # A one-week trial of the same suite spread over the runner's cores, kept apart
-  # from the gating `test` job above (its checks keep their names and still
-  # decide the merge). `--dist loadfile` keeps every test file on one worker, so
-  # the module-level state some files share stays on one process. This leg is
-  # non-blocking: `continue-on-error` stops a failure here from failing the run,
-  # and its check names (`test-parallel (<os>)`) are not in any required list.
-  # Hosted runners are slower than the 4-worker local run (6 min), and the tests
-  # that time a 2 to 3 s child can flake on a busy one. How to read the trial,
-  # promote the leg or fall back to file shards: docs/development.md, "CI trial:
-  # parallel suite".
+  # Retain parallel measurements on Windows, where the serial suite approaches
+  # its cap. Ubuntu/macOS keep their serial gates without duplicate trial runs.
+  # Promotion still requires same-commit JUnit/flake evidence; see the dated
+  # decision in docs/development.md, "CI trial: parallel suite".
   test-parallel:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     continue-on-error: true
-    # The serial job's caps: a parallel leg is faster, never slower, so a leg
-    # past them is hung.
+    # The same upper bound as the Windows serial gate; saturation can erase
+    # parallel gains, so compare measured wall times rather than assuming them.
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 240 || 120 }}
     steps:
       # Pins as in the `test` job; bump both together.
