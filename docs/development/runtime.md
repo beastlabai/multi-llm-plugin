@@ -200,6 +200,10 @@ Phase locks refuse linked or nonregular files. Under an anchored plan directory,
 creation and acquisition walk through directory descriptors on POSIX; a replaced
 output or phase directory cannot redirect a lock write outside that anchor. See
 [write scheduling](write-scheduler.md#write-scheduler-contract) for explicit abandoned-batch recovery.
+Lock acquisition translates the anchored prefix to its resolved spelling, leaving
+every component below it unresolved for the descriptor walk. This supports macOS's
+`/var` alias for `/private/var` and relative plan paths without accepting linked
+phase directories. A repointed alias is checked against the original anchor and refused.
 
 **A review run (review-plan, review-tasks, review-code) holds `{phase}/.lock` from its entry to
 its exit, foreground or detached** (`detach.PhaseRun`, code health U81 round 3). The phase mains

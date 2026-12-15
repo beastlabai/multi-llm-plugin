@@ -303,11 +303,18 @@ class TestClassification:
         assert provider.classify_failure(out, "", 1) != "context_length_exceeded"
 
 @pytest.mark.parametrize("outcome", [0, 1, "timeout", "missing"])
-def test_stop_confirmation_controls_home_lifetime(provider, monkeypatch, tmp_path, outcome):
+@pytest.mark.parametrize("ps_identity", [False, True])
+def test_stop_confirmation_controls_home_lifetime(provider, monkeypatch, tmp_path, outcome, ps_identity):
+    from utils import process_control
     from utils.providers.private_home import dispatch_homes
 
+    if ps_identity:
+        monkeypatch.setattr(process_control, "_linux_start_time", lambda _: None)
     monkeypatch.setattr(hermes.shutil, "which", lambda _: None if outcome == "missing" else "/mock/hermes")
+    real_run = subprocess.run
     def stop(*args, **kwargs):
+        if args[0][0] != "/mock/hermes":
+            return real_run(*args, **kwargs)
         if outcome == "timeout":
             raise subprocess.TimeoutExpired(args[0], 60)
         return subprocess.CompletedProcess(args[0], outcome)

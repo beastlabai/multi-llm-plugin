@@ -819,14 +819,21 @@ class TestTheKillSites:
         assert seen == [(4242, {"escalate_after_s": 1.0})]
 
     @pytest.mark.parametrize("site", ["abort", "close-out", "sweep"])
+    @pytest.mark.parametrize("without_pidfds", [False, True])
     def test_off_windows_each_site_calls_kill_tree_as_it_did(
-        self, posix, host_locks, run_dirs, tmp_path, monkeypatch, site
+        self, posix, host_locks, run_dirs, tmp_path, monkeypatch, site, without_pidfds
     ):
-        """POSIX, byte for byte: the same pid and keywords, no ``job``. Where
-        the kill goes by identity a teardown also hands over ``obligations``,
-        what it collects for its reread's kill, not a parameter of the kill."""
+        """POSIX forwards identity and incomplete-record evidence, never a job."""
+        if without_pidfds:
+            monkeypatch.setattr(process_control, "_pidfd_api", lambda: None)
         plan, phase = run_dirs
         seen = []
+        expected = {"start_time": "t0", "pgid": 77}
+        # macOS has protected record storage but no pidfd launch recorder.
+        # Its missing record stays incomplete even though the legacy kill
+        # does not use that argument. Exercise this route on Linux too.
+        if process_control._records_bound_here() and not process_control.signals_by_identity():
+            expected["members_complete"] = False
 
         def kill_tree(pid, **kwargs):
             owed = kwargs.pop("obligations", None)
@@ -845,17 +852,16 @@ class TestTheKillSites:
             os.utime(old, (time.time() - 8 * 86400,) * 2)
             monkeypatch.setattr(process_control, "probe", lambda *_a: process_control.ALIVE)
             run_sweep.sweep(str(root))
-            assert seen == [(4242, {"start_time": "t0", "pgid": 77})]
+            assert seen == [(4242, expected)]
             return
         _record(phase, plan, pgid=77)
         if site == "abort":
             monkeypatch.setattr(process_control, "probe", lambda *_a: process_control.ALIVE)
             detach.abort_run(str(phase))
-            assert seen == [(4242, {"start_time": "t0", "pgid": 77})]
+            assert seen == [(4242, expected)]
         else:
             detach.close_out_dead_run(str(phase))
-            assert seen == [(4242, {"start_time": "t0", "pgid": 77,
-                                    "escalate_after_s": 1.0})]
+            assert seen == [(4242, {**expected, "escalate_after_s": 1.0})]
 
 
 # ===========================================================================

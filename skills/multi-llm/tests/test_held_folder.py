@@ -74,6 +74,79 @@ def _swap(folder: Path, to: Path) -> None:
 # ---------------------------------------------------------------------------
 
 class TestTheRoot:
+    @POSIX
+    @HELD
+    @pytest.mark.parametrize("relative", [False, True])
+    def test_phase_entry_creates_and_locks_outputs_through_an_alias(self, tmp_path, monkeypatch, relative):
+        from types import SimpleNamespace
+        from utils import detach, process_control
+
+        real = tmp_path / "real" / "plans"
+        real.mkdir(parents=True)
+        via = tmp_path / "via"
+        via.symlink_to(real.parent, target_is_directory=True)
+        monkeypatch.chdir(tmp_path)
+        spelled = Path("via/plans") if relative else via / "plans"
+        plan = spelled / "feature.md"
+        plan.write_text("# Plan\n")
+        anchor_plan_dir(spelled)
+        phase = spelled / "feature/review-plan"
+        with detach.PhaseRun() as ownership:
+            ownership.take(str(phase), mode="review-plan", plan_file=str(plan), args=SimpleNamespace())
+            assert (real / "feature/review-plan/.lock").is_file()
+            with pytest.raises(process_control.LockUnavailable):
+                process_control.PhaseLock(str(real / "feature/review-plan/.lock")).acquire()
+        assert process_control.held_phase_lock(str(phase / ".lock")) is None
+
+    @POSIX
+    @HELD
+    @pytest.mark.parametrize("relative", [False, True])
+    def test_phase_lock_accepts_an_alias_above_the_anchor(self, tmp_path, monkeypatch, relative):
+        from utils import process_control
+
+        real = tmp_path / "real" / "plans"
+        phase = real / "feature" / "review-plan"
+        phase.mkdir(parents=True)
+        via = tmp_path / "via"
+        via.symlink_to(real.parent, target_is_directory=True)
+        monkeypatch.chdir(tmp_path)
+        spelled = Path("via/plans") if relative else via / "plans"
+        anchor_plan_dir(spelled)
+        lock = process_control.PhaseLock(str(spelled / "feature/review-plan/.lock"))
+        try:
+            lock.acquire({"owner": "alias"})
+            assert json.loads((phase / ".lock").read_text()) == {"owner": "alias"}
+            with pytest.raises(process_control.LockUnavailable):
+                process_control.PhaseLock(str(phase / ".lock")).acquire()
+        finally:
+            lock.release()
+
+    @POSIX
+    @HELD
+    @pytest.mark.parametrize("swap", ["above-anchor", "phase-inside", "phase-outside"])
+    def test_phase_lock_alias_does_not_allow_redirected_folders(self, tmp_path, swap):
+        from utils import process_control
+
+        real = tmp_path / "real" / "plans"
+        phase = real / "feature" / "review-plan"
+        phase.mkdir(parents=True)
+        via = tmp_path / "via"
+        via.symlink_to(real.parent, target_is_directory=True)
+        anchor_plan_dir(via / "plans")
+        other = (real if swap == "phase-inside" else tmp_path) / "other"
+        other.mkdir()
+        if swap == "above-anchor":
+            (other / "plans/feature/review-plan").mkdir(parents=True)
+            via.unlink()
+            via.symlink_to(other, target_is_directory=True)
+        else:
+            phase.rmdir()
+            phase.symlink_to(other, target_is_directory=True)
+        lock = process_control.PhaseLock(str(via / "plans/feature/review-plan/.lock"))
+        with pytest.raises(OSError):
+            lock.acquire({"owner": "redirected"})
+        assert not list(tmp_path.rglob(".lock"))
+
     def test_locating_the_outputs_anchors_the_plans_directory_resolved(self, plan):
         assert plan_dir_of(plan.parent / "feature" / "state.json") == os.path.realpath(plan.parent)
         assert plan_dir_of(plan.parent.parent / "elsewhere.json") is None
