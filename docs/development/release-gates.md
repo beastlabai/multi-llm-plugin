@@ -45,6 +45,12 @@ The whole-lane wall-clock cap (`MLLM_E2E_MATRIX_TIMEOUT_S`, default 3600) is exp
 
 ## Pin updates and housekeeping
 
+The CLI refresh can require a runtime update: Kimi 2.10 needs Node 24.15 or
+newer, and Pi 1.10's dependency tree requires Node 24.22.3 or newer on the 24
+line. The image therefore pins Node 24's bookworm base by index and amd64
+manifest digest, with Node/npm versions measured from that image. Both build
+modes keep those runtime pins fixed while probing the CLI layer.
+
 The standalone CLI fetches have connection, total-time and low-speed limits
 plus bounded retries, including their release-channel metadata requests.
 Cursor's CDN and a later Grok fetch stalled during the 2026-12-06 refresh while

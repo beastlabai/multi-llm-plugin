@@ -50,50 +50,50 @@ platform: linux/amd64
 arch: x86_64
 
 base_image:
-  ref: docker.io/library/node:22-bookworm-slim
+  ref: docker.io/library/node:24-bookworm-slim
   # The multi-arch INDEX digest. `--platform` selects the child manifest from it,
   # so this one line plus the platform above name exactly one set of bytes.
-  digest: "sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d"
-  amd64_manifest_digest: "sha256:ea11b74b986d520137cdef9a5346e447a00f275ecc4abc0055b7151226231e09"
+  digest: "sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8"
+  amd64_manifest_digest: "sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96"
   debian_version: "12.15"
 
 # Fetched by URL + sha256 and verified BEFORE they execute. The uv installer
 # script would otherwise be a live remote input running as root.
 artifacts:
   fx:
-    version: "0.0.18"
-    url: "https://github.com/vercel-labs/fx/releases/download/v0.0.18/fx-linux-x86_64.tar.gz"
-    sha256: "e4912040c1fb2a1cda4162fd8f40fc66aa80a1a0a306af6332b5426bdcac99b6"
+    version: "0.0.20"
+    url: "https://github.com/vercel-labs/fx/releases/download/v0.0.20/fx-linux-x86_64.tar.gz"
+    sha256: "20bd61ac3d0558344d540f114d05088fc9f9f4cfeacfed394e785c9ac5af684a"
     releases_url: "https://api.github.com/repos/vercel-labs/fx/releases/latest"
     member: "fx"
   junie:
-    version: "26.11.4"
-    url: "https://github.com/JetBrains/junie/releases/download/4231.3/junie-release-4231.3-linux-amd64.zip"
-    sha256: "9f8e2c58e9c309d7a093e82b77bdd24c7f8fee71ee373d7b52062303f102b26c"
+    version: "26.12.1"
+    url: "https://github.com/JetBrains/junie/releases/download/4289.5/junie-release-4289.5-linux-amd64.zip"
+    sha256: "0d9bfa5429e834d079dde4450d19b5296534ba9e6b5eccaa38b72539b6edf082"
     releases_url: "https://raw.githubusercontent.com/jetbrains-junie/junie/main/update-info.jsonl"
   hermes:
-    version: "0.23.6"
+    version: "1.0.4"
     # The tag's source archive (the release has no assets); `uv sync --locked`
     # installs it against the uv.lock it carries. `commit` is the tag's, for the
     # install stamp `hermes --version` reads.
-    url: "https://github.com/NousResearch/hermes-agent/archive/refs/tags/v0.23.6.tar.gz"
-    sha256: "bca0f1f0b7a240ae11d0ccda09187701dbd2dab25df52fb8cf20b5cc815b306c"
-    commit: "a6d60eda2aa6d0bf59189a79647ca8e35600a141"
+    url: "https://github.com/NousResearch/hermes-agent/archive/refs/tags/v1.0.4.tar.gz"
+    sha256: "58ea134a2a8805555c71f23abbcd95693c4d84e007138a14f2894c5c24d64b5a"
+    commit: "3158e0779add50282a6fa69e16e4eb2a26a9a623"
     releases_url: "https://api.github.com/repos/NousResearch/hermes-agent/releases/latest"
   uv:
     version: "0.13.5"
     url: "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz"
     sha256: "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
   goose:
-    version: "1.61.1"
-    url: "https://github.com/aaif-goose/goose/releases/download/v1.61.1/goose-x86_64-unknown-linux-gnu.tar.bz2"
-    sha256: "34cd9a484a15564d3f462843359d24e4964ae328be3625024003d29f318e586c"
+    version: "1.63.0"
+    url: "https://github.com/aaif-goose/goose/releases/download/v1.63.0/goose-x86_64-unknown-linux-gnu.tar.bz2"
+    sha256: "0d05907fc27413e74c9b1cde6d53a3756aeffac6f2ceca17eb161e7030a4ea6e"
   grok:
-    version: "1.0.104"
-    url: "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.104-linux-x86_64"
-    sha256: "04d1d6192c3e9f0f3ae1b646444309d79e6fa9ec02bbcc7ba57f384b8d0406b1"
+    version: "1.0.112"
+    url: "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.112-linux-x86_64"
+    sha256: "ceafd11e39f97a608b7ff467bc7830a4f2102ae5ca2465445f032c12e2233145"
   muse:
-    version: "1.4.25-R9361.1"
+    version: "1.4.28-R10562.1"
     # The `muse` on a developer's PATH is a bash LAUNCHER that phones
     # api.meta.ai on every invocation and updates itself synchronously and
     # fatally. The image installs the artifact the launcher would have
@@ -101,12 +101,12 @@ artifacts:
     # -- which is what makes `muse --version` answer under --network none.
     # Meta publishes the sha256 in the channel manifest; this is that value,
     # confirmed byte-for-byte against a fetched artifact.
-    url: "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-linux"
-    sha256: "c1b728fb9732503c5e1869e3ad2f2c9bdb5b2638fb4cf398d6e2c46aa6d8f94a"
-    manifest_url: "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=manifest.json"
+    url: "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.28-R10562.1&file=muse-x86-linux"
+    sha256: "987080744b3928c3dd9b6ad1165632991b089c044609af7daec1efcd303d4202"
+    manifest_url: "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.28-R10562.1&file=manifest.json"
     channel_url: "https://api.meta.ai/muse-code/channels/muse-stable"
   cursor-agent:
-    version: "2026.12.04-3564be9"
+    version: "2026.12.14-b001b4d"
     # The documented install is `curl https://cursor.com/install | bash` -- a
     # live remote input executing as root, which is the one shape this file
     # exists to refuse. And the refusal is not merely stylistic: that script is
@@ -123,13 +123,13 @@ artifacts:
     # One tarball, one root directory (`dist-package/`), hence
     # `--strip-components=1`. 555 MiB unpacked, of which 129 MB is a second
     # bundled node -- see the Dockerfile's §7 block for what that buys.
-    url: "https://downloads.cursor.com/lab/2026.12.04-3564be9/linux/x64/agent-cli-package.tar.gz"
-    sha256: "49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68"
+    url: "https://downloads.cursor.com/lab/2026.12.14-b001b4d/linux/x64/agent-cli-package.tar.gz"
+    sha256: "0459f82c985ffd352d80fcdcfd0bd2eb2e7b6de430a99d18e836d4b8c0581aa0"
     # Where `latest` mode re-reads the version, the way muse re-reads its
     # channel: the URL above is grepped back out of this script's body.
     installer_url: "https://cursor.com/install"
   agy:
-    version: "1.5.25"
+    version: "1.5.31"
     # Google's Antigravity CLI. Like muse's and unlike cursor-agent's, this
     # sha256 is UPSTREAM'S OWN: the GitHub release API publishes a `digest` per
     # asset, so the value below is what Google says the bytes are, not what we
@@ -147,7 +147,7 @@ artifacts:
     # adapter dispatches and the wrapper symlink answers to.
     #
     # Needs no runtime this image does not already have: a dynamically linked
-    # glibc binary, satisfied by node:22-bookworm-slim. No bundled node (unlike
+    # glibc binary, satisfied by node:24-bookworm-slim. No bundled node (unlike
     # cursor-agent), no second interpreter (unlike vibe).
     #
     # RELEASES DAILY -- 1.1.15 on 2026-08-19, 1.2.7 on 2026-09-19, measured a
@@ -155,8 +155,8 @@ artifacts:
     # lands, the way kimi's and qwen-code's notes already say of theirs, and it
     # is the reason the auto-update opt-out below is load-bearing rather than
     # tidy: a self-updating binary on a daily channel unpins itself within a day.
-    url: "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.25/agy_cli_linux_x64.tar.gz"
-    sha256: "1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210"
+    url: "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.31/agy_cli_linux_x64.tar.gz"
+    sha256: "5aa8b7ef5fe9c5d008bfceeb9db6ad9519f5a4be4b32d15711e5991e9138d076"
     # The single tarball member, named here rather than discovered by the RUN:
     # `tar -xzf` into /tmp and then `install /tmp/<member>` is only correct while
     # the member is what this file says it is, and a renamed member would
@@ -167,7 +167,7 @@ artifacts:
     # `tag_name`. It is also where the `digest` above comes from.
     releases_url: "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/latest"
   omp:
-    version: "19.4.5"
+    version: "19.6.1"
     # oh-my-pi's release asset. Like agy's and muse's and unlike cursor-agent's,
     # this sha256 is UPSTREAM'S OWN: the release page publishes a
     # SHA256SUMS.txt naming this value against `omp-linux-x64`. Confirmed on
@@ -196,8 +196,8 @@ artifacts:
     # `make e2e-image-latest`; `install: download` then keeps the fetched file
     # unchanged, so `plan_artifacts` recovers the new digest by hashing
     # /opt/mllm/real/omp out of the @latest image.
-    url: "https://github.com/can1357/oh-my-pi/releases/download/v19.4.5/omp-linux-x64"
-    sha256: "2c43c6c31b363462bd03127f29a9ae6a855d9ebb678680f076b34dfd253bb7f0"
+    url: "https://github.com/can1357/oh-my-pi/releases/download/v19.6.1/omp-linux-x64"
+    sha256: "ce184ced5af38482d20be7ae5dabe8080ef175e30c1befe7cd6667887bd255a3"
     # Where `latest` mode re-reads the version: the release API's `tag_name`,
     # which carries a leading `v` this row's version does not.
     releases_url: "https://api.github.com/repos/can1357/oh-my-pi/releases/latest"
@@ -228,14 +228,14 @@ toolchain:
   - id: node
     binary: node
     install: base
-    version: "22.23.4"
+    version: "24.24.0"
     verify:
       command: ["node", "--version"]
       pattern: "^v(?P<version>\\d+\\.\\d+\\.\\d+)$"
   - id: npm
     binary: npm
     install: base
-    version: "10.9.9"
+    version: "11.21.3"
     verify:
       command: ["npm", "--version"]
       pattern: "^(?P<version>\\d+\\.\\d+\\.\\d+)$"
@@ -328,7 +328,7 @@ clis:
     binary: fx
     install: archive
     artifact: fx
-    version: "0.0.18"
+    version: "0.0.20"
     verify:
       command: ["fx", "--version"]
       pattern: "^(?P<version>\\d+\\.\\d+\\.\\d+)$"
@@ -341,7 +341,7 @@ clis:
     binary: junie
     install: archive
     artifact: junie
-    version: "26.11.4"
+    version: "26.12.1"
     verify:
       command: ["junie", "--version"]
       pattern: "^Junie version: (?P<version>\\d+\\.\\d+\\.\\d+) \\("
@@ -356,7 +356,7 @@ clis:
     binary: hermes
     install: archive
     artifact: hermes
-    version: "0.23.6"
+    version: "1.0.4"
     verify:
       command: ["hermes", "--version"]
       pattern: "^Hermes Agent v(?P<version>\\d+\\.\\d+\\.\\d+) "
@@ -370,7 +370,7 @@ clis:
     binary: codex
     install: npm
     package: "@openai/codex"
-    version: "0.174.0"
+    version: "0.177.4"
     verify:
       command: ["codex", "--version"]
       pattern: "^codex-cli (?P<version>\\S+)$"
@@ -382,7 +382,7 @@ clis:
     binary: claude
     install: npm
     package: "@anthropic-ai/claude-code"
-    version: "2.1.337"
+    version: "2.1.347"
     verify:
       command: ["claude", "--version"]
       pattern: "^(?P<version>\\d+\\.\\d+\\.\\d+) \\(Claude Code\\)$"
@@ -391,7 +391,7 @@ clis:
     binary: gemini
     install: npm
     package: "@google/gemini-cli"
-    version: "0.72.0"
+    version: "0.73.0"
     verify:
       command: ["gemini", "--version"]
       pattern: "^(?P<version>\\d+\\.\\d+\\.\\d+)$"
@@ -437,7 +437,7 @@ clis:
     binary: kimi
     install: npm
     package: "@moonshot-ai/kimi-code"
-    version: "2.9.0"
+    version: "2.10.0"
     verify:
       command: ["kimi", "--version"]
       pattern: "^(?P<version>\\d+\\.\\d+\\.\\d+)$"
@@ -451,7 +451,7 @@ clis:
     binary: copilot
     install: npm
     package: "@github/copilot"
-    version: "1.0.121"
+    version: "1.0.126"
     verify:
       command: ["copilot", "--version"]
       # MEASURED, and the anchoring is the whole point: `copilot --version`
@@ -481,7 +481,7 @@ clis:
     binary: qwen
     install: npm
     package: "@qwen-code/qwen-code"
-    version: "0.29.4"
+    version: "0.30.1"
     verify:
       command: ["qwen", "--version"]
       # MEASURED, not guessed: `qwen --version` prints a BARE semver with no
@@ -501,7 +501,7 @@ clis:
     binary: pi
     install: npm
     package: "@earendil-works/pi-coding-agent"
-    version: "1.8.0"
+    version: "1.10.0"
     verify:
       command: ["pi", "--version"]
       pattern: "^(?P<version>\\d+\\.\\d+\\.\\d+)$"
@@ -517,7 +517,7 @@ clis:
     binary: dsh
     install: npm
     package: "@deepseek-ai/dsh"
-    version: "0.2.2-rc.5"
+    version: "0.3.0-rc.2"
     verify:
       command: ["dsh", "--version"]
       pattern: "^(?P<version>\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+)?)$"
@@ -543,7 +543,7 @@ clis:
     binary: vibe
     install: pypi
     package: "mistral-vibe"
-    version: "3.2.1"
+    version: "3.2.3"
     # A `--generate-hashes` lock of the WHOLE transitive tree (96 packages),
     # installed with --require-hashes, on the pinned CPython 3.12 above rather
     # than the base image's 3.11.2.
@@ -556,7 +556,7 @@ clis:
     binary: goose
     install: archive
     artifact: goose
-    version: "1.61.1"
+    version: "1.63.0"
     verify:
       command: ["goose", "--version"]
       pattern: "^\\s*(?P<version>\\d+\\.\\d+\\.\\d+)\\s*$"
@@ -566,7 +566,7 @@ clis:
     binary: grok
     install: download
     artifact: grok
-    version: "1.0.104"
+    version: "1.0.112"
     verify:
       command: ["grok", "--version"]
       pattern: "^grok (?P<version>\\S+)"
@@ -580,7 +580,7 @@ clis:
     binary: muse
     install: download
     artifact: muse
-    version: "1.4.25-R9361.1"
+    version: "1.4.28-R10562.1"
     verify:
       command: ["muse", "--version"]
       pattern: "^Muse Code \\S+ \\((?P<version>[^)]+)\\)$"
@@ -594,7 +594,7 @@ clis:
     binary: cursor-agent
     install: archive
     artifact: cursor-agent
-    version: "2026.12.04-3564be9"
+    version: "2026.12.14-b001b4d"
     verify:
       # MEASURED: `cursor-agent --version` prints a BARE calendar version and
       # nothing else -- no product-name prefix, no second line. The date part is
@@ -626,7 +626,7 @@ clis:
     binary: agy
     install: archive
     artifact: agy
-    version: "1.5.25"
+    version: "1.5.31"
     verify:
       # MEASURED: `agy --version` prints a BARE dotted version and nothing else
       # -- no product-name prefix, no second line, no leading whitespace -- and
@@ -667,7 +667,7 @@ clis:
     binary: omp
     install: download
     artifact: omp
-    version: "19.4.5"
+    version: "19.6.1"
     verify:
       # MEASURED: `omp --version` prints a bare `omp/18.2.2` on stdout with
       # stderr EMPTY and exit 0, offline, with no credential -- and, unlike the

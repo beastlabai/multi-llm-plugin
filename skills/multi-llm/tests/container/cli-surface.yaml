@@ -1,4 +1,4 @@
-# Re-seeded 2026-12-06 after reviewing the updated CLI help. Required options
+# Re-seeded 2026-12-15 after reviewing the updated CLI help. Required options
 # remain present; Grok's hidden --no-auto-update keeps its acceptance probe.
 # Runtime fixes: docs/development/release-gates.md and providers.md.
 #
@@ -188,11 +188,11 @@ clis:
   # Captured from the checksummed Vercel 0.0.14 binary, 2026-10-22.
   - cli: fx
     binary: fx
-    version: "0.0.18"
+    version: "0.0.20"
     probe: ok
     help_invocation: "fx ask --help"
-    help_sha256: "dad3f6035065fd48fc983044aa0630d8d78f41eb308ccb8c06d3db99250fabe1"
-    help_bytes: 3730
+    help_sha256: "5c77e005ce026b9bb017f5ffca30c70a411a4ca7565106bbad8dade73bce2671"
+    help_bytes: 4389
     profiles: [generate]
     subcommands: [ask]
     options: ["--auto", "--json", "--model", "--no-save"]
@@ -203,7 +203,7 @@ clis:
   # $HERMES_HOME, which in the probe is the tmpfs $HOME's ~/.hermes.
   - cli: hermes
     binary: hermes
-    version: "Hermes Agent v0.23.6 (2026.9.24) · upstream a6d60eda"
+    version: "Hermes Agent v1.0.4 (2026.9.24) · upstream 3158e077"
     probe: ok
     help_invocation: "hermes chat --help"
     help_sha256: "52b4b493b1e8fdd58136c926d82a1fd833f0f6f8da17eda33323d147cf3d5f7d"
@@ -228,7 +228,7 @@ clis:
   # tmpfs and the "help" is a boot failure.
   - cli: dsh
     binary: dsh
-    version: "0.2.2-rc.5"
+    version: "0.3.0-rc.2"
     probe: ok
     help_invocation: "dsh --profile headless --help"
     help_sha256: "a5f9cf88ac874517880438c6b30c76de56b7977b513a42ac804240a5ac9dc7c0"
@@ -248,11 +248,11 @@ clis:
   # seed_cli_surface.VOLATILE_HELP_LINES), reseeded 2026-11-26.
   - cli: junie
     binary: junie
-    version: "Junie version: 26.11.4 (4231.3)"
+    version: "Junie version: 26.12.1 (4289.5)"
     probe: ok
     help_invocation: "junie --help"
-    help_sha256: "268dfe29be008bc12d48bedd29df4aa5353d40a11b23fb53821bc84c68d77c25"
-    help_bytes: 7832
+    help_sha256: "a9fb457789c1737840fbb57387903a827b5ba24de3843959842bdc042fcde755"
+    help_bytes: 8208
     profiles: [generate]
     subcommands: []
     options:
@@ -294,11 +294,11 @@ clis:
   # not a deprecation. Read the help before moving the digest anyway.
   - cli: agy
     binary: agy
-    version: "1.5.25"
+    version: "1.5.31"
     probe: ok
     help_invocation: "agy --help"
-    help_sha256: "25ec611e4f5ab6c039ded5aa4fb10efb7b470e0083673703a2b68f9ae9ea9762"
-    help_bytes: 3560
+    help_sha256: "ed10fdb0647cf857fa7f5335731842b6db0dcc34b262533bbc0de30a06aefdae"
+    help_bytes: 3662
     profiles: [generate]
     subcommands: []
     options:
@@ -349,11 +349,11 @@ clis:
 
   - cli: claude-code
     binary: claude
-    version: "2.1.337 (Claude Code)"
+    version: "2.1.347 (Claude Code)"
     probe: ok
     help_invocation: "claude --help"
-    help_sha256: "af867e0d3f1c3bbf6ff0b1754f29793df2f0e8c92929040902ecc7e96e8d95e1"
-    help_bytes: 22459
+    help_sha256: "f1d16943651f97ba773349c3fe480cdce71262dab4d1b996308e84615a693f49"
+    help_bytes: 22766
     profiles: [generate, agent-readonly, agent-write]
     # `--strict-mcp-config` by hand: the read profiles' MCP-off flag
     # (docs/development/providers.md#claude-code-read-slots), behind the help
@@ -382,11 +382,11 @@ clis:
 
   - cli: codex
     binary: codex
-    version: "codex-cli 0.174.0"
+    version: "codex-cli 0.177.4"
     probe: ok
     help_invocation: "codex exec --help"
-    help_sha256: "6258d52e602d6f9700421278e9e12ca529f850224d813afa0462823dabd21d57"
-    help_bytes: 4908
+    help_sha256: "1a988791a3a34197fbfd00bec7fd9fa064d233bc12e10526b2ae2db433a85dd5"
+    help_bytes: 4823
     profiles: [generate, agent-readonly, agent-write]
     subcommands: [exec]
     options:
@@ -429,11 +429,11 @@ clis:
   # `probe: none` that would have been a false statement.
   - cli: copilot
     binary: copilot
-    version: "GitHub Copilot CLI 1.0.121."
+    version: "GitHub Copilot CLI 1.0.126."
     probe: ok
     help_invocation: "copilot --help"
-    help_sha256: "2297a21322fbc4b0a8ade2098c453f37d7b9466bfc874b13312cf37b905daca7"
-    help_bytes: 17308
+    help_sha256: "384d851a45a4c4cf7b50685d7d9d3c13107f11d0258a49d2ad79d74bbcb56381"
+    help_bytes: 17671
     profiles: [generate]
     subcommands: []
     options:
@@ -449,7 +449,7 @@ clis:
 
   - cli: cursor-agent
     binary: cursor-agent
-    version: "2026.12.04-3564be9"
+    version: "2026.12.14-b001b4d"
     probe: ok
     help_invocation: "cursor-agent --help"
     help_sha256: "53b4866eb825de38f4269c1df9b81b81116a12e9a28dd09494d9d518c95f7c13"
@@ -465,7 +465,7 @@ clis:
 
   - cli: gemini
     binary: gemini
-    version: "0.72.0"
+    version: "0.73.0"
     probe: ok
     help_invocation: "gemini --help"
     help_sha256: "bb8573089b86c54dfb5fb38f701910f446988998df8f49f797a6f5ccc19f1807"
@@ -477,7 +477,7 @@ clis:
 
   - cli: goose
     binary: goose
-    version: "1.61.1"
+    version: "1.63.0"
     probe: ok
     help_invocation: "goose run --help"
     help_sha256: "a5d70b2cf45c1c3c25a6d42a06ea645559cdbc069dea51e0f6ecba3c98782bf5"
@@ -497,7 +497,7 @@ clis:
 
   - cli: grok
     binary: grok
-    version: "grok 1.0.104 (c886b8920efa)"
+    version: "grok 1.0.112 (87734434fd21)"
     probe: ok
     help_invocation: "grok --help"
     help_sha256: "498d93312830094144703ba93efb4968653a6383bd76a1b5ee380306afaa4afc"
@@ -531,7 +531,7 @@ clis:
 
   - cli: kimi
     binary: kimi
-    version: "2.9.0"
+    version: "2.10.0"
     probe: ok
     help_invocation: "kimi --help"
     help_sha256: "7dd53f5884409733b4b39ee5eff98e9bd175f72a88b07a5120b718e2732c4990"
@@ -544,7 +544,7 @@ clis:
 
   - cli: qwen-code
     binary: qwen
-    version: "0.29.4"
+    version: "0.30.1"
     probe: ok
     # NOT `qwen --help`: five of the options this adapter emits are HIDDEN and
     # absent from the visible help, and qwen returns 0 for a bogus flag whenever
@@ -553,8 +553,8 @@ clis:
     # complete option list deterministically, so that is the surface probed.
     # See the redirect.yaml row for the full reasoning.
     help_invocation: "qwen --mllm-force-full-help"
-    help_sha256: "f488f1c46e30b9ab130f9c69a2369f83efd66ecd74cb2ff3ce0e93dad123128b"
-    help_bytes: 12350
+    help_sha256: "bec87ffaade854983ebc5d9da3d306bdc90db370cbfcb69554a9ccbd9f43d0a2"
+    help_bytes: 12343
     profiles: [generate]
     subcommands: []
     options:
@@ -586,11 +586,11 @@ clis:
 
   - cli: muse
     binary: muse
-    version: "Muse Code 1.4.25 (1.4.25-R9361.1)"
+    version: "Muse Code 1.4.28 (1.4.28-R10562.1)"
     probe: ok
     help_invocation: "muse exec --help"
-    help_sha256: "401fc25907716c1da3b4c6609bec9608bc3edae0d50df1f0c9f70bd5f8c659fb"
-    help_bytes: 4488
+    help_sha256: "88c813c86d723e28b8d92f803561f0386b50ea6a36077499144157d6f5287de6"
+    help_bytes: 4547
     profiles: [generate]
     subcommands: [exec]
     options:
@@ -623,7 +623,7 @@ clis:
 
   - cli: pi
     binary: pi
-    version: "1.8.0"
+    version: "1.10.0"
     probe: ok
     help_invocation: "pi --help"
     help_sha256: "4f265c1b715fd30b666f604415096454d0f3856e0139a63d832bdcb3c72c0431"
@@ -664,11 +664,11 @@ clis:
   # `--model` flag at all, and the alias travels in VIBE_ACTIVE_MODEL.
   - cli: vibe
     binary: vibe
-    version: "vibe 3.2.1"
+    version: "vibe 3.2.3"
     probe: ok
     help_invocation: "vibe --help"
-    help_sha256: "2c2335f91deecdd1d96e1f063fc51aa1d015805198fece82a30dcf2045dd396e"
-    help_bytes: 4139
+    help_sha256: "cfc65c6ec8763aa62cc855004287b0784659e21c85ef49f1302f8fe21d29dc36"
+    help_bytes: 4464
     profiles: [generate]
     options:
       - "--agent"
@@ -696,11 +696,11 @@ clis:
   # the eight below.
   - cli: omp
     binary: omp
-    version: "omp/19.4.5"
+    version: "omp/19.6.1"
     probe: ok
     help_invocation: "omp --help"
-    help_sha256: "2f0cb8e2d84b8f9475f3cda759b57953358c30399c1d22e33e92d197ba9c0319"
-    help_bytes: 21342
+    help_sha256: "7baea19be0262e4824a4beccbf6c90217a85b95fb941ea5975fff11823defa85"
+    help_bytes: 22281
     profiles: [generate]
     options:
       - "--approval-mode"
