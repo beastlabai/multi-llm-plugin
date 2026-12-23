@@ -1160,6 +1160,8 @@ class TestHermeticPreview:
     ):
         """The reviewer plan's own call: nothing made, no ``opencode --version``
         read, no database prepared."""
+        # Installed as far as the check looks: a CI runner has no opencode.
+        monkeypatch.setattr("shutil.which", lambda name, *_a, **_k: f"/usr/bin/{name}")
         monkeypatch.setattr(oc.OpenCodeProvider, "gate_version",
                             lambda _self: pytest.fail("read the version"))
         monkeypatch.setattr(oc, "ensure_database",
