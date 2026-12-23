@@ -3982,7 +3982,9 @@ class TestExecuteStateMachine:
         if os.name != "nt":  # `taskkill /T` follows parents, not sessions.
             assert got["running"]["worker"] is True
         assert got["took"] >= got["grace"] - 50
-        assert got["timers"] == []
+        # On Windows the `taskkill` that ended the launcher may still be exiting,
+        # and Node's own timer bounds it until it has.
+        assert got["timers"] == [] or (os.name == "nt" and got["timers"] == ["Timeout"])
         assert result["state"] == "needs-human" and result["ok"] is False
         assert "run_id" not in result and result["run_may_be_live"] is True
         assert "A run may have started" in result["message"]
