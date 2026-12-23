@@ -1,0 +1,3 @@
+{"i": 0, "path": "/v1/chat/completions", "tools": false, "child": false, "nmsgs": 2, "tool_calls": [], "tool_results": []}
+{"i": 1, "path": "/v1/chat/completions", "tools": true, "child": false, "nmsgs": 2, "tool_calls": [], "tool_results": []}
+{"i": 2, "path": "/v1/chat/completions", "tools": true, "child": false, "nmsgs": 4, "tool_calls": [{"name": "question", "arguments": "{\"questions\":[{\"question\":\"Which one?\",\"header\":\"Pick\",\"options\":[{\"label\":\"a\",\"description\":\"the first\"}]}]}"}], "tool_results": ["{\"error\":{\"type\":\"tool.execution\",\"message\":\"This non-interactive run cannot ask the user questions, so the question was cancelled. Continue without an answer; make reasonable assumptions and state them.\"},\"content\":[]}"]}

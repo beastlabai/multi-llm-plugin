@@ -1,24 +1,26 @@
 """Plan §8 (opencode-validator-false-rate-limit-and-denied-turn): providers
 declared only in config, and the auth probe under the dispatch env.
 
-* T8.2 — ``_read_declared_providers``: ``opencode [--pure] debug config``
-  reduced in memory to ``{provider: (custom, key_declared)}`` plus the user's
-  ``external_directory`` rules per layer; ``None`` on any failure.
+* T8.2 — ``_read_config``: ``opencode api --standalone GET /api/config`` reduced
+  in memory to ``{provider: (custom, has_key)}`` plus the user's
+  ``external_directory`` rules per layer; ``None`` on any failure. The route
+  prints keys in plaintext, so nothing it said leaves the reader.
 * T8.3 — ``OpenCodeProvider.config_credential_source`` (inside the dispatch's
   hermetic context, env from the executor's shared helper) and the structural
   leg's hermetic reconstructibility refusal.
 * T8.4 + T8.13 — ``_detect_auth``: the lazy config leg, the ``config`` state,
   the widened cache key, and the probe running under ``dispatch_child_env``.
 
-Every ``debug config`` here is canned (the pinned release's capture,
-``tests/fixtures/opencode/debug_config.<pin>.json``, or a literal); the spawn
-seam ``opencode._spawn_debug_config`` is patched, so nothing runs a real
-binary. ``auth list`` is the committed envelope of the same release.
+Every config read here is canned (the pinned release's capture,
+``tests/fixtures/opencode/config_layers.<pin>.json``, or a literal); the spawn
+seam ``opencode._spawn_config_read`` is patched, so nothing runs a real binary.
+``auth list`` is the committed envelope of the same release.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -34,23 +36,24 @@ from utils import subagent_executor as executor  # noqa: E402
 from utils import dispatch_spawn, runner_preflight  # noqa: E402
 from utils.providers import base as pbase  # noqa: E402
 from utils.providers import opencode as oc  # noqa: E402
-from utils.providers import version_gate  # noqa: E402
 from utils.providers.base import (  # noqa: E402
     PROFILE_AGENT_READONLY,
     PROFILE_AGENT_WRITE,
-    PROFILE_GENERATE,
 )
 
 from tests import opencode_fixtures as oc_pin  # noqa: E402
+from tests.opencode_rules import layers  # noqa: E402
 
-DEBUG_CONFIG = json.loads(oc_pin.DEBUG_CONFIG.read_text(encoding="utf-8"))
-AUTH_LIST = json.loads(oc_pin.AUTH_LIST.read_text(encoding="utf-8"))
+CONFIG_LAYERS = json.loads(oc_pin.CONFIG_LAYERS.read_text(encoding="utf-8"))
 
 KEY = "driver.subagent_runner"
 
 
+CANARY = "sk-canary"
+
+
 def _stdout(case: str) -> str:
-    return DEBUG_CONFIG["cases"][case]["stdout"]
+    return oc_pin.config_layers(case)
 
 
 def _completed(stdout: str, code: int = 0) -> subprocess.CompletedProcess:
@@ -58,9 +61,9 @@ def _completed(stdout: str, code: int = 0) -> subprocess.CompletedProcess:
 
 
 def _auth_run(case: str) -> subprocess.CompletedProcess:
-    run = AUTH_LIST["cases"][case]
+    run = oc_pin.auth_list(case)
     return subprocess.CompletedProcess(
-        ["opencode", "auth", "list"], run["exit"], run["stdout"], run["stderr"]
+        list(oc.OpenCodeProvider.auth_check), run["exit"], run["stdout"], run["stderr"]
     )
 
 
@@ -69,15 +72,6 @@ def _clean(monkeypatch):
     oc.sweep_config_home()
     oc.reset_hermetic_state()
     executor.reset_auth_cache()
-    # Nothing here may reach the developer's `--pure` help sniff.
-    real_read = version_gate.read_help_tokens
-    monkeypatch.setattr(
-        version_gate, "read_help_tokens",
-        lambda binary, *, help_argv=("--help",), **kw: (
-            frozenset({oc.PURE_FLAG}) if tuple(help_argv) == ("run", "--help")
-            else real_read(binary, help_argv=help_argv, **kw)
-        ),
-    )
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     yield
     oc.sweep_config_home()
@@ -94,16 +88,13 @@ def provider():
 def user_xdg(tmp_path, monkeypatch):
     """An empty user config home, so no real file is ever read.
 
-    ``HOME`` (for ``~/.opencode/``) and the managed directory move too: the
-    T8.3 key read walks every local layer opencode loads, and none of them may
-    be the developer's own."""
+    ``HOME`` moves too: a project below it walks up to ``~/.opencode/``."""
     home = tmp_path / "user-config"
     (home / "opencode").mkdir(parents=True)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
     monkeypatch.setenv("HOME", str(tmp_path / "user-home"))
     # Windows' `expanduser` reads USERPROFILE, never HOME; some layer reads use it.
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "user-home"))
-    monkeypatch.setenv("OPENCODE_TEST_MANAGED_CONFIG_DIR", str(tmp_path / "no-managed-config"))
     monkeypatch.delenv("OPENCODE_CONFIG", raising=False)
     monkeypatch.delenv("OPENCODE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
@@ -117,27 +108,11 @@ def _use_config(tmp_path, monkeypatch, body: str) -> None:
     registry._config = None
 
 
-def _replay_files(case: str, user_xdg: Path, monkeypatch) -> None:
-    """Lay down a capture's own global config files and set its env.
+class _ConfigRead:
+    """A recording stand-in for the config read's spawn seam.
 
-    The pinned build prints every ``apiKey`` as ``"***"`` (set, unset, empty
-    and file references alike), so the auth leg reads the reference from the
-    config sources themselves. A replay that fed only the capture's stdout
-    would grade a config that does not exist; this writes the one it was
-    captured from. Global-only cases: a project file would need a ``cwd``.
-    """
-    run = DEBUG_CONFIG["cases"][case]
-    assert not run["project_files"], case
-    for name, body in run["global_files"].items():
-        text = body if isinstance(body, str) else json.dumps(body)
-        (user_xdg / "opencode" / name).write_text(text, encoding="utf-8")
-    for key, value in run["env"].items():
-        if key != "OPENCODE_DISABLE_MODELS_FETCH":
-            monkeypatch.setenv(key, value)
-
-
-class _DebugConfig:
-    """A recording stand-in for the ``debug config`` spawn seam."""
+    ``dispatch`` answers a read made for a dispatch (it carries an env), and
+    ``stdout`` the user's own (it inherits)."""
 
     def __init__(self, stdout: Optional[str], code: int = 0, *, dispatch: Optional[str] = None):
         self.stdout = stdout
@@ -163,234 +138,227 @@ class _DebugConfig:
 # --------------------------------------------------------------------------- #
 
 class TestTheReduction:
-    """Canned ``debug config`` stdout → booleans and rule lists, never text."""
+    """Canned layers → booleans and rule lists, never text."""
 
     def _read(self, monkeypatch, stdout, code=0):
-        fake = _DebugConfig(stdout, code)
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
-        return oc._read_declared_providers(None, None, False), fake
+        fake = _ConfigRead(stdout, code)
+        monkeypatch.setattr(oc, "_spawn_config_read", fake)
+        return oc._read_config(None, None), fake
 
     @pytest.mark.parametrize(
-        "case, prefix, custom, key_declared",
+        "case, prefix, custom, has_key",
         [
             ("custom_inline_key", "stub", True, True),
             ("custom_keyless", "keyless", True, False),
-            # 1.18.34 masks every declared key as "***", an unset `{env:}`
-            # reference included (1.18.32 printed ""): `key_declared` means
-            # "declared". Custom rows pass on `custom` either way.
-            ("custom_envkey_unset", "envkey", True, True),
+            ("custom_native", "native", True, True),
+            # A reference that does not resolve is printed as "".
+            ("custom_envkey_unset", "envkey", True, False),
             ("custom_envkey_set", "envkey", True, True),
             ("builtin_override_keyed", "openrouter", False, True),
+            ("builtin_override_native", "openrouter", False, True),
             ("builtin_override_keyless", "openrouter", False, False),
-            # The T8.3 shapes: declared, every one of them, whether or not the
-            # reference resolves. Resolving it is `_config_key_resolves`'s job.
-            ("builtin_override_envkey_unset", "openrouter", False, True),
+            ("builtin_override_envkey_unset", "openrouter", False, False),
             ("builtin_override_envkey_set", "openrouter", False, True),
-            ("builtin_override_empty_key", "openrouter", False, True),
+            ("builtin_override_empty_key", "openrouter", False, False),
             ("builtin_override_filekey", "openrouter", False, True),
+            ("builtin_override_filekey_missing", "openrouter", False, False),
             ("jsonc_commented", "stub", True, True),
             ("project_layer", "stub", True, True),
+            ("home_opencode_layer", "stub", True, True),
             ("opencode_config_file", "stub", True, True),
+            ("layered_key", "openrouter", False, False),
             ("hermetic_config_content", "stub", True, False),
-            ("hermetic_pure_config_content", "stub", True, False),
         ],
     )
     def test_each_captured_row_reduces_to_its_verdict(
-        self, monkeypatch, case, prefix, custom, key_declared
+        self, monkeypatch, case, prefix, custom, has_key
     ):
+        """The one provider of the case; the hermetic row's user-config ones are
+        redirected away."""
         declared, _ = self._read(monkeypatch, _stdout(case))
-        assert declared.providers[prefix] == oc.ProviderDecl(custom, key_declared)
-
-    def test_the_pinned_build_masks_every_key(self):
-        """MEASURED on the pin: `debug config` prints every declared `apiKey`
-        as `"***"`, whatever its value — a canary, an unset `{env:}`
-        reference, an empty string. Pinned so a change is noticed: an unmasked
-        build would put the T8.3 env-key refusal back in reach."""
-        for case, run in DEBUG_CONFIG["cases"].items():
-            assert "sk-canary" not in run["stdout"], case
-        keyed = ("custom_inline_key", "custom_envkey_unset", "custom_envkey_set",
-                 "builtin_override_keyed", "builtin_override_envkey_unset",
-                 "builtin_override_envkey_set", "builtin_override_empty_key",
-                 "builtin_override_filekey", "jsonc_commented", "project_layer",
-                 "opencode_config_file")
-        for case in keyed:
-            providers = json.loads(_stdout(case))["provider"]
-            keys = {block["options"]["apiKey"] for block in providers.values()}
-            assert keys == {"***"}, case
-
-    def test_a_missing_file_reference_fails_the_whole_read(self, monkeypatch):
-        """MEASURED on the pin: `{file:}` naming a missing file is a config
-        error (exit 1), not an empty key — so it reads "unknown"."""
-        run = DEBUG_CONFIG["cases"]["builtin_override_filekey_missing"]
-        assert run["exit"] == 1 and "bad file reference" in run["stderr"]
-        declared, _ = self._read(monkeypatch, run["stdout"], run["exit"])
-        assert declared is None
+        assert declared.providers == {prefix: oc.ProviderDecl(custom, has_key)}
 
     @pytest.mark.parametrize(
-        "case", ["nothing_declared", "project_layer_disabled", "hermetic_pure_permission_only"]
+        "case", ["nothing_declared", "project_layer_disabled", "global_config_json"]
     )
-    def test_no_provider_object_declares_nothing(self, monkeypatch, case):
+    def test_no_document_declares_nothing(self, monkeypatch, case):
+        """`global_config_json`: 2.x does not read 1.x's global `config.json`,
+        and neither does the adapter's own file list."""
         declared, _ = self._read(monkeypatch, _stdout(case))
         assert declared.providers == {}
+        assert not any(path.endswith("config.json") and "opencode.json" not in path
+                       for path in oc._user_config_paths())
 
-    def test_the_hermetic_rebuild_hides_the_users_own_provider(self, monkeypatch):
-        """The capture carries a global `userstub` the redirect must hide."""
-        declared, _ = self._read(monkeypatch, _stdout("hermetic_config_content"))
-        assert set(declared.providers) == {"stub"}
+    @pytest.mark.parametrize("earlier,later,expected", [
+        ({"settings": {"apiKey": "k"}}, {"settings": {"timeout": 1}}, (False, True)),
+        ({"settings": {"apiKey": "k"}}, {"settings": {"apiKey": "  "}}, (False, False)),
+        ({"settings": {"apiKey": ""}}, {"settings": {"apiKey": "k"}}, (False, True)),
+        ({"package": "x"}, {"settings": {"apiKey": 7}}, (True, False)),
+        ({"settings": {"baseURL": "http://x"}}, {}, (True, False)),
+    ])
+    def test_a_later_layer_overrides_the_key_it_names(self, earlier, later, expected):
+        """Custom in any layer is custom; the last layer that has a key decides."""
+        declared = oc._reduce_config_layers(layers(
+            {"providers": {"p": earlier}}, {"providers": {"p": later}}))
+        assert declared.providers["p"] == oc.ProviderDecl(*expected)
 
-    def test_the_permission_block_is_ignored_by_the_provider_verdict(self, monkeypatch):
-        """§9 item 4: T4.1's block rides the content; only `provider` is read."""
-        declared, _ = self._read(monkeypatch, _stdout("hermetic_pure_config_content"))
-        assert "permission" in json.loads(_stdout("hermetic_pure_config_content"))["agent"]["plan"]
-        assert declared.providers == {"stub": oc.ProviderDecl(True, False)}
-
-    def test_the_reduction_carries_no_key(self, monkeypatch):
-        for case in DEBUG_CONFIG["cases"]:
-            declared, _ = self._read(monkeypatch, _stdout(case))
-            assert "sk-canary" not in repr(declared), case
+    @pytest.mark.parametrize("document", [
+        {"providers": ["x"]}, {"providers": {"p": "x"}}, {"providers": None},
+        {"permissions": "deny"}, {"permissions": [7, {"action": 1}]}, {"agents": ["plan"]},
+        {"agents": {"plan": 7}},
+    ])
+    def test_a_malformed_part_is_nothing_declared(self, document):
+        declared = oc._reduce_config_layers(layers(document))
+        assert declared.providers == {}
+        assert not any(declared.external_directory.values())
 
     @pytest.mark.parametrize(
         "stdout, code",
         [
             ("{not json sk-canary-not-a-key-9", 0),
-            ("[1, 2]", 0),
+            ('{"providers": {}}', 0),
+            ("null", 0),
             ("", 0),
+            ("[" * 100000, 0),
             (_stdout("custom_inline_key"), 1),
         ],
-        ids=["non-json", "not-an-object", "empty", "non-zero-exit"],
+        ids=["non-json", "not-a-list", "null", "empty", "too-deep", "non-zero-exit"],
     )
     def test_a_bad_run_is_none(self, monkeypatch, stdout, code):
         declared, _ = self._read(monkeypatch, stdout, code)
         assert declared is None
 
-    def test_a_spawn_failure_is_none(self, monkeypatch):
-        declared, _ = self._read(monkeypatch, None)
-        assert declared is None
-
-    def test_a_raising_spawn_is_none(self, monkeypatch):
-        def boom(*args):
-            raise ValueError("sk-canary-not-a-key-1")
-
-        monkeypatch.setattr(oc, "_spawn_debug_config", boom)
-        assert oc._read_declared_providers(None, None, False) is None
-
     def test_a_tripwire_assertion_is_not_swallowed(self, monkeypatch):
         """The except is narrow: a test's `AssertionError` tripwire surfaces
         instead of reading as a failed read (which would pass the test)."""
         def tripwire(*args):
-            raise AssertionError("opencode debug config was spawned")
+            raise AssertionError("opencode was spawned for its config")
 
-        monkeypatch.setattr(oc, "_spawn_debug_config", tripwire)
+        monkeypatch.setattr(oc, "_spawn_config_read", tripwire)
         with pytest.raises(AssertionError):
-            oc._read_declared_providers(None, None, False)
+            oc._read_config(None, None)
 
-    def test_a_non_mapping_provider_value_is_unknown(self, monkeypatch):
-        declared, _ = self._read(monkeypatch, json.dumps({"provider": ["x"]}))
-        assert declared is not None and declared.providers is None
-
-    def test_pure_and_the_argv(self, monkeypatch):
-        fake = _DebugConfig("{}")
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
-        oc._read_declared_providers({"A": "1"}, "/repo", True)
-        oc._read_declared_providers(None, None, False)
-        assert fake.calls[0]["argv"] == ["opencode", "--pure", "debug", "config"]
+    def test_the_argv_env_and_cwd(self, monkeypatch):
+        fake = _ConfigRead("[]")
+        monkeypatch.setattr(oc, "_spawn_config_read", fake)
+        assert oc._read_config({"A": "1"}, "/repo") == oc.DeclaredConfig(
+            {}, {name: () for name in oc.EXTERNAL_DIR_LAYERS})
+        assert fake.calls[0]["argv"] == CONFIG_LAYERS["argv"] == [
+            "opencode", "api", "--standalone", "GET", "/api/config"]
         assert fake.calls[0]["env"] == {"A": "1"} and fake.calls[0]["cwd"] == "/repo"
-        assert fake.calls[1]["argv"] == ["opencode", "debug", "config"]
 
     def test_the_timeout_is_the_ceiling_or_what_is_left(self, monkeypatch):
-        fake = _DebugConfig("{}")
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
-        oc._read_declared_providers(None, None, False)
-        oc._read_declared_providers(None, None, False, timeout=2.5)
-        oc._read_declared_providers(None, None, False, timeout=99)
+        fake = _ConfigRead("[]")
+        monkeypatch.setattr(oc, "_spawn_config_read", fake)
+        for timeout in (None, 2.5, 99):
+            oc._read_config(None, None, timeout=timeout)
         assert [c["timeout"] for c in fake.calls] == [30.0, 2.5, 30.0]
-
-    @pytest.mark.parametrize("timeout", [0, -1])
-    def test_an_exhausted_timeout_spawns_nothing(self, monkeypatch, timeout):
-        fake = _DebugConfig("{}")
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
-        assert oc._read_declared_providers(None, None, False, timeout=timeout) is None
-        assert fake.calls == []
-
-    def test_a_real_expiry_is_none(self, monkeypatch):
-        def expired(argv, **kwargs):
-            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
-
-        monkeypatch.setattr(oc.subprocess, "run", expired)
-        assert oc._read_declared_providers(None, None, False, timeout=0.1) is None
+        for timeout in (0, -1):
+            assert oc._read_config(None, None, timeout=timeout) is None
+        assert len(fake.calls) == 3, "an exhausted budget spawns nothing"
 
 
-def _layers(permission=None, agents=None) -> Dict[str, oc.ExternalDirLayer]:
-    document: Dict[str, Any] = {}
-    if permission is not None:
-        document["permission"] = permission
-    if agents is not None:
-        document["agent"] = agents
-    return oc._reduce_debug_config(json.dumps(document)).external_directory
+@pytest.mark.config_read
+class TestNoCredentialLeaves:
+    """The route's stdout is held in memory only. A canary printed by the child
+    must appear in no return value, repr, log, output or exception, however the
+    read ends."""
+
+    TEXT = _stdout("custom_inline_key")
+
+    @staticmethod
+    def _child(outcome):
+        def run(argv, **kwargs):
+            assert kwargs["stdin"] is subprocess.DEVNULL and kwargs["capture_output"]
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+        return run
+
+    @pytest.mark.parametrize("outcome,readable", [
+        (_completed(TEXT), True),
+        (_completed(TEXT[:-20]), False),
+        (_completed('{"x": ' + TEXT + "}"), False),
+        (subprocess.CompletedProcess(["opencode"], 1, TEXT, TEXT), False),
+        (subprocess.TimeoutExpired(["opencode"], 30, output=TEXT, stderr=TEXT), False),
+        (subprocess.CalledProcessError(1, ["opencode"], TEXT, TEXT), False),
+        (OSError(TEXT), False),
+        (ValueError(TEXT), False),
+    ], ids=["success", "cut", "wrong-shape", "non-zero-exit", "timeout", "process-error",
+            "os-error", "value-error"])
+    def test_on_every_ending(
+        self, provider, user_xdg, tmp_path, monkeypatch, caplog, capfd, outcome, readable
+    ):
+        assert CANARY in self.TEXT
+        monkeypatch.setattr(oc.subprocess, "run", self._child(outcome))
+        caplog.set_level(logging.DEBUG)
+        monkeypatch.setenv("OPENCODE_CONFIG", str(user_xdg / "explicit.json"))
+        seen: List[Any] = [
+            oc._read_config(None, None),
+            oc.read_user_declared_config(cwd=str(tmp_path)),
+            provider.config_declared_providers(cwd=str(tmp_path)),
+            provider.config_credential_source("stub/m", profile=PROFILE_AGENT_WRITE),
+            provider.describe_unresolvable_model("stub/m", profile=PROFILE_AGENT_READONLY),
+        ]
+        with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "stub/m") as refusal:
+            seen.append(refusal)
+        with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, "stub/m"):
+            seen.append(provider.resolve_env("stub/m", PROFILE_AGENT_WRITE))
+        seen.append(oc._USER_CONFIG_MEMO)
+        seen.append(capfd.readouterr())
+        assert (seen[0] is not None) is readable
+        assert (seen[3] == pbase.CONFIG_AUTH_DECLARED) is readable
+        assert CANARY not in repr(seen) + caplog.text
+
+    def test_the_captures_hold_canaries_only(self):
+        """And the reduction of each holds none."""
+        def keys(node):
+            if isinstance(node, dict):
+                yield from ([node["apiKey"]] if "apiKey" in node else [])
+            for child in node.values() if isinstance(node, dict) else (
+                    node if isinstance(node, list) else ()):
+                yield from keys(child)
+
+        for name, run in CONFIG_LAYERS["cases"].items():
+            assert all(key == "" or key.startswith("sk-canary-not-a-key-")
+                       for key in keys(run["layers"])), name
+            assert CANARY not in repr(oc._reduce_config_layers(json.dumps(run["layers"]))), name
+        for path in oc_pin.CAPTURE.glob("*.json"):
+            assert set(keys(json.loads(path.read_text("utf-8")))) <= {"REDACTED"}, path.name
 
 
 class TestExternalDirectoryRules:
     """T8.2's second half: the user's rules per layer, for T4.7 to merge."""
 
-    LAYERS = {
-        "top": lambda perm: _layers(permission=perm)["top"],
-        "plan": lambda perm: _layers(agents={"plan": {"permission": perm}})["plan"],
-        "build": lambda perm: _layers(agents={"build": {"permission": perm}})["build"],
-    }
-
-    @pytest.fixture(params=["top", "plan", "build"])
-    def layer(self, request):
-        return self.LAYERS[request.param]
-
-    def test_absent(self):
-        for name in oc.EXTERNAL_DIR_LAYERS:
-            assert _layers()[name] == oc.ExternalDirLayer((), False)
-        assert _layers(agents={"plan": {}})["plan"] == oc.ExternalDirLayer((), False)
-
-    def test_no_external_directory_key(self, layer):
-        assert layer({"read": {"*": "allow"}}) == oc.ExternalDirLayer((), False)
-
-    def test_a_whole_permission_string(self, layer):
-        assert layer("allow") == oc.ExternalDirLayer((("*", "allow"),), False)
-
-    @pytest.mark.parametrize("action", ["ask", "allow", "deny"])
-    def test_an_external_directory_string(self, layer, action):
-        assert layer({"external_directory": action}) == oc.ExternalDirLayer(
-            (("*", action),), False
-        )
-
-    def test_an_ordered_map_keeps_its_order(self, layer):
-        rules = {"/zz/*": "allow", "*": "ask", "/aa/*": "deny", "!x/*": "allow"}
-        assert layer({"external_directory": rules}).rules == tuple(rules.items())
-
-    @pytest.mark.parametrize(
-        "value",
-        ["sometimes", 3, ["/a/*"], {"/a/*": 1}, {"/a/*": "maybe"}, None],
-        ids=["unknown-string", "number", "list", "non-string-value", "unknown-value", "null"],
-    )
-    def test_any_other_shape_drops_the_whole_layer(self, layer, value):
-        assert layer({"external_directory": value}) == oc.ExternalDirLayer((), True)
-
-    def test_an_unknown_whole_permission_string_is_malformed(self, layer):
-        assert layer("sometimes") == oc.ExternalDirLayer((), True)
-
-    def test_a_permission_level_catch_all_is_not_returned(self, layer):
-        got = layer({"external_directory": "ask", "*": "allow"})
-        assert got == oc.ExternalDirLayer((("*", "ask"),), False)
-
     def test_the_captured_user_rules(self):
-        declared = oc._reduce_debug_config(_stdout("user_external_directory_rules"))
-        layers = declared.external_directory
-        assert layers["top"].rules == (
-            ("/zz/*", "allow"), ("/shared/*", "allow"),
-            ("/shared/private/*", "deny"), ("*", "ask"),
-        )
-        assert layers["plan"].rules == (("/aa/*", "ask"),)
-        assert layers["build"].rules == (("*", "deny"),)
+        """Both spellings; a wildcard action that covers `external_directory` is
+        kept, because dropping it would revive an allow it overrides."""
+        v1 = oc._reduce_config_layers(_stdout("rules_v1")).external_directory
+        assert v1 == {
+            "top": (("/zz/*", "allow"), ("*", "ask"), ("/shared/*", "allow"),
+                    ("/shared/private/*", "deny")),
+            "plan": (("/aa/*", "ask"),),
+            "build": (("*", "deny"),),
+        }
+        v2 = oc._reduce_config_layers(_stdout("rules_v2")).external_directory
+        assert v2 == {
+            "top": (("/zz/*", "allow"), ("*", "deny"), ("/shared/*", "allow")),
+            "plan": (("/aa/*", "ask"),),
+            "build": (),
+        }
 
-    def test_a_reader_failure_is_none_not_empty_rules(self, monkeypatch):
-        monkeypatch.setattr(oc, "_spawn_debug_config", _DebugConfig(None))
-        assert oc._read_declared_providers(None, None, False) is None
+    def test_layers_are_appended_in_precedence_order(self):
+        declared = oc._reduce_config_layers(_stdout("rules_two_layers"))
+        assert declared.external_directory["top"] == (("*", "deny"), ("/proj/*", "allow"))
+
+    @pytest.mark.parametrize("action,kept", [
+        ("external_directory", True), ("*", True), ("external_*", True), ("?xternal_directory", True),
+        ("external", False), ("edit", False), ("[e]xternal_directory", False), (7, False),
+    ])
+    def test_which_actions_cover_it(self, action, kept):
+        """opencode's wildcards are `*` and `?`; a bracket is a character."""
+        rules = oc._external_rules([{"action": action, "resource": "/a/*", "effect": "allow"}])
+        assert rules == ([("/a/*", "allow")] if kept else [])
 
 
 # --------------------------------------------------------------------------- #
@@ -408,14 +376,13 @@ class TestConfigCredentialSource:
     @pytest.mark.parametrize(
         "case, model, expected",
         [
-            ("custom_inline_key", "stub/stub-model", "declared"),
-            ("custom_keyless", "keyless/m1", "declared"),
-            ("custom_envkey_unset", "envkey/m2", "declared"),
-            ("custom_envkey_set", "envkey/m2", "declared"),
+            ("custom_inline_key", "stub/m", "declared"),
+            ("custom_native", "native/m:high", "declared"),
+            ("custom_keyless", "keyless/m", "declared"),
+            ("custom_envkey_unset", "envkey/m", "declared"),
+            ("custom_envkey_set", "envkey/m", "declared"),
             ("builtin_override_keyed", "openrouter/x/y", "declared"),
             ("builtin_override_keyless", "openrouter/x/y", "unknown"),
-            # T8.3 on the pin: all four print `"apiKey": "***"`, so only the
-            # reference the config file carries can tell them apart.
             ("builtin_override_envkey_unset", "openrouter/x/y", "unknown"),
             ("builtin_override_envkey_set", "openrouter/x/y", "declared"),
             ("builtin_override_empty_key", "openrouter/x/y", "unknown"),
@@ -427,28 +394,13 @@ class TestConfigCredentialSource:
     def test_the_verdict_table_on_a_write_slot(
         self, provider, user_xdg, tmp_path, monkeypatch, case, model, expected
     ):
-        """`agent-write` keeps the user's config, so its resolved config decides:
-        each row replays the capture's stdout over the files it came from."""
-        _replay_files(case, user_xdg, monkeypatch)
-        run = DEBUG_CONFIG["cases"][case]
-        monkeypatch.setattr(oc, "_spawn_debug_config", _DebugConfig(run["stdout"], run["exit"]))
+        """`agent-write` keeps the user's config, so its resolved config decides."""
+        monkeypatch.setattr(oc, "_spawn_config_read", _ConfigRead(_stdout(case)))
         assert provider.config_credential_source(
             model, profile=PROFILE_AGENT_WRITE, cwd=str(tmp_path)
         ) == expected
 
-    def test_the_printed_mask_alone_never_clears_a_builtin(
-        self, provider, user_xdg, tmp_path, monkeypatch
-    ):
-        """`"***"` with no config source behind it (a layer this read cannot
-        see, such as a remote org config) is not evidence of a key."""
-        monkeypatch.setattr(
-            oc, "_spawn_debug_config", _DebugConfig(_stdout("builtin_override_keyed"))
-        )
-        assert provider.config_credential_source(
-            "openrouter/x/y", profile=PROFILE_AGENT_WRITE, cwd=str(tmp_path)
-        ) == "unknown"
-
-    def test_the_read_happens_inside_the_hermetic_slot_with_pure(
+    def test_the_read_happens_inside_the_hermetic_slot(
         self, provider, user_xdg, tmp_path, monkeypatch
     ):
         _use_config(tmp_path, monkeypatch, (
@@ -456,8 +408,8 @@ class TestConfigCredentialSource:
             "        npm: '@ai-sdk/openai-compatible'\n"
             "        options: {baseURL: 'http://127.0.0.1:9/v1'}\n"
         ))
-        fake = _DebugConfig(None, dispatch=_stdout("hermetic_pure_config_content"))
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
+        fake = _ConfigRead(None, dispatch=_stdout("hermetic_config_content"))
+        monkeypatch.setattr(oc, "_spawn_config_read", fake)
         built: List[Any] = []
 
         def builder():
@@ -465,13 +417,13 @@ class TestConfigCredentialSource:
             return {"PATH": "/usr/bin", "XDG_CONFIG_HOME": "slot"}
 
         verdict = provider.config_credential_source(
-            "stub/stub-model", profile=PROFILE_AGENT_READONLY, cwd="/repo",
+            "stub/m", profile=PROFILE_AGENT_READONLY, cwd="/repo",
             env_builder=builder,
         )
         assert verdict == "declared"
         call = fake.calls[-1]
         assert call["active"] is not None and built[0] is not None
-        assert call["argv"] == ["opencode", "--pure", "debug", "config"]
+        assert call["argv"] == list(oc.CONFIG_READ_ARGV)
         assert call["cwd"] == "/repo"
         assert call["env"] == {"PATH": "/usr/bin", "XDG_CONFIG_HOME": "slot"}
         # The slot is left behind: no context, no directory.
@@ -481,208 +433,31 @@ class TestConfigCredentialSource:
         """A user-config-only custom prefix is refused by the slot → unknown."""
         # A commented jsonc the file read cannot answer, so the reader is asked.
         (user_xdg / "opencode" / "opencode.jsonc").write_text(
-            "// served by debug config\n{}\n", encoding="utf-8"
+            "// opencode parses this\n{}\n", encoding="utf-8"
         )
-        fake = _DebugConfig(_stdout("custom_inline_key"))
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
+        fake = _ConfigRead(_stdout("custom_inline_key"))
+        monkeypatch.setattr(oc, "_spawn_config_read", fake)
         assert provider.config_credential_source(
-            "stub/stub-model", profile=PROFILE_AGENT_READONLY
+            "stub/m", profile=PROFILE_AGENT_READONLY
         ) == "unknown"
         # The only read was the user-config one (no env): no dispatch read ran.
         assert all(call["env"] is None for call in fake.calls)
 
     def test_a_raising_builder_reads_unknown(self, provider, user_xdg, monkeypatch):
-        monkeypatch.setattr(oc, "_spawn_debug_config", _DebugConfig(_stdout("custom_inline_key")))
+        monkeypatch.setattr(oc, "_spawn_config_read", _ConfigRead(_stdout("custom_inline_key")))
 
         def boom():
             raise RuntimeError("no env")
 
         assert provider.config_credential_source(
-            "stub/stub-model", profile=PROFILE_AGENT_WRITE, env_builder=boom
+            "stub/m", profile=PROFILE_AGENT_WRITE, env_builder=boom
         ) == "unknown"
 
     def test_a_bare_token_is_unknown_and_reads_nothing(self, provider, monkeypatch):
-        fake = _DebugConfig(_stdout("custom_inline_key"))
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
+        fake = _ConfigRead(_stdout("custom_inline_key"))
+        monkeypatch.setattr(oc, "_spawn_config_read", fake)
         assert provider.config_credential_source("stub", profile=PROFILE_AGENT_WRITE) == "unknown"
         assert fake.calls == []
-
-
-class TestTheKeyReference:
-    """T8.3: where a masked `apiKey` comes from, and whether the child resolves it.
-
-    The layer order is the one MEASURED on the pin (2026-10-02, the real binary
-    from a scratch HOME, each layer setting its own `options.timeout` and the
-    printed winner removed until none was left). Every value is fake."""
-
-    #: Highest precedence first, as measured: a git worktree at `outer/repo`,
-    #: `cwd` at `outer/repo/sub`.
-    MEASURED = (
-        "managed", "CONTENT", "CDIR", "D_home", "D_root", "D_sub_jsonc", "D_sub",
-        "P_sub_jsonc", "P_sub_json", "P_root_jsonc", "P_root_json", "OC",
-        "G_jsonc", "G_json", "G_config",
-    )
-
-    def _tree(self, root: Path, git: bool = True):
-        home = root / "home"
-        repo = root / "outer" / "repo"
-        sub = repo / "sub"
-        sub.mkdir(parents=True)
-        (home / ".config" / "opencode").mkdir(parents=True)
-        if git:
-            (repo / ".git").mkdir()
-        paths = {
-            "G_config": home / ".config" / "opencode" / "config.json",
-            "G_json": home / ".config" / "opencode" / "opencode.json",
-            "G_jsonc": home / ".config" / "opencode" / "opencode.jsonc",
-            "OC": root / "explicit.json",
-            "outer_json": root / "outer" / "opencode.json",
-            "P_root_json": repo / "opencode.json",
-            "P_root_jsonc": repo / "opencode.jsonc",
-            "P_sub_json": sub / "opencode.json",
-            "P_sub_jsonc": sub / "opencode.jsonc",
-            "D_root": repo / ".opencode" / "opencode.json",
-            "D_sub": sub / ".opencode" / "opencode.json",
-            "D_sub_jsonc": sub / ".opencode" / "opencode.jsonc",
-            "D_home": home / ".opencode" / "opencode.json",
-            "CDIR": root / "cdir" / "opencode.json",
-            "managed": root / "managed" / "opencode.json",
-        }
-        env = {
-            "HOME": str(home), "PATH": "/usr/bin:/bin",
-            "OPENCODE_CONFIG": str(paths["OC"]),
-            "OPENCODE_CONFIG_DIR": str(paths["CDIR"].parent),
-            "OPENCODE_TEST_MANAGED_CONFIG_DIR": str(paths["managed"].parent),
-        }
-        return paths, env, str(sub)
-
-    @staticmethod
-    def _doc(key: str) -> str:
-        return json.dumps({"provider": {"openrouter": {"options": {"apiKey": key}}}})
-
-    def _ranking(self, paths, env, cwd, layers):
-        """Remove the winner until no layer is left: the order, highest first."""
-        for name in layers:
-            if name == "CONTENT":
-                env["OPENCODE_CONFIG_CONTENT"] = self._doc("key-CONTENT")
-            else:
-                paths[name].parent.mkdir(parents=True, exist_ok=True)
-                paths[name].write_text(self._doc(f"key-{name}"), encoding="utf-8")
-        ranking = []
-        while True:
-            found = oc._api_key_reference("openrouter", env, cwd)
-            if found is None:
-                return ranking
-            winner = found[0][len("key-"):]
-            ranking.append(winner)
-            if winner == "CONTENT":
-                del env["OPENCODE_CONFIG_CONTENT"]
-            else:
-                paths[winner].unlink()
-
-    def test_the_measured_precedence_in_a_git_worktree(self, tmp_path):
-        paths, env, cwd = self._tree(tmp_path)
-        layers = [*self.MEASURED, "outer_json"]
-        # Outside the worktree the project walk stops: `outer_json` never loads.
-        assert self._ranking(paths, env, cwd, layers) == list(self.MEASURED)
-
-    def test_without_git_the_project_walk_reaches_the_root(self, tmp_path):
-        paths, env, cwd = self._tree(tmp_path, git=False)
-        expected = list(self.MEASURED)
-        expected.insert(expected.index("OC"), "outer_json")
-        assert self._ranking(paths, env, cwd, [*self.MEASURED, "outer_json"]) == expected
-
-    def test_the_home_layer_follows_opencode_test_home(self, tmp_path):
-        """opencode's home is `OPENCODE_TEST_HOME` when set, else `HOME` (the
-        bundle's `Global.Path.home`): a hermetic slot points it at its empty
-        config home, so the user's `~/.opencode/` is not a layer there."""
-        paths, env, cwd = self._tree(tmp_path)
-        empty = tmp_path / "slot"
-        empty.mkdir()
-        env["OPENCODE_TEST_HOME"] = str(empty)
-        assert self._ranking(paths, env, cwd, ["D_home", "G_json"]) == ["G_json"]
-
-    @pytest.mark.parametrize("value", ["1", "true", "TRUE"])
-    def test_disabling_the_project_layer_keeps_home_and_config_dir(self, tmp_path, value):
-        paths, env, cwd = self._tree(tmp_path)
-        env["OPENCODE_DISABLE_PROJECT_CONFIG"] = value
-        assert self._ranking(paths, env, cwd, list(self.MEASURED)) == [
-            "managed", "CONTENT", "CDIR", "D_home", "OC", "G_jsonc", "G_json", "G_config",
-        ]
-
-    @pytest.mark.parametrize("value", ["yes", "0"])
-    def test_only_1_or_true_disables_it(self, tmp_path, value):
-        """opencode's flag reader: `"true"` or `"1"`, case-folded, nothing else."""
-        paths, env, cwd = self._tree(tmp_path)
-        env["OPENCODE_DISABLE_PROJECT_CONFIG"] = value
-        assert self._ranking(paths, env, cwd, ["P_sub_json"]) == ["P_sub_json"]
-
-    def test_a_later_layer_without_a_key_keeps_the_earlier_one(self, tmp_path):
-        """A deep merge, measured: the content's own `timeout` does not drop
-        the global `baseURL`, so a block without `apiKey` hides nothing."""
-        paths, env, cwd = self._tree(tmp_path)
-        paths["G_json"].write_text(self._doc("{env:FAKE_KEY}"), encoding="utf-8")
-        env["OPENCODE_CONFIG_CONTENT"] = json.dumps(
-            {"provider": {"openrouter": {"options": {"timeout": 5}}}}
-        )
-        assert oc._api_key_reference("openrouter", env, cwd) == (
-            "{env:FAKE_KEY}", str(paths["G_json"].parent)
-        )
-
-    def test_jsonc_comments_and_trailing_commas_are_read(self, tmp_path):
-        paths, env, cwd = self._tree(tmp_path)
-        paths["G_jsonc"].write_text(
-            '{\n  // "provider": {"openrouter": {"options": {"apiKey": "{file:/nope}"}}},\n'
-            '  "provider": {"openrouter": {"options": {"apiKey": "{env:FAKE_KEY}",},},},\n}\n',
-            encoding="utf-8",
-        )
-        assert oc._api_key_reference("openrouter", env, cwd)[0] == "{env:FAKE_KEY}"
-
-    def test_an_unreadable_layer_above_the_winner_is_inconclusive(self, tmp_path):
-        paths, env, cwd = self._tree(tmp_path)
-        paths["G_json"].write_text(self._doc("fake-literal"), encoding="utf-8")
-        paths["P_sub_json"].write_text("{ not json", encoding="utf-8")
-        assert oc._api_key_reference("openrouter", env, cwd) is None
-
-    def test_nothing_declared_is_none(self, tmp_path):
-        paths, env, cwd = self._tree(tmp_path)
-        assert oc._api_key_reference("openrouter", env, cwd) is None
-
-    @pytest.mark.parametrize(
-        "raw, env, expected",
-        [
-            ("fake-literal", {}, True),
-            ("", {}, False),
-            ("   ", {}, False),
-            ("{env:FAKE_KEY}", {"FAKE_KEY": "fake-value"}, True),
-            ("{env:FAKE_KEY}", {}, False),
-            ("{env:FAKE_KEY}", {"FAKE_KEY": ""}, False),
-            ("{env:A}{env:B}", {"B": "fake-value"}, True),
-        ],
-        ids=["literal", "empty", "blank", "env-set", "env-unset", "env-empty", "env-pair"],
-    )
-    def test_the_reference_resolves_in_the_env_it_is_given(self, tmp_path, raw, env, expected):
-        assert oc._api_key_resolves(raw, str(tmp_path), env) is expected
-
-    def test_a_file_reference_is_stat_ed_relative_to_its_layer(self, tmp_path):
-        (tmp_path / "home").mkdir()
-        (tmp_path / "fake.key").write_text("fake-value\n", encoding="utf-8")
-        (tmp_path / "empty.key").write_text("", encoding="utf-8")
-        (tmp_path / "a-dir").mkdir()
-        (tmp_path / "home" / "fake.key").write_text("fake-value", encoding="utf-8")
-        env = {"HOME": str(tmp_path / "home")}
-        base = str(tmp_path)
-        assert oc._api_key_resolves("{file:fake.key}", base, env)
-        assert oc._api_key_resolves(f"{{file:{tmp_path / 'fake.key'}}}", "/elsewhere", env)
-        assert oc._api_key_resolves("{file:~/fake.key}", "/elsewhere", env)
-        assert not oc._api_key_resolves("{file:empty.key}", base, env)
-        assert not oc._api_key_resolves("{file:missing.key}", base, env)
-        assert not oc._api_key_resolves("{file:a-dir}", base, env)
-
-    def test_the_content_layer_resolves_a_relative_file_against_cwd(self, tmp_path):
-        paths, env, cwd = self._tree(tmp_path)
-        env["OPENCODE_CONFIG_CONTENT"] = self._doc("{file:fake.key}")
-        assert oc._api_key_reference("openrouter", env, cwd) == ("{file:fake.key}", cwd)
 
 
 class TestTheStructuralLeg:
@@ -703,22 +478,16 @@ class TestTheStructuralLeg:
     def test_a_provider_only_in_home_opencode_is_refused_not_lost(
         self, provider, user_xdg, monkeypatch
     ):
-        """A hermetic slot no longer loads `~/.opencode/`, so a provider the
-        user defines only there is unreconstructible like any other user-only
-        provider: the file read cannot see that layer, so `debug config` is
-        asked, and the slot is refused instead of resolving nothing."""
-        home_layer = Path(os.environ["HOME"]) / ".opencode"
-        home_layer.mkdir(parents=True)
-        block = {"npm": "@ai-sdk/openai-compatible",
-                 "options": {"baseURL": "http://127.0.0.1:9/v1"}, "models": {"m": {}}}
-        (home_layer / "opencode.json").write_text(
-            json.dumps({"provider": {"home-only": block}}), encoding="utf-8"
-        )
-        resolved = json.dumps({"provider": {"home-only": block}})
-        monkeypatch.setattr(oc, "_spawn_debug_config", _DebugConfig(resolved))
-        text = provider.describe_unresolvable_model(
-            "home-only/m", profile=PROFILE_AGENT_READONLY
-        )
+        """A project below HOME walks up to `~/.opencode/`, which a hermetic slot
+        does not load: the file read cannot answer for that layer, so opencode
+        is asked, and the slot is refused instead of resolving nothing."""
+        home = Path(os.environ["HOME"])
+        (home / ".opencode").mkdir(parents=True)
+        (home / ".opencode" / "opencode.json").write_text("{}", encoding="utf-8")
+        (home / "ws").mkdir()
+        monkeypatch.chdir(home / "ws")
+        monkeypatch.setattr(oc, "_spawn_config_read", _ConfigRead(_stdout("home_opencode_layer")))
+        text = provider.describe_unresolvable_model("stub/m", profile=PROFILE_AGENT_READONLY)
         assert text and "config_providers" in text
 
     def test_describe_unresolvable_model_answers_with_profile(self, provider, user_only):
@@ -790,14 +559,14 @@ class TestDetectAuthConfigLeg:
     def test_a_declared_custom_provider_records_config(self, user_xdg, monkeypatch):
         probe = _Probe(lambda env: _auth_run("config_provider_only"))
         monkeypatch.setattr(runner_preflight, "_run_probe", probe)
-        monkeypatch.setattr(oc, "_spawn_debug_config", _DebugConfig(_stdout("custom_inline_key")))
-        assert _detect("stub/stub-model") == "config"
+        monkeypatch.setattr(oc, "_spawn_config_read", _ConfigRead(_stdout("custom_inline_key")))
+        assert _detect("stub/m") == "config"
         assert any(key.endswith("|stub|plain") for key in executor._AUTH_CACHE)
 
     def test_a_keyless_builtin_override_is_still_refused(self, user_xdg, monkeypatch):
         monkeypatch.setattr(runner_preflight, "_run_probe", _Probe(lambda env: _auth_run("empty")))
         monkeypatch.setattr(
-            oc, "_spawn_debug_config", _DebugConfig(_stdout("builtin_override_keyless"))
+            oc, "_spawn_config_read", _ConfigRead(_stdout("builtin_override_keyless"))
         )
         with pytest.raises(executor.RunnerRejected) as excinfo:
             _detect("openrouter/x/y")
@@ -807,8 +576,8 @@ class TestDetectAuthConfigLeg:
     def test_the_lazy_path_never_reads_config_on_a_login(self, user_xdg, monkeypatch):
         probe = _Probe(lambda env: _auth_run("stored"))
         monkeypatch.setattr(runner_preflight, "_run_probe", probe)
-        fake = _DebugConfig(_stdout("custom_inline_key"))
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
+        fake = _ConfigRead(_stdout("custom_inline_key"))
+        monkeypatch.setattr(oc, "_spawn_config_read", fake)
         assert _detect("openrouter/x/y") == "ok"
         assert fake.calls == [] and len(probe.calls) == 1
 
@@ -909,25 +678,19 @@ class TestTheProbeRunsUnderTheDispatchEnv:
         assert excinfo.value.reason_code == "not_authenticated"
         assert probe.calls[0]["active"] is None
 
-    def _env_keyed_reader(self, user_xdg, monkeypatch):
-        """`debug config` on the pin for `{env:MY_TEST_KEY}`, answered per env.
-
-        Both captures print `"apiKey": "***"` — the pin masks a set and an
-        unset reference alike — so nothing in the stdout carries the verdict.
-        The capture's own `opencode.json` is laid down, and the auth leg
-        resolves its reference in the env the child gets."""
-        _replay_files("builtin_override_envkey_unset", user_xdg, monkeypatch)
-        unset = _stdout("builtin_override_envkey_unset")
-        keyed = _stdout("builtin_override_envkey_set")
-        assert unset == keyed
+    def _env_keyed_reader(self, monkeypatch):
+        """A built-in override with an `{env:MY_TEST_KEY}` key, answered the way
+        the two captures do: opencode substitutes it in the env the read gets."""
         seen: List[Optional[Dict[str, str]]] = []
 
         def spawn(argv, env, cwd, timeout):
             seen.append(env)
             source = os.environ if env is None else env
-            return _completed(keyed if "MY_TEST_KEY" in source else unset)
+            return _completed(_stdout(
+                "builtin_override_envkey_set" if "MY_TEST_KEY" in source
+                else "builtin_override_envkey_unset"))
 
-        monkeypatch.setattr(oc, "_spawn_debug_config", spawn)
+        monkeypatch.setattr(oc, "_spawn_config_read", spawn)
         return seen
 
     @pytest.mark.parametrize("dropped_by", ["env_allowlist", "host_guard"])
@@ -935,14 +698,13 @@ class TestTheProbeRunsUnderTheDispatchEnv:
         self, user_xdg, tmp_path, monkeypatch, dropped_by
     ):
         """T8.3: `{env:VAR}` with VAR set here but removed from the child's env
-        does not resolve in the child, so the refusal stands — on the pinned
-        build, whose `debug config` prints the key as `"***"` either way."""
+        does not resolve in the child, so the refusal stands."""
         monkeypatch.setenv("MY_TEST_KEY", "sk-canary-not-a-key-3")
         if dropped_by == "env_allowlist":
             _use_config(tmp_path, monkeypatch, "env_allowlist: on\n")
         else:
             monkeypatch.setattr(dispatch_spawn, "_host_env_guards", lambda: (["MY_TEST_KEY"], []))
-        seen = self._env_keyed_reader(user_xdg, monkeypatch)
+        seen = self._env_keyed_reader(monkeypatch)
         monkeypatch.setattr(runner_preflight, "_run_probe", _Probe(lambda env: _auth_run("empty")))
         with pytest.raises(executor.RunnerRejected) as excinfo:
             _detect("openrouter/x/y", cwd=str(tmp_path))
@@ -955,7 +717,7 @@ class TestTheProbeRunsUnderTheDispatchEnv:
         self, user_xdg, tmp_path, monkeypatch
     ):
         monkeypatch.setenv("MY_TEST_KEY", "sk-canary-not-a-key-3")
-        self._env_keyed_reader(user_xdg, monkeypatch)
+        self._env_keyed_reader(monkeypatch)
         monkeypatch.setattr(runner_preflight, "_run_probe", _Probe(lambda env: _auth_run("empty")))
         assert _detect("openrouter/x/y", cwd=str(tmp_path)) == "config"
 
@@ -964,54 +726,46 @@ class TestTheProbeRunsUnderTheDispatchEnv:
         nowhere used to pass as `config` and fail at dispatch (offline, ~65 s of
         retries graded `connection_error`, retried by the ladder)."""
         monkeypatch.delenv("MY_TEST_KEY", raising=False)
-        self._env_keyed_reader(user_xdg, monkeypatch)
+        self._env_keyed_reader(monkeypatch)
         monkeypatch.setattr(runner_preflight, "_run_probe", _Probe(lambda env: _auth_run("empty")))
         with pytest.raises(executor.RunnerRejected) as excinfo:
             _detect("openrouter/x/y", cwd=str(tmp_path))
         assert excinfo.value.reason_code == "not_authenticated"
 
-    def test_a_hermetic_slot_never_sees_the_users_home_opencode_key(
+    def test_a_hermetic_slot_does_not_count_the_users_own_key(
         self, user_xdg, tmp_path, monkeypatch
     ):
-        """The user's `~/.opencode/opencode.json` declares a key: a hermetic
-        slot does not load that layer, so the key is not evidence there — while
-        on a non-hermetic write slot it is the user's config in force."""
-        home_layer = Path(os.environ["HOME"]) / ".opencode"
-        home_layer.mkdir(parents=True)
-        (home_layer / "opencode.json").write_text(json.dumps(
-            DEBUG_CONFIG["cases"]["builtin_override_keyed"]["global_files"]["opencode.json"]
-        ), encoding="utf-8")
-        fake = _DebugConfig(None, dispatch=_stdout("builtin_override_keyed"))
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
+        """The user's own config declares a key: a hermetic slot does not load
+        it, so the key is not evidence there, while on a non-hermetic write slot
+        it is the user's config in force. Each reads under its own env."""
+        def spawn(argv, env, cwd, timeout):
+            hermetic = env["OPENCODE_TEST_HOME"] == env["XDG_CONFIG_HOME"] if (
+                env and "OPENCODE_TEST_HOME" in env) else False
+            return _completed(_stdout("nothing_declared" if hermetic else "builtin_override_keyed"))
+
+        monkeypatch.setattr(oc, "_spawn_config_read", spawn)
         monkeypatch.setattr(runner_preflight, "_run_probe", _Probe(lambda env: _auth_run("empty")))
         with pytest.raises(executor.RunnerRejected) as excinfo:
             _detect("openrouter/x/y", PROFILE_AGENT_READONLY, cwd=str(tmp_path))
         assert excinfo.value.reason_code == "not_authenticated"
-        child = fake.calls[-1]["env"]
-        assert child["OPENCODE_TEST_HOME"] == child["XDG_CONFIG_HOME"]
         executor.reset_auth_cache()
-        fake.stdout, fake.dispatch = _stdout("builtin_override_keyed"), None
         assert _detect("openrouter/x/y", PROFILE_AGENT_WRITE, cwd=str(tmp_path)) == "config"
 
     def test_a_hermetic_slot_resolves_the_key_its_own_content_carries(
         self, user_xdg, tmp_path, monkeypatch
     ):
-        """`agent-readonly` is hermetic: the user's own literal key is
-        redirected away with the rest of their config, and the `{env:}`
-        reference `config_providers` puts in the slot's
+        """The `{env:}` reference `config_providers` puts in the slot's
         `OPENCODE_CONFIG_CONTENT` is what decides."""
-        _replay_files("builtin_override_keyed", user_xdg, monkeypatch)
         _use_config(tmp_path, monkeypatch, (
             "providers:\n  opencode:\n    config_providers:\n      openrouter:\n"
             "        options: {apiKey: " "'{env:MY_TEST_KEY}'}\n"
         ))
-        fake = _DebugConfig(None, dispatch=_stdout("builtin_override_envkey_unset"))
-        monkeypatch.setattr(oc, "_spawn_debug_config", fake)
+        seen = self._env_keyed_reader(monkeypatch)
         monkeypatch.setattr(runner_preflight, "_run_probe", _Probe(lambda env: _auth_run("empty")))
         monkeypatch.delenv("MY_TEST_KEY", raising=False)
         with pytest.raises(executor.RunnerRejected):
             _detect("openrouter/x/y", PROFILE_AGENT_READONLY, cwd=str(tmp_path))
-        assert "MY_TEST_KEY" in fake.calls[-1]["env"]["OPENCODE_CONFIG_CONTENT"]
+        assert "MY_TEST_KEY" in seen[-1]["OPENCODE_CONFIG_CONTENT"]
         executor.reset_auth_cache()
         monkeypatch.setenv("MY_TEST_KEY", "sk-canary-not-a-key-10")
         assert _detect("openrouter/x/y", PROFILE_AGENT_READONLY, cwd=str(tmp_path)) == "config"

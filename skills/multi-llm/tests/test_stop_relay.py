@@ -71,20 +71,14 @@ class TestTheTestsLineTravelsWithTheStop:
             'add verify_command: "npm test" under driver: in '
             ".multi-llm/providers.yaml (package.json defines scripts.test)."
         ), error
-        # After the stop's own words: the OpenCode stop title, cut at 300
-        # characters, still opens on what stopped.
+        # After the stop's own words: the line opens on what stopped.
         assert error.index("To go on") < error.index(UNVERIFIED)
         report = json.loads((repo.phase_dir / "write_batch_report.json").read_text())
         assert report["stop"]["headline"].endswith(error[-60:])
         mirror = json.loads((repo.phase_dir / ".status.json").read_text())
         assert UNVERIFIED in mirror["progress"]["write_subagents"]["stop"]["headline"]
 
-        # Review of round 18, #5: b93c103 said the line reaches the OpenCode
-        # stop title, which cuts the error line at `STOP_TITLE["max_line"]`
-        # characters; a real stop's headline runs past that before the line,
-        # so it reaches the host in the tool output's `error` (and `notice`,
-        # kept there as on a finished run).
-        assert result["error"].index(UNVERIFIED) > modes.STOP_TITLE["max_line"]
+        # Kept in `notice` too, as on a finished run.
         assert UNVERIFIED in (result.get("notice") or ""), result
 
 

@@ -520,9 +520,8 @@ dry run may not have: codex's `note_dispatch` arms the trust bookkeeping, whose 
 another run's included; opencode and fx make a config home; and it opens the private-home scope. The
 argv half yields the same refusal and renders the same argv with none of that. An adapter whose argv
 reads its context declares `hermetic_preview`: opencode's yields the same refusal for a provider
-defined only in the user's own config and renders `--pure`, with a placeholder in place of the config
-home (`opencode.PREVIEW_CONFIG_HOME`, an environment value a preview never composes) and no
-`opencode --version` read. fx's managed `HOME` is environment alone, so fx declares none. Until
+defined only in the user's own config, with a placeholder in place of the config
+home (`opencode.PREVIEW_CONFIG_HOME`, an environment value a preview never composes). fx's managed `HOME` is environment alone, so fx declares none. Until
 2026-11-19 the preview entered the real context, so a dry run that rendered a codex slot armed the
 restore of the user's codex config. `tests/test_llm_client.py`, `tests/test_review_lane_parity.py`,
 `tests/test_opencode_hermetic.py` (`TestHermeticPreview`) and `tests/test_fx_provider.py` hold it.

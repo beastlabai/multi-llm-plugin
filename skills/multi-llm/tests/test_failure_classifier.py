@@ -132,37 +132,6 @@ CODEX_RETRY_LIMIT_429 = (
 #: `error` event on **stdout** (stderr carries only `--print-logs` lines).
 OPENCODE_PROVIDER_AUTH_ERROR = oc_pin.read("auth_error")
 
-#: `opencode auth list`, exit **0**, scratch HOME/XDG dirs, 2026-08-16. A
-#: logged-out opencode prints this and exits 0; today the probe reads that as
-#: READY.
-OPENCODE_AUTH_LIST_EMPTY = (
-    "┌  Credentials ~/data/opencode/auth.json\n"
-    "│\n"
-    "└  0 credentials\n"
-)
-
-#: The same command with one stored credential (measured on this box).
-OPENCODE_AUTH_LIST_POPULATED = (
-    "┌  Credentials ~/.local/share/opencode/auth.json\n"
-    "│\n"
-    "●  OpenRouter api\n"
-    "│\n"
-    "└  1 credentials\n"
-)
-
-#: The same command with no stored credential but a usable environment key.
-OPENCODE_AUTH_LIST_ENV_ONLY = (
-    "┌  Credentials ~/data/opencode/auth.json\n"
-    "│\n"
-    "└  0 credentials\n"
-    "\n"
-    "┌  Environment\n"
-    "│\n"
-    "●  OpenAI OPENAI_API_KEY\n"
-    "│\n"
-    "└  1 environment variable\n"
-)
-
 #: §7.2's three named vendors, verbatim from their APIs.
 CONTEXT_OVERFLOW_STREAMS = {
     "openai": (
@@ -511,159 +480,60 @@ class TestExitZeroFailuresClassifyAsFailures:
         assert provider.classify_failure(healthy, "", 0) is None
 
 
-class TestOpencodeAuthListExitsZeroWhenLoggedOut:
-    """§5.3: `opencode auth list` exits 0 with no credentials at all."""
-
-    def test_zero_credentials_is_not_authenticated(self):
-        provider = get_provider("opencode")
-        assert provider.classify_auth_probe(OPENCODE_AUTH_LIST_EMPTY, "", 0) is False
-
-    def test_a_stored_credential_is_authenticated(self):
-        provider = get_provider("opencode")
-        assert provider.classify_auth_probe(
-            OPENCODE_AUTH_LIST_POPULATED, "", 0
-        ) is True
-
-    def test_an_environment_key_alone_is_not_refused(self):
-        """Refusing a run is expensive; an env key really does authenticate."""
-        provider = get_provider("opencode")
-        assert provider.classify_auth_probe(
-            OPENCODE_AUTH_LIST_ENV_ONLY, "", 0
-        ) is not False
-
-
-#: `opencode auth list` on the pin (`auth_list_capture.py`: no TTY, stdin
-#: /dev/null, scratch HOME). The strings above are the 1.18.12-era hand
-#: transcriptions; this is the byte-exact envelope of the supported release,
-#: ANSI and all, so the verdict is graded on both.
-OPENCODE_AUTH_LIST = json.loads(oc_pin.AUTH_LIST.read_text(encoding="utf-8"))
-
-
-class TestOpencodeAuthListOnThePin:
-    """The pinned envelope: same count lines, with colour escapes around them.
-
-    Two things it changes and one it does not. stdout now carries ``\\x1b[90m``
-    before the path and each entry's type; stderr is exactly ``\\x1b[0m\\n`` on
-    every run, logged in or not (NO_COLOR/TERM=dumb do not suppress it). The
-    count line itself — the only verdict — is unchanged, so the classifier needs
-    no new reading; these tests hold that true.
-    """
-
-    CASES = OPENCODE_AUTH_LIST["cases"]
-
-    def _classify(self, case):
-        run = self.CASES[case]
-        return get_provider("opencode").classify_auth_probe(
-            run["stdout"], run["stderr"], run["exit"]
-        )
-
-    def test_the_fixture_is_the_pinned_build(self):
-        assert OPENCODE_AUTH_LIST["opencode_version"] == oc_pin.PIN
-        for case, run in self.CASES.items():
-            assert run["exit"] == 0, case
-            assert run["stderr"] == "\x1b[0m\n", case
-
-    def test_empty_home_is_not_authenticated(self):
-        assert self._classify("empty") is False
-        assert self._classify("empty_no_color") is False
-
-    def test_a_stored_credential_is_authenticated(self):
-        assert self._classify("stored") is True
-
-    def test_an_environment_key_alone_is_not_refused(self):
-        assert self._classify("env_only") is not False
-
-    def test_a_config_declared_provider_is_invisible_to_auth_list(self):
-        """Measured, and pinned so a change is noticed rather than inherited.
-
-        A custom provider declared in ``opencode.json`` — even one carrying its
-        own ``options.apiKey`` — is not listed by ``auth list``: the envelope is
-        byte-identical to the empty home's, and this probe still reads it as
-        logged out. What now **admits** such a provider is the next leg (plan
-        §8, T8.3/T8.4): on this ``False`` verdict the executor asks
-        ``OpenCodeProvider.config_credential_source``, which reads the
-        dispatch's own resolved config through ``opencode debug config`` and
-        records the auth state ``config`` — see
-        ``TestConfigDeclaredProvidersOnThePin`` below. The container lane's
-        stub runner still passes on its seeded stored credential in stage 1.
-        """
-        assert (
-            self.CASES["config_provider_only"]["stdout"]
-            == self.CASES["empty"]["stdout"]
-        )
-        assert self._classify("config_provider_only") is False
-
-
-#: `opencode debug config` on the pin, one case per §8.2 verdict-table row
-#: plus jsonc, project layer, `OPENCODE_CONFIG`, and the hermetic
-#: content/`--pure` cases (plan §8 T8.1). Every `apiKey` is a canary.
-OPENCODE_DEBUG_CONFIG = json.loads(oc_pin.DEBUG_CONFIG.read_text(encoding="utf-8"))
 CANARY = "sk-canary-not-a-key-"
 
 
 class TestConfigDeclaredProvidersOnThePin:
-    """Plan §8 T8.7: `auth list` says `0 credentials`; the config leg decides.
+    """Plan §8 T8.7: `auth list` says nothing is connected (it exits 0 all the
+    same, and is blind to a provider declared in config); the config leg decides.
 
     Every case drives ``subagent_executor._detect_auth`` end to end with the
-    committed ``auth list`` envelope (``empty``) and the committed ``debug
-    config`` capture served through the patched spawn seam. The non-hermetic
+    committed ``auth list`` envelope (``empty``) and the committed config layers
+    served through the patched spawn seam. The non-hermetic
     ``agent-write`` profile is used for the verdict-table rows, because that is
     where the user's own resolved config is the dispatch's config.
     """
 
-    DEBUG = OPENCODE_DEBUG_CONFIG["cases"]
-    AUTH = OPENCODE_AUTH_LIST["cases"]
+    LAYERS = sorted(json.loads(oc_pin.CONFIG_LAYERS.read_text(encoding="utf-8"))["cases"])
 
     @pytest.fixture(autouse=True)
     def _setup(self, tmp_path, monkeypatch):
         from utils.providers import opencode as oc
-        from utils.providers import version_gate
 
         self.oc = oc
         home = tmp_path / "user-config"
         (home / "opencode").mkdir(parents=True)
-        self.user_config = home / "opencode"
-        self.monkeypatch = monkeypatch
         monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
         monkeypatch.setenv("HOME", str(tmp_path / "user-home"))
-        monkeypatch.setenv("OPENCODE_TEST_MANAGED_CONFIG_DIR", str(tmp_path / "no-managed"))
         monkeypatch.delenv("OPENCODE_CONFIG", raising=False)
         monkeypatch.delenv("OPENCODE_CONFIG_DIR", raising=False)
         monkeypatch.delenv("OPENCODE_CONFIG_CONTENT", raising=False)
         monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
-        real_read = version_gate.read_help_tokens
-        monkeypatch.setattr(
-            version_gate, "read_help_tokens",
-            lambda binary, *, help_argv=("--help",), **kw: (
-                frozenset({oc.PURE_FLAG}) if tuple(help_argv) == ("run", "--help")
-                else real_read(binary, help_argv=help_argv, **kw)
-            ),
-        )
         oc.reset_hermetic_state()
         executor.reset_auth_cache()
         self.probes = []
         self.reads = []
         self.auth_case = "empty"
-        self.debug_stdout = None
-        self.debug_code = 0
+        self.layers_stdout = None
+        self.layers_code = 0
 
         def run_probe(argv, env=None):
             self.probes.append(list(argv))
-            run = self.AUTH[self.auth_case]
+            run = oc_pin.auth_list(self.auth_case)
             return subprocess.CompletedProcess(
                 list(argv), run["exit"], run["stdout"], run["stderr"]
             )
 
         def spawn(argv, env, cwd, timeout):
             self.reads.append(list(argv))
-            if self.debug_stdout is None:
+            if self.layers_stdout is None:
                 return None
             return subprocess.CompletedProcess(
-                list(argv), self.debug_code, self.debug_stdout, ""
+                list(argv), self.layers_code, self.layers_stdout, ""
             )
 
         monkeypatch.setattr(runner_preflight, "_run_probe", run_probe)
-        monkeypatch.setattr(oc, "_spawn_debug_config", spawn)
+        monkeypatch.setattr(oc, "_spawn_config_read", spawn)
         yield
         oc.reset_hermetic_state()
         executor.reset_auth_cache()
@@ -675,32 +545,23 @@ class TestConfigDeclaredProvidersOnThePin:
         )
 
     def _use(self, case):
-        """Serve the capture's stdout over the global files it was captured
-        from: the pin masks every `apiKey` as `"***"`, so a built-in
-        override's key is resolved from the file, in the child's env."""
-        run = self.DEBUG[case]
-        self.debug_stdout = run["stdout"]
-        self.debug_code = run["exit"]
-        for name, body in run["global_files"].items():
-            text = body if isinstance(body, str) else json.dumps(body)
-            (self.user_config / name).write_text(text, encoding="utf-8")
-        for key, value in run["env"].items():
-            if key.startswith("MY_TEST_"):
-                self.monkeypatch.setenv(key, value)
+        """Serve the capture: every reference in it is already substituted."""
+        self.layers_stdout, self.layers_code = oc_pin.config_layers(case), 0
 
     @pytest.mark.parametrize(
         "case, model",
         [
-            ("custom_inline_key", "stub/stub-model"),
-            ("custom_keyless", "keyless/m1"),
-            ("custom_envkey_unset", "envkey/m2"),
-            ("custom_envkey_set", "envkey/m2"),
+            ("custom_inline_key", "stub/m"),
+            ("custom_keyless", "keyless/m"),
+            ("custom_native", "native/m"),
+            ("custom_envkey_unset", "envkey/m"),
+            ("custom_envkey_set", "envkey/m"),
             ("builtin_override_keyed", "openrouter/some/model"),
             ("builtin_override_envkey_set", "openrouter/some/model"),
             ("builtin_override_filekey", "openrouter/some/model"),
-            ("jsonc_commented", "stub/stub-model"),
-            ("project_layer", "stub/stub-model"),
-            ("opencode_config_file", "stub/stub-model"),
+            ("jsonc_commented", "stub/m"),
+            ("project_layer", "stub/m"),
+            ("opencode_config_file", "stub/m"),
         ],
     )
     def test_a_declared_row_is_admitted_as_config(self, case, model):
@@ -710,7 +571,7 @@ class TestConfigDeclaredProvidersOnThePin:
     @pytest.mark.parametrize(
         "case", [
             "builtin_override_keyless", "nothing_declared", "project_layer_disabled",
-            # T8.3 on the pin: declared (`"***"`), but the key does not resolve.
+            # Declared, but the key does not resolve.
             "builtin_override_envkey_unset", "builtin_override_empty_key",
             "builtin_override_filekey_missing",
         ]
@@ -726,23 +587,23 @@ class TestConfigDeclaredProvidersOnThePin:
         [
             (None, 0),
             ("{not json " + CANARY + "1", 0),
-            ('{"provider": ' + '{"stub": {"npm": "x"}}' + "}", 1),
-            ('{"agent": {}}', 0),
+            (oc_pin.config_layers("custom_inline_key"), 1),
+            ("[]", 0),
         ],
-        ids=["spawn-failure-or-timeout", "non-json", "exit-1", "missing-provider"],
+        ids=["spawn-failure-or-timeout", "non-json", "exit-1", "nothing-declared"],
     )
     def test_a_reader_failure_keeps_todays_refusal(self, stdout, code):
-        self.debug_stdout, self.debug_code = stdout, code
+        self.layers_stdout, self.layers_code = stdout, code
         with pytest.raises(executor.RunnerRejected) as excinfo:
-            self._detect("stub/stub-model")
+            self._detect("stub/m")
         assert excinfo.value.reason_code == "not_authenticated"
         assert CANARY not in str(excinfo.value)
 
-    def test_the_lazy_path_never_spawns_debug_config(self):
+    def test_the_lazy_path_never_reads_the_config(self):
         self.auth_case = "stored"
         self._use("custom_inline_key")
-        assert self._detect("stub/stub-model") == "ok"
-        assert self._detect("stub/stub-model") == "ok"
+        assert self._detect("stub/m") == "ok"
+        assert self._detect("stub/m") == "ok"
         assert len(self.probes) == 1
         assert self.reads == []
 
@@ -760,25 +621,25 @@ class TestConfigDeclaredProvidersOnThePin:
         )
         monkeypatch.setenv("MULTI_LLM_PROVIDERS_CONFIG", str(path))
         registry._config = None
-        self._use("hermetic_pure_config_content")
-        assert self._detect("stub/stub-model", "agent-readonly") == "config"
-        assert ["opencode", "--pure", "debug", "config"] in self.reads
+        self._use("hermetic_config_content")
+        assert self._detect("stub/m", "agent-readonly") == "config"
+        assert list(self.oc.CONFIG_READ_ARGV) in self.reads
 
     def test_the_hermetic_user_config_only_prefix_is_unresolvable_not_unauthenticated(self):
         from utils.provider_registry import get_provider as _get
 
         self._use("custom_inline_key")  # the user's own config declares `stub`
         # ...in a commented `opencode.jsonc`: the file read cannot answer, so
-        # `_user_defines_provider` asks `debug config` (a plain `opencode.json`
+        # `_user_defines_provider` asks opencode (a plain `opencode.json`
         # would be answered from the file alone, with no spawn).
         jsonc = os.path.join(os.environ["XDG_CONFIG_HOME"], "opencode", "opencode.jsonc")
         with open(jsonc, "w", encoding="utf-8") as handle:
-            handle.write("// served by debug config\n{}\n")
+            handle.write("// opencode parses this\n{}\n")
         provider = _get("opencode")
         with patch.object(provider, "is_available", lambda: True):
             with pytest.raises(executor.RunnerRejected) as excinfo:
                 executor.preflight_runner(
-                    "opencode:stub/stub-model", profile="agent-readonly",
+                    "opencode:stub/m", profile="agent-readonly",
                     key="driver.subagent_runner",
                 )
         assert excinfo.value.reason_code == "unresolvable_model"
@@ -798,7 +659,7 @@ class TestConfigDeclaredProvidersOnThePin:
             monkeypatch.setenv("MULTI_LLM_PROVIDERS_CONFIG", str(path))
             registry._config = None
             profile = "agent-readonly"
-        assert self._detect("stub/stub-model", profile) == "config"
+        assert self._detect("stub/m", profile) == "config"
 
     def test_secret_hygiene_across_every_surface(self, capsys, tmp_path, monkeypatch):
         """No canary in a refusal, a doctor detail, a status row or a log line."""
@@ -806,11 +667,11 @@ class TestConfigDeclaredProvidersOnThePin:
         from utils.provider_registry import get_provider as _get
 
         surfaces = []
-        for case in self.DEBUG:
+        for case in self.LAYERS:
             executor.reset_auth_cache()
             self.oc.reset_hermetic_state()
             self._use(case)
-            for model in ("stub/stub-model", "openrouter/some/model", "envkey/m2"):
+            for model in ("stub/m", "openrouter/some/model", "envkey/m"):
                 for profile in ("agent-write", "agent-readonly"):
                     try:
                         surfaces.append(self._detect(model, profile))
@@ -819,7 +680,7 @@ class TestConfigDeclaredProvidersOnThePin:
             provider = _get("opencode")
             monkeypatch.setattr(
                 doctor, "_run",
-                lambda argv, **kw: (0, self.AUTH["empty"]["stdout"], self.AUTH["empty"]["stderr"]),
+                lambda argv, **kw: (0, oc_pin.auth_list("empty")["stdout"], ""),
             )
             surfaces.append(json.dumps(doctor._probe_auth(provider, 5.0, str(tmp_path), None)))
             surfaces.append(repr(dict(executor._AUTH_CACHE)))
@@ -864,7 +725,7 @@ class TestPerAdapterPatternOverrides:
             CODEX_RETRY_LIMIT_429, "", 1
         ) == STATUS_RATE_LIMITED
 
-    def test_opencode_reads_its_own_error_name(self):
+    def test_opencode_reads_its_own_error_type(self):
         assert get_provider("opencode").classify_failure(
             OPENCODE_PROVIDER_AUTH_ERROR, "", 1
         ) == STATUS_AUTH_FAILED

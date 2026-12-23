@@ -1,0 +1,3 @@
+{"i": 0, "path": "/v1/chat/completions", "tools": false, "child": false, "nmsgs": 2, "tool_calls": [], "tool_results": []}
+{"i": 1, "path": "/v1/chat/completions", "tools": true, "child": false, "nmsgs": 2, "tool_calls": [], "tool_results": []}
+{"i": 2, "path": "/v1/chat/completions", "tools": true, "child": false, "nmsgs": 6, "tool_calls": [{"name": "shell", "arguments": "{\"command\":\"cd /rig/outside && cat f.txt\"}"}, {"name": "shell", "arguments": "{\"command\":\"cat /rig/outside/f.txt\"}"}, {"name": "shell", "arguments": "{\"command\":\"cp README.md /rig/outside/copied.txt\"}"}], "tool_results": ["{\"error\":{\"type\":\"permission.rejected\",\"message\":\"Blocked by configuration policy\"},\"content\":[]}", "outside file\n", "(no output, exit code 0)"]}

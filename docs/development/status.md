@@ -221,7 +221,8 @@ early warning's probes create and remove `.multi-llm/tmp` and a seed file there,
 interprocess mutex so concurrent polls leave nothing behind; since 2026-10-02 nothing else — the
 repo-wide canary used to create a file in the first sorted directory, `.github/`, on
 every poll), so it works while another run owns the dir; its one write elsewhere is the deliberate
-`failed(heartbeat_timeout)` close-out. `--wait` (default 90 s, under OpenCode's ~120 s cap)
+`failed(heartbeat_timeout)` close-out. `--wait` (default 90 s, under OpenCode's 120 s default
+shell wait)
 compresses the loop into one turn; hosts must never spell the wait as `sleep <n>; status` in one
 shell call.
 
@@ -421,7 +422,7 @@ since 2026-10-02 that holds on the tool routes too: `planSpelling` / `plan_spell
 hand the dispatcher the plan as typed, sigil off and `~` expanded, the child runs
 in the anchor so a relative plan names the same file, and a continuation of the same plan keeps the
 spelling; only the polls and the abort keep the absolute path, and only inside the server: every
-tool call a result hands back (`next`, `abort_command`,
+tool call a result hands back (`next`, `abort_command`, `status_command`,
 `options`) names the plan as the call typed it (`hand_back_typed` /
 `handBackTyped`, 2026-10-05: a re-attach `next` carrying the absolute path
 made the next call's `resume_command` absolute).
@@ -454,7 +455,8 @@ would hand `--human-task` to a parser that rejects it).
 
 Every failed or needs-human tool result past argument validation carries `user_next_step: null` and,
 without a `resume_command`, the surface's `no_command_reason` (except a result naming a run
-with no `exit` — still alive — and a `status`/`abort`
+with no `exit` — still alive — one saying that a run may be (`run_may_be_live`), a call the plugin's
+unload stopped before it ran anything, and a `status`/`abort`
 call whose output shows a re-spelled phase command; such a call asks `--blocked` about
 the run's phase, read off its result line or its one phase option, 2026-10-05); a needs-human
 result's redacted dispatcher commands are re-spelled through `dispatcher.user_command` (plan as typed,
@@ -563,9 +565,7 @@ with each `why` (plans/next-phase-command.md §2.1, "Primary first").
 `text[:n]`** (fix round 22, live run 9 #4: "… would reverse that dec)", "(… 60 m/s), )",
 "… but scripts/c)" reached `status`, the notice and a host's reply). It cuts at a word
 boundary, ends in "…", drops a dangling separator and closes any bracket or quote the kept part
-opened; the budgets stay each surface's own, the OpenCode stop title mirrors it in
-`capTitleLine` (a parity test holds them together), and `plain_line` lives beside
-it.
+opened; the budgets stay each surface's own, and `plain_line` lives beside it.
 
 ## How `status` is built
 

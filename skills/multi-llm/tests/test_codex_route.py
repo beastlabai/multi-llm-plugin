@@ -545,9 +545,16 @@ class TestGeneratedPagesSplitTheTwoRoutes:
         assert block.index("UNSANDBOXED_WRITES") < block.index("```bash")
 
     def test_the_npm_row_carries_no_upgrade_of_its_own(self):
-        # So opencode's `pinned-spec` sentence is the one it keeps rendering.
-        assert "upgrade" not in renderer._REGISTRY_FORMS["npm"]
-        assert "Upgrading is bumping the pin" in renderer.render_host_doc_section()
+        # So opencode renders the `pinned-spec` sentence once its route is
+        # verified, and the local build's own sentence until then.
+        form = renderer._REGISTRY_FORMS["npm"]
+        assert "upgrade" not in form
+        sentence = (
+            renderer._UPDATE_FORMS["pinned-spec"]
+            if caps.entry("opencode")["provenance"]["package"] == "verified"
+            else form["documented_update"].format(host="opencode")
+        )
+        assert sentence in renderer.render_host_doc_section()
 
     def test_the_reinstall_sentence_does_not_say_re_run_the_install(self):
         assert "re-running the install" not in renderer._UPDATE_FORMS["reinstall"]

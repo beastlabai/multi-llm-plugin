@@ -3,9 +3,9 @@
 What the README's install steps leave out: what the Claude Code registration does,
 updating the plugin, moving an existing registration to sparse paths, the boundary
 with Codex, the prerequisites in full, and the plugin's own `providers.yaml`. The
-Codex plugin and the OpenCode package have the rest of theirs in
-[Hosts](hosts.md#codex-plugin-route) (and [the OpenCode npm
-route](hosts.md#opencode-npm-route)). Back to the [README](../README.md).
+Codex plugin and OpenCode have the rest of theirs in
+[Hosts](hosts.md#codex-plugin-route) (and
+[OpenCode](hosts.md#opencode-2)). Back to the [README](../README.md).
 
 ---
 

@@ -92,6 +92,15 @@ _tool_script: "ScriptedToolCall | None" = None
 #: key is written only when at least one pattern is configured.
 _facts: list[tuple[str, "re.Pattern[str]"]] = []
 
+#: The opt-in answer hold (`--hold FILE`). While FILE exists, every completion
+#: request is held for the seconds it says before it is answered, and removing
+#: it lets the held ones go. A fake provider that is slow to answer is what gives
+#: a row a provider turn to supervise or to abort without touching the real CLI.
+#: Each held request is written to `<FILE>.jsonl` when its hold begins: its line
+#: in the main log only comes with the answer.
+_hold_path: Path | None = None
+HOLD_POLL_S = 0.1
+
 DEFAULT_ANSWER = "OK"
 
 # Every model id any row may pin, served by the catalogs. A CLI that fetches a
@@ -231,6 +240,27 @@ def extract_prompt(body: dict) -> str:
         if key in body:
             walk(body[key])
     return "\n".join(p for p in parts if p)
+
+
+def hold_answer(surface: str, session: str) -> None:
+    """Keep one completion request waiting while the hold file says so."""
+    if _hold_path is None:
+        return
+    started = time.time()
+    announced = False
+    while True:
+        try:
+            seconds = float(_hold_path.read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            return
+        if time.time() - started >= seconds:
+            return
+        if not announced:
+            announced = True
+            with _lock, open(f"{_hold_path}.jsonl", "a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"held": True, "surface": surface, "session": session,
+                                         "t": round(started, 3)}) + "\n")
+        time.sleep(HOLD_POLL_S)
 
 
 class Unmatched(Exception):
@@ -1140,6 +1170,9 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "POST" and path.endswith("/messages"):
             surface = "anthropic"
 
+        if surface:
+            hold_answer(surface, entry["session"])
+
         if surface == "chat" and _tool_script is not None:
             decision = fx_permission_review(body, _tool_script)
             if decision is not None:
@@ -1360,7 +1393,7 @@ def install_facts(path: Path | None) -> None:
 
 
 def main(argv=None) -> int:
-    global _log_path, _scenario_path
+    global _log_path, _scenario_path, _hold_path
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--log", required=True)
@@ -1374,6 +1407,9 @@ def main(argv=None) -> int:
                         help="JSON {name: regex}; each request's log entry gains "
                              "`facts: [name…]` for the patterns that matched its "
                              "prompt. Names only — never the prompt body.")
+    parser.add_argument("--hold", default=None,
+                        help="while this file exists, hold each completion request "
+                             "for the seconds it contains before answering")
     args = parser.parse_args(argv)
 
     _log_path = Path(args.log)
@@ -1382,6 +1418,7 @@ def main(argv=None) -> int:
     _scenario_path = Path(args.scenario) if args.scenario else None
     install_resolver(_scenario_path)
     install_facts(Path(args.facts) if args.facts else None)
+    _hold_path = Path(args.hold) if args.hold else None
 
     # 127.0.0.1 explicitly, never 0.0.0.0: there is no other interface to serve
     # and binding one is how a stub eventually answers something it shouldn't.

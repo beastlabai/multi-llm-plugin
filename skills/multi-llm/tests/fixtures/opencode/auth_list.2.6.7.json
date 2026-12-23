@@ -1,0 +1,52 @@
+{
+  "opencode_version": "2.6.7",
+  "argv": [
+    "opencode",
+    "auth",
+    "list",
+    "--standalone",
+    "--format",
+    "json"
+  ],
+  "captured": "2026-12-22, auth_list_capture.py: host, scratch HOME, XDG and TMPDIR per case under a cleared env, a private server, no TTY, egress closed by a dead HTTP(S)_PROXY, every key a sk-canary-not-a-key-<n> canary",
+  "setup": {
+    "empty": "nothing stored, no key in the environment",
+    "stored": "an OpenRouter API key stored with `opencode auth import`",
+    "stored_by_v1": "an OpenRouter API key in 1.x's auth.json and no database yet: 2.x takes it over",
+    "env_only": "nothing stored, OPENROUTER_API_KEY in the environment",
+    "stored_and_env": "the stored key and the environment's together",
+    "config_provider_only": "nothing stored; opencode.json declares a custom provider and a built-in one, each with its own key: neither is listed"
+  },
+  "cases": {
+    "empty": {
+      "exit": 0,
+      "stdout": "[]\n",
+      "stderr": ""
+    },
+    "stored": {
+      "exit": 0,
+      "stdout": "[\n  {\n    \"id\": \"openrouter\",\n    \"name\": \"OpenRouter\",\n    \"connections\": [\n      {\n        \"type\": \"credential\",\n        \"id\": \"cred_000000000001rigcapture00000\",\n        \"label\": \"API key\",\n        \"method\": \"key\"\n      }\n    ]\n  }\n]\n",
+      "stderr": ""
+    },
+    "stored_by_v1": {
+      "exit": 0,
+      "stdout": "[\n  {\n    \"id\": \"openrouter\",\n    \"name\": \"OpenRouter\",\n    \"connections\": [\n      {\n        \"type\": \"credential\",\n        \"id\": \"cred_29e27b143001VP0f6TgbQmNAcA\",\n        \"label\": \"API key\",\n        \"method\": \"key\"\n      }\n    ]\n  }\n]\n",
+      "stderr": ""
+    },
+    "env_only": {
+      "exit": 0,
+      "stdout": "[\n  {\n    \"id\": \"openrouter\",\n    \"name\": \"OpenRouter\",\n    \"connections\": [\n      {\n        \"type\": \"env\",\n        \"name\": \"OPENROUTER_API_KEY\"\n      }\n    ]\n  }\n]\n",
+      "stderr": ""
+    },
+    "stored_and_env": {
+      "exit": 0,
+      "stdout": "[\n  {\n    \"id\": \"openrouter\",\n    \"name\": \"OpenRouter\",\n    \"connections\": [\n      {\n        \"type\": \"credential\",\n        \"id\": \"cred_000000000001rigcapture00000\",\n        \"label\": \"API key\",\n        \"method\": \"key\"\n      },\n      {\n        \"type\": \"env\",\n        \"name\": \"OPENROUTER_API_KEY\"\n      }\n    ]\n  }\n]\n",
+      "stderr": ""
+    },
+    "config_provider_only": {
+      "exit": 0,
+      "stdout": "[]\n",
+      "stderr": ""
+    }
+  }
+}

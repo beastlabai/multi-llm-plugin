@@ -944,7 +944,7 @@ class TestTheRow9Canary:
         installs = [(job_id, s.get("name")) for job_id, s in _all_steps()
                     if "bump.py install" in code(s)]
         assert [j for j, _ in installs] == ["gate", "verify"]
-        assert "opencode-ai" not in TEXT
+        assert "@opencode/cli" not in TEXT
         assert gate.host_pin() not in TEXT
 
 

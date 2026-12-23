@@ -102,28 +102,28 @@ uv run --frozen --no-dev --project "$SKILL" -- python "$SKILL/multi_llm.py" inst
 uv run --frozen --no-dev --project "$SKILL" -- python "$SKILL/multi_llm.py" install-host opencode --check    # verify an install
 ```
 
-Writes `$XDG_CONFIG_HOME/opencode/commands/multi-llm.md` (whose `$XDG_CONFIG_HOME` falls back to `~/.config` when unset) (`--project`: `.opencode/commands/multi-llm.md`), then start a new opencode session afterwards (it enumerates its commands/skills at session start). Invoke it as `/multi-llm <the same arguments the Claude Code skill takes>`. Unattended is the default on every host but Claude Code, so `--yes` is baked in.
+Writes `$XDG_CONFIG_HOME/opencode/commands/multi-llm.md` (whose `$XDG_CONFIG_HOME` falls back to `~/.config` when unset) (`--project`: `.opencode/commands/multi-llm.md`), then use it, with no reload step: opencode picks the file up by itself, in an open session too. Invoke it as `/multi-llm <the same arguments the Claude Code skill takes>`. Unattended is the default on every host but Claude Code, so `--yes` is baked in.
 
-Headless, the argument list needs the host's own separator: `opencode run --command multi-llm -- "<args>"`.
+Headless, with no interactive session, the command is spelled differently: `opencode run --standalone 'Read ~/.config/opencode/commands/multi-llm.md and follow it with these arguments: <args>'`
 
 ```text
 /multi-llm plans/my-feature.md
 /multi-llm --review-code plans/my-feature.md
 ```
 
-**`opencode` — install via npm** — verified
+**`opencode` — install via npm (no release for this opencode yet)** — documented
 
-The recommended route on `opencode`: one config edit, no shell bootstrap, and no baked path that goes stale on an update — the plugin resolves its own location at every startup.
+A second route on `opencode`, and the one this documentation will recommend once it works from npm. **No published install has been verified on opencode 2.6.7 or newer yet**: a version published for an older opencode is refused at load, so do not list the package by its npm name. Until then use the `install-host` route above, or build the package from this repository and list its **directory**.
 
-Add it to the host config (`~/.config/opencode/opencode.json`) and restart:
+To use a local build, run `make opencode-stage` in a checkout and add the directory to the host config (`~/.config/opencode/opencode.json`):
 
 ```json
-{ "plugin": ["opencode-multi-llm@0.1.9"] }
+{ "plugins": ["<checkout>/packaging/opencode"] }
 ```
 
-Needs opencode 1.19.6 or newer. Upgrading is bumping the pin and restarting: the cache key is the literal spec string and the installer early-returns when the package directory already exists, so an **unpinned** entry resolves once and never again. It provides a slash command and a model-callable tool, and you invoke it as `/multi-llm <the same arguments the Claude Code skill takes>`, or by calling the `multi_llm` tool directly.
+Needs opencode 2.6.7 or newer. A local build is upgraded by building it again and running `opencode service restart`. It provides a slash command and a model-callable tool, and you invoke it as `/multi-llm <the same arguments the Claude Code skill takes>`, or by calling the `multi_llm` tool directly.
 
-Then configure providers once per repository: `/multi-llm --init` writes `<git-root>/.multi-llm/providers.yaml`, outside the package cache, where no upgrade touches it.
+Then configure providers once per repository: `/multi-llm --init` writes `<git-root>/.multi-llm/providers.yaml`, outside the package, where no upgrade touches it.
 
 ## What differs from Claude Code
 
@@ -131,7 +131,7 @@ Three differences worth knowing on these hosts:
 
 - **Unattended is the default.** Claude Code is the only host with a structured question tool, so the shim bakes in `--yes`: every gate resolves from config and flags instead of prompting you. On the `install-host` file route, `--interactive` opts back into a rendered gate. The package route on `codex` and `opencode` refuses `--interactive` and `-i` instead — it spawns the dispatcher with nothing on its stdin, so the model picker they force could not prompt — and asks you to choose non-interactively: `--models "provider:model,…"` or `--quick`, or `defaults.models` in `providers.yaml`.
 - **Subagents are dispatched through a provider CLI** rather than a native task tool, so the default runner is `codex:gpt-6.3-astra` on `codex` and `opencode:opencode/big-pickle` on `opencode` — not a Claude subagent.
-- **Headless `opencode` needs its own separator:** `opencode run --command multi-llm -- "<args>"`.
+- **Headless `opencode` does not expand a slash command.** Use `opencode run --standalone 'Read ~/.config/opencode/commands/multi-llm.md and follow it with these arguments: <args>'`
 
 ## Capability matrix
 
@@ -141,7 +141,7 @@ Generated from `skills/multi-llm/hosts/capabilities.yaml` — the same data `ins
 |---|---|---|---|---|---|---|---|---|
 | `claude-code` | no (ships with the plugin) | `markdown+frontmatter` | `placeholder` | `native` (`Agent`) — verified | `structured` (`AskUserQuestion`) — verified | `native` (`run_in_background`) — verified | `claude-code:sonnet` | `none` |
 | `codex` | yes | `markdown+frontmatter` | `placeholder` | `executor` (`agent`) — documented | `free-text` — documented | `python` — documented | `codex:gpt-6.3-astra` | `new-session` |
-| `opencode` | yes | `markdown+frontmatter` | `placeholder` | `executor` (`task`) — documented | `free-text` — documented | `required` — verified | `opencode:opencode/big-pickle` | `new-session` |
+| `opencode` | yes | `markdown+frontmatter` | `placeholder` | `executor` (`subagent`) — documented | `free-text` — documented | `required` — verified | `opencode:opencode/big-pickle` | `none` |
 
 ## Where the shim goes
 
@@ -151,7 +151,7 @@ One row per host **and scope**, not one path per host. `install-host` writes onl
 |---|---|---|---|
 | `claude-code` | *n/a* — the plugin's own `SKILL.md` | *n/a* | `.claude/skills/multi-llm`, `$HOME/.claude/skills/multi-llm` (non-plugin install) |
 | `codex` | `$HOME/.codex/skills/multi-llm` | `.codex/skills/multi-llm` | `$HOME/.codex/prompts/multi-llm.md` |
-| `opencode` | `$XDG_CONFIG_HOME/opencode/commands`, `$HOME/.config/opencode/commands` | `.opencode/commands` | — |
+| `opencode` | `$XDG_CONFIG_HOME/opencode/commands`, `$HOME/.config/opencode/commands` | `.opencode/commands` | `.opencode/command/multi-llm.md`, `$XDG_CONFIG_HOME/opencode/command/multi-llm.md`, `$HOME/.config/opencode/command/multi-llm.md` |
 
 ## After a plugin update
 
@@ -201,58 +201,71 @@ python3 --version             # if this fails the server never started, and that
 
 **Upgrade:** run `codex plugin marketplace upgrade`, then `codex plugin add multi-llm@beastlabai`, then start a new session. Re-running the install's first command does nothing on a marketplace that is already added. **Coming from the file route:** remove the shim with `uninstall-host codex --global`, the counterpart of `install-host`. Otherwise both skills stay advertised (`install-host codex --check` warns when they are). **Uninstall:** `codex plugin remove multi-llm@beastlabai`. Your `.multi-llm/providers.yaml` is not touched. The plugin's own page is [`packaging/codex/README.md`](../packaging/codex/README.md).
 
-## OpenCode npm route
+## OpenCode 2
 
-The README has the install steps; this section covers what they don't. The route is published: [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm) is on npm (first release 0.1.1). `install-host opencode`, the file route above, remains the alternative.
+multi-llm needs **opencode 2.6.7 or newer**, as the host you type `/multi-llm` in and as a reviewer. Each multi-llm release supports the OpenCode release that was newest when it was cut. An older one is refused with the upgrade command; a newer one runs with a one-line warning.
 
-**Floors.**
-- **opencode 1.19.5 or newer, enforced.** The package's `engines` field makes an older opencode refuse it with a compatibility error. Each release supports the opencode release that was newest when it was cut; `opencode upgrade` moves an older host there.
-- **`uv` on `PATH`,** any version. It supplies Python 3.10 or newer itself.
-- **Platforms.** Linux is verified: the 0.1.9 release was installed from npm into a fresh container and checked end to end, including an upgrade from 0.1.8. macOS and Windows are untested on this route.
+### Moving from OpenCode 1.x
 
-**Configuration.** Once per repository, run `/multi-llm --init`. It writes `<git-root>/.multi-llm/providers.yaml`, outside the package cache, where no upgrade touches it. Configure through that file, never through the copy inside the installed package.
+1. **Upgrade:** `opencode upgrade --major`. A plain `opencode upgrade` stays on 1.x.
+2. **Rename `config.json`.** OpenCode 1.x also read `~/.config/opencode/config.json`. OpenCode 2 reads only `opencode.json` and `opencode.jsonc`, and says nothing about the other file, so your providers and models are simply missing. `multi_llm.py doctor`, `--init` and `install-host opencode --check` tell you when you have one.
+3. **Remove the old plugin entry.** `opencode-multi-llm` 0.1.17 and older are plugins for 1.x, and OpenCode 2 does not load them. Delete the entry from the `plugin` list of your OpenCode config.
+4. **Install the command file:** `install-host opencode` ([above](#per-host-quickstart)). If you already had it, run it again.
 
-**First run.**
-- The first start after an install or a pin change downloads the package from npm.
-- The first `/multi-llm` after that builds the package's venv (`pyyaml` alone).
+`opencode plugin list` shows which plugins OpenCode loaded: a `-` in the ID column means that one did not load.
 
-Both need the network; the venv build can use a warm `~/.cache/uv` instead.
+### What to expect
 
-**Checking that it loaded.** Every failure on this route exits 0, so neither the `plugin[]` entry nor an exit code proves anything. Check for the key the plugin adds:
+- **An effort is part of the model.** `opencode:openai/gpt-6.2-sol:high` is sent as `openai/gpt-6.2-sol#high`. OpenCode 2 refuses an effort the model does not offer, so that one reviewer fails, within seconds, with OpenCode's own sentence. OpenCode 1.x ignored it.
+- **multi-llm never uses your OpenCode background service.** OpenCode 2 runs sessions in one shared service per user, which keeps the environment it was started with. multi-llm always passes `--standalone`, which gives each reviewer a private server that ends with it. Credentials therefore come from the environment multi-llm runs in, or from OpenCode's own store (`opencode auth login`).
+- **What a reviewer may touch.** OpenCode 2 lets a model read and edit files outside the project unless something says no, so multi-llm adds OpenCode policies to every reviewer and writer it starts: no files outside the project, and no edits at all for a read-only one. No permission rule of yours can undo them, for the agent or for a subagent it starts, and they undo none of yours. A run that keeps your OpenCode config (a write run, or any run under [`hermetic: off`](configuration.md#opencode-keys)) can still use an outside directory that your `external_directory` rules allow by name; a rule that allows every directory (`*`) opens nothing. A `tool.use` *policy* that allows tools in one of your config files or the project's does outrank multi-llm's, and you get a warning.
+- **The limit of those policies.** They bind OpenCode's read, edit and write tools. For a shell command OpenCode 2 checks only the directory it runs in and `cd` targets, so `cat`, `cp` or `rm` with an outside path still runs (1.x refused it). **OpenCode does not confine a write run to your project.** Use another runner, or a container, where that matters.
+- **Progress looks plainer.** OpenCode 2 gives a plugin no pop-up messages and no title on the tool line. The progress and the result are in the tool's output.
+
+### OpenCode in scripts
+
+`opencode run "/multi-llm …"` does not work: OpenCode 2 expands a slash command only in the terminal UI and over its HTTP API, `run` sends the text to the model as it is, and `run --command` is gone. Ask for the command file by name instead, in single quotes because the arguments may hold double ones:
 
 ```bash
-opencode debug config | jq '.command["multi-llm"] != null'   # true = loaded
+opencode run --standalone 'Read ~/.config/opencode/commands/multi-llm.md and follow it with these arguments: --review-plan "plans/my plan.md"'
 ```
 
-**When it does nothing.** The plugin stays listed and the debug log is empty, whatever the cause. In practice it's one of these:
-- **The spec names a version npm doesn't have**, a typo or a version not released yet. Copy the pin from the README.
-- **The first start had no network.**
+With the plugin loaded, name the tool: `Call the multi_llm tool with …`. To run the real command, use the API on a server of your own:
 
-An opencode older than 1.19.4 isn't silent: it refuses the package with a compatibility error.
+```bash
+export OPENCODE_PASSWORD=$(openssl rand -hex 16)
+opencode serve --port 4097 & server=$!
+api() { opencode api --server http://127.0.0.1:4097 "$@"; }
+sleep 5
+id=$(api POST /api/session --data "{\"location\":{\"directory\":\"$PWD\"}}" | jq -r .data.id)
+api POST "/api/session/$id/command" --data '{"name":"multi-llm","text":"--review-plan plans/my-feature.md"}'
+api POST "/api/experimental/session/$id/wait"     # returns when the agent stops
+kill $server
+```
 
-If you have a checkout or the Claude Code plugin, `install-host opencode --check` says which routes are installed. When the entry resolved to nothing, it prints `a package route is DECLARED but did not resolve`.
+## OpenCode npm route
+
+**No release for OpenCode 2 has passed the check of a public npm install yet.** Every version of [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm) up to 0.1.17 is a plugin for OpenCode 1.x, and OpenCode 2 refuses to load it. The first version for OpenCode 2 is 0.1.18. Until this page recommends one, use `install-host opencode` or a local build.
+
+**Local build: name the directory, never the `.tgz`.** `make opencode-package` in a checkout builds the package into `packaging/opencode/`. Add that **directory** (or a `file://` URL of it) to `~/.config/opencode/opencode.json`:
+
+```json
+{ "plugins": ["/abs/path/to/packaging/opencode"] }
+```
+
+After building again, run `opencode service restart`. `uv` must be on `PATH`; the first `/multi-llm` builds the package's Python environment and needs the network or a warm `~/.cache/uv`.
+
+**Checking that it loaded.** `opencode plugin list` prints `multi-llm` in the ID column. A `-` there means the package was found and did not load.
+
+**One route at a time.** A `multi-llm.md` command file hides the plugin's `/multi-llm`: the file runs, the plugin's command does not, and OpenCode does not say so. The `multi_llm` tool stays available. `install-host opencode --check` reports it. To use the plugin, run `uninstall-host opencode`.
+
+**Configuration.** Once per repository, run `/multi-llm --init`. It writes `<git-root>/.multi-llm/providers.yaml`, outside the package, where no upgrade touches it.
+
+**Uninstall.** Delete the entry from the `plugins` list. Your `.multi-llm/providers.yaml` is not touched. The old 1.x downloads in `~/.cache/opencode/packages/` are not used by OpenCode 2 and can be deleted.
 
 **A `0.0.0-stage` version on npm** is npm's own placeholder from the package's first publish, not a release. Never pin it.
 
-**Upgrade.** Bump the pinned version and restart. There is no `opencode plugin update`, and an unpinned entry stays on the version it first resolved to. Each pin installs into its own cache directory, `~/.cache/opencode/packages/<spec>`. Keep the old one until the new version works, then delete it if you like.
-
-**Coming from the file route.** Remove the old command with `uninstall-host opencode`, which covers both scopes by default; `--dry-run` lists the files first. Then add the pin and restart.
-
-If both routes stay installed, the package's command replaces the file's wholesale at startup, so the file is inert rather than a conflict. Removing it is still the clean state:
-- `install-host --all` keeps re-rendering a shim it finds on disk;
-- `install-host opencode --check` prints a `BOTH routes` note naming the removal command.
-
-**Uninstall.** Delete the `plugin` entry. The cache directory `~/.cache/opencode/packages/<spec>` stays on disk, and a later reinstall of the same spec silently reuses it, so `rm -rf` it first, while online. Your `.multi-llm/providers.yaml` is not touched.
-
-**Local build: name the directory, never the `.tgz`.** To try an unreleased change, `make opencode-package` builds, packs and secret-sweeps the package into `packaging/opencode/`. Point `plugin[]` at that **directory** (or a `file://` URL of it) and restart:
-
-```json
-{ "plugin": ["/abs/path/to/packaging/opencode"] }
-```
-
-OpenCode never opens a tarball. A `.tgz` spec resolves to the directory that contains it, so it loads only when that directory happens to be an unpacked package.
-
-The package's own page, with cache and `MULTI_LLM_UV_RUN_ARGS` details, is [`packaging/opencode/README.md`](../packaging/opencode/README.md), also shown on [npm](https://www.npmjs.com/package/opencode-multi-llm).
+The package's own page is [`packaging/opencode/README.md`](../packaging/opencode/README.md).
 
 ## Linux sandboxed CLIs
 

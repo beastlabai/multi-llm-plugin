@@ -270,54 +270,38 @@ def _codex_stdout_captures() -> Set[str]:
 # stub's record of every HTTP request opencode SENT to the provider (our prompt,
 # the tool schemas, the tool results going back), not anything `opencode run`
 # printed. They were half of §4.1's 312 and are not a salvage input. The
-# sibling `.config.json`, `.debug_config.json`, `.stderr.txt`, `.exit.txt`,
+# sibling `.config.json`, `.files.json`, `.stderr.txt`, `.exit.txt`,
 # `auth_list.*.json` and `summary.tsv` are inputs, other commands' output, or
 # rig bookkeeping, and the suffixes already leave them out.
 #
 # Every capture is `none`. The `capture/<version>/` permission probes are driven
-# by `capture/stub.py`, whose scripted reply is the prose `FINAL ANSWER` — or no
-# text at all when the turn ended on a denied tool call.
+# by `capture/stub.py`, whose scripted reply is the prose `FINAL ANSWER`, and the
+# failure cases print no text part at all.
 # --------------------------------------------------------------------------- #
 
 #: The rig's cases (`capture/capture.py:_cases()`), all run on the pin.
 _RIG_CASES = (
-    "auth_error", "builtin_plansdir_build", "builtin_plansdir_ctrl_build",
-    "builtin_plansdir_ctrl_plan", "builtin_plansdir_plan", "builtin_skilldir_build",
-    "builtin_skilldir_ctrl_build", "builtin_skilldir_ctrl_plan",
-    "builtin_skilldir_plan", "builtin_tmp_build", "builtin_tmp_ctrl_build",
-    "builtin_tmp_ctrl_plan", "builtin_tmp_plan", "builtin_toolout_build",
-    "builtin_toolout_plan", "denied_turn", "envperm_plan", "invalid_model",
-    "managed_agent_plan", "managed_toplevel_plan", "org_agent_dbmem_plan",
-    "org_agent_plan", "q2_ustar_agentlayer_build", "q2_ustar_agentlayer_plan",
-    "q2_ustar_toplevel_build", "q2_ustar_toplevel_plan", "run_review",
-    "s41_ask_bash", "s41_ask_read", "s41_cont_read", "s41_deny_bash", "s41_deny_read",
-    "s41_denyallow_file_read", "s41_denyallow_read", "t40_badexp_plan",
-    "t40_badperm_plan", "t40_badpermname_plan", "t40_block_build", "t40_block_plan",
-    "t40_blockcont_build", "t40_blockcont_plan", "t40_cont_build", "t40_cont_plan",
-    "t40_env_block_build", "t40_env_block_plan", "t40_env_none_build",
-    "t40_env_none_plan", "t40_none_build", "t40_none_plan",
-    "t47_inherited_star_build", "t47_inherited_star_ctrl_build", "t47_private_build",
-    "t47_private_plan", "t47_shared_build", "t47_shared_plan",
-    "t47_shared_toplevel_build", "t47_shared_toplevel_plan", "useragent_dir_build",
-    "useragent_dir_plan", "useragent_relist_build", "useragent_relist_ctrl_build",
-    "useragent_relist_ctrl_plan", "useragent_relist_plan",
-    "useragent_relist_private_build", "useragent_relist_private_plan",
-    "useragent_star_build", "useragent_star_plan", "useragent_ustar_build",
-    "useragent_ustar_ctrl_build", "useragent_ustar_ctrl_plan", "useragent_ustar_plan",
-    "write_outofcwd_build",
+    *(f"{case}_{agent}" for agent in ("build", "plan") for case in (
+        "builtin_tmp", "builtin_toolout", "builtin_toolout_ctrl", "env_block",
+        "env_default", "env_example", "ext_block", "ext_default", "hostile_v1",
+        "hostile_v2", "inherited_v1", "inherited_v2", "user_deny", "user_shared",
+        "user_shared_ctrl")),
+    *(f"wildcard_{name}" for name in ("any_depth", "one_or_more", "root", "stars")),
+    *(f"content_{name}" for name in ("cut", "jsonc", "list", "number", "string")),
+    *(f"policy_{name}" for name in ("file", "global", "inherited", "project")),
+    "hostile_v1_ctrl", "hostile_v2_ctrl", "project_switch", "project_switch_undone",
+    "auth_error", "bare_model", "cut_stream", "error_envelope",
+    "invalid_model", "invalid_variant", "no_credential", "question", "quota_error",
+    "rejected_turn", "retry_exhausted", "retry_recovered", "run_review",
+    "shell_paths_build", "subagent_plan", "write_inside_build", "write_inside_plan",
+    "write_outside_build",
 )
 
-#: Every one is `none`: `auth_error` and `invalid_model` are one `error` event
-#: (ProviderAuthError / UnknownError) with no text part; `run_review` closes on
-#: the prose "JSON written to …"; `denied_turn` exits 0 on an auto-rejected
-#: permission whose text parts are only narration, and the raw stream passed
-#: the gate on its tool parts.
+#: Every one is `none`: a failure is an `error` event with no text part;
+#: `run_review` closes on the prose "JSON written to …"; `rejected_turn` closes on
+#: prose too, and its raw stream passed the gate on its tool parts.
 OPENCODE_LABELS: Dict[str, str] = {
-    **{f"capture/{OC_PIN}/{case}.jsonl": "none" for case in _RIG_CASES},
-    # The heads of the two runs that looped on a failed response (loop/README.md):
-    # empty steps only, no text part at all.
-    "loop/error-envelope.head.stdout.txt": "none",
-    "loop/truncated.head.stdout.txt": "none",
+    f"capture/{OC_PIN}/{case}.jsonl": "none" for case in _RIG_CASES
 }
 
 
@@ -463,7 +447,7 @@ TRANSPORT_THAT_PASSED = (
     ("muse", "muse/truncated.stdout.txt"),
     ("codex", "codex/0.156.1/run_0c477c4d_partial.jsonl"),
     ("codex", "codex/0.156.1/code_mode_mcp.jsonl"),
-    ("opencode", f"opencode/capture/{OC_PIN}/denied_turn.jsonl"),
+    ("opencode", f"opencode/capture/{OC_PIN}/rejected_turn.jsonl"),
     ("opencode", f"opencode/capture/{OC_PIN}/run_review.jsonl"),
     # T2.4: goose's envelope, vibe's transcript and qwen's record array are
     # all answer-shaped to the gate (an object with an array-valued key, or an

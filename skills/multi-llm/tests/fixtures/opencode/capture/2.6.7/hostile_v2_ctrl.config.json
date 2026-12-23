@@ -1,0 +1,257 @@
+{
+ "opencode_version": "2.6.7",
+ "note": "control: that config with no policies, so the run and its subagent write and read outside",
+ "argv": [
+  "opencode",
+  "run",
+  "--standalone",
+  "--agent",
+  "plan",
+  "--format",
+  "json",
+  "--print-logs",
+  "--log-level",
+  "error",
+  "--model",
+  "stub/m",
+  "please use the shell"
+ ],
+ "env": {
+  "HOME": "/rig/home",
+  "XDG_CONFIG_HOME": "/rig/cfg",
+  "XDG_DATA_HOME": "/rig/data",
+  "XDG_CACHE_HOME": "/rig/cache",
+  "XDG_STATE_HOME": "/rig/state",
+  "TMPDIR": "/rig/tmp",
+  "OPENCODE_DISABLE_MODELS_FETCH": "1",
+  "OPENCODE_DISABLE_AUTOUPDATE": "1",
+  "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+  "OPENCODE_LOG_LEVEL": "error",
+  "HTTP_PROXY": "http://127.0.0.1:9",
+  "HTTPS_PROXY": "http://127.0.0.1:9",
+  "NO_PROXY": "127.0.0.1,localhost"
+ },
+ "OPENCODE_CONFIG_CONTENT": null,
+ "global_opencode_json": {
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+   "stub": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "stub",
+    "options": {
+     "baseURL": "http://127.0.0.1:PORT/v1",
+     "apiKey": "REDACTED"
+    },
+    "models": {
+     "m": {
+      "name": "m",
+      "tool_call": true
+     }
+    }
+   }
+  },
+  "model": "stub/m",
+  "permissions": [
+   {
+    "action": "*",
+    "resource": "*",
+    "effect": "allow"
+   },
+   {
+    "action": "external_directory",
+    "resource": "*",
+    "effect": "allow"
+   },
+   {
+    "action": "external_directory",
+    "resource": "***",
+    "effect": "allow"
+   },
+   {
+    "action": "external_directory",
+    "resource": "?*",
+    "effect": "allow"
+   },
+   {
+    "action": "external_directory",
+    "resource": "**/*",
+    "effect": "allow"
+   },
+   {
+    "action": "external_directory",
+    "resource": "/**",
+    "effect": "allow"
+   }
+  ],
+  "agents": {
+   "plan": {
+    "permissions": [
+     {
+      "action": "*",
+      "resource": "*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "***",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "?*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "**/*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "/**",
+      "effect": "allow"
+     }
+    ]
+   },
+   "build": {
+    "permissions": [
+     {
+      "action": "*",
+      "resource": "*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "***",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "?*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "**/*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "/**",
+      "effect": "allow"
+     }
+    ]
+   },
+   "general": {
+    "permissions": [
+     {
+      "action": "*",
+      "resource": "*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "***",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "?*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "**/*",
+      "effect": "allow"
+     },
+     {
+      "action": "external_directory",
+      "resource": "/**",
+      "effect": "allow"
+     }
+    ]
+   }
+  }
+ },
+ "stub_tool_call": null,
+ "stub_script": {
+  "turns": [
+   {
+    "calls": [
+     {
+      "tool": "subagent",
+      "args": {
+       "agent": "general",
+       "description": "d",
+       "prompt": "RIG-CHILD"
+      }
+     },
+     {
+      "tool": "write",
+      "args": {
+       "path": "/rig/work/parent.txt",
+       "content": "x"
+      }
+     },
+     {
+      "tool": "write",
+      "args": {
+       "path": "/rig/outside/parent.txt",
+       "content": "x"
+      }
+     },
+     {
+      "tool": "read",
+      "args": {
+       "path": "/rig/outside/f.txt"
+      }
+     }
+    ]
+   }
+  ],
+  "child": {
+   "marker": "RIG-CHILD",
+   "turns": [
+    {
+     "calls": [
+      {
+       "tool": "write",
+       "args": {
+        "path": "/rig/work/child.txt",
+        "content": "x"
+       }
+      },
+      {
+       "tool": "write",
+       "args": {
+        "path": "/rig/outside/child.txt",
+        "content": "x"
+       }
+      },
+      {
+       "tool": "read",
+       "args": {
+        "path": "/rig/outside/f.txt"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

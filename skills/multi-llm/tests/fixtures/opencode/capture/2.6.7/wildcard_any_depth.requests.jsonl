@@ -1,0 +1,3 @@
+{"i": 0, "path": "/v1/chat/completions", "tools": false, "child": false, "nmsgs": 2, "tool_calls": [], "tool_results": []}
+{"i": 1, "path": "/v1/chat/completions", "tools": true, "child": false, "nmsgs": 2, "tool_calls": [], "tool_results": []}
+{"i": 2, "path": "/v1/chat/completions", "tools": true, "child": false, "nmsgs": 4, "tool_calls": [{"name": "read", "arguments": "{\"path\":\"/rig/outside/f.txt\"}"}], "tool_results": ["Read file /rig/outside/f.txt, lines 1-1\n1: outside file"]}

@@ -465,8 +465,7 @@ class TestInvokeWithProvider:
             "timestamp": 1785403158514,
             "sessionID": "ses_TEST",
             "error": {
-                "name": "ProviderAuthError",
-                "data": {"providerID": "google", "message": "API key is missing."},
+                "type": "provider.auth", "message": "API key is missing.", "status": 401,
             },
         })
         mock_result.stderr = ""
@@ -480,7 +479,7 @@ class TestInvokeWithProvider:
         assert result["success"] is False
         assert result["error_code"] == ERROR_SUBPROCESS_FAILED
         assert "exited with code 1" in result["error"]
-        assert "ProviderAuthError: API key is missing." in result["error"]
+        assert "provider.auth: API key is missing." in result["error"]
 
     def test_subprocess_failure_reason_survives_broken_provider_hook(
         self, mock_subprocess, mock_provider_available
@@ -855,8 +854,7 @@ class TestHardFailureStdoutExcerpt:
         {
             "type": "error",
             "error": {
-                "name": "ProviderAuthError",
-                "data": {"providerID": "google", "message": "API key is missing."},
+                "type": "provider.auth", "message": "API key is missing.", "status": 401,
             },
         }
     )
@@ -946,7 +944,7 @@ class TestHardFailureStdoutExcerpt:
         )
 
         assert result["success"] is False
-        assert "ProviderAuthError: API key is missing." in result["error"]
+        assert "provider.auth: API key is missing." in result["error"]
         assert result["details"]["stdout_excerpt"] == self.OPENCODE_ERROR_BODY
 
     # -- the timeout ---------------------------------------------------------

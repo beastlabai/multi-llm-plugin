@@ -127,9 +127,11 @@ dotted name (`next_command.package`) — makes one `verified`. The ledger tests 
 `render_capabilities._verified_cell` flatten a map row into those dotted names, so a nested promotion cannot pass
 unrecorded.
 
-Since T10 (2026-10-01), `codex` and `opencode` carry
-`next_command: {default: verified, package: verified}`, each promoted on container runs that typed the printed command into a fresh
+Since T10 (2026-10-01), `codex` carries
+`next_command: {default: verified, package: verified}`, promoted on container runs that typed the printed command into a fresh
 headless session and saw the dispatcher record the named mode with an unquoted, spaced plan path.
+opencode's two cells were promoted the same way on 1.x and are `documented` again: a major version of a
+host makes every row measured on the old one unproven until it is measured again.
 `claude-code`'s `next_command.skill` is `verified` too (runs 20261001T114907Z
 on `openai/gpt-6-luna` via OpenRouter and 20261001T121548Z on `sonnet` via the
 subscription); its `default` (plugin route) stays `documented`, because the
@@ -199,16 +201,14 @@ one stderr line, and still exits 0.
 
 Which shim uses which form follows each host's measured tool-result cap. Claude Code (`SKILL.md`
 section 4) persists a Bash result over about 30,000 characters behind a 2 KB stub, and the OpenCode
-file shim's host (1.19.5, read off the shipped binary on 2026-11-08) cuts a tool result at 51,200
-bytes or 2,000 lines, keeps the head and tells the model to hand the saved output to a subagent
-rather than read it. Four cores are over that (`apply-suggestions`, `apply-task-suggestions`,
+file shim's host (measured on 2.6.7) cuts a shell result over 51,200 bytes or 2,000 lines in the
+middle: half from the head, half from the tail, and a line between them that names the file with the
+whole output. Four cores are over that (`apply-suggestions`, `apply-task-suggestions`,
 `apply-code-fixes`, `implement`), so both shims read the file, through line `<n>`, paging as their
 read tool asks. The OpenCode package does the same on its tool route: `fetchInstructions` adds the
 surface's `runbook.core_file.option` to its fetch, and the result's `instructions` carries the
 `[CORE_FILE]` line and `runbook.core_file.read` (`multi_llm.TOOL_CORE_FILE_READ`) rather than the
-core. Its result is one JSON line, and opencode's cut keeps whole lines from the head (its
-`Truncate.output`, read off the shipped 1.19.5 binary, applies to a plugin tool's result too), so a
-result over the cap would keep none of itself: those four cores are each over 51,200 bytes once
+core. Its result is one JSON line, so a result cut anywhere is no longer JSON: those four cores are each over 51,200 bytes once
 JSON-escaped. When the file cannot be written the dispatcher prints the core instead, and the package
 attaches that only whole, its end line there and its stdout uncut, and only while the result can
 still be shown whole with it. Otherwise, and when the fetch failed, the result carries
@@ -216,11 +216,12 @@ still be shown whole with it. Otherwise, and when the fetch failed, the result c
 could not be written), and that the model tells the user and stops rather than run the steps from
 memory, every other field as the run left it, as the codex route's `runbook_error` does. Every result
 is bounded besides (`execute` → `boundResult`, `RESULT_MAX_BYTES` = 48 KiB, below opencode's
-default): its long strings are cut in the middle, longest first (the 64 KiB `output` tail before
+cap): its long strings are cut in the middle, longest first (the 64 KiB `output` tail before
 anything else that long), the core kept until nothing else is left to cut, and a result that still
 does not fit keeps its way forward and a `result_error`. A file a host reads is read line by
-line, and opencode's read tool clips a line over 2,000 characters, so no line of an instruction or a
-reference is longer (`tests/test_instruction_line_length.py`, with every placeholder rendered against
+line (opencode's read tool stops at the same cap and names the line to go on from; 1.x also clipped a
+line over 2,000 characters, which 2.6.7 does not), and no line of an instruction or a
+reference is longer than 2,000 characters, the shortest per-line limit seen on a host (`tests/test_instruction_line_length.py`, with every placeholder rendered against
 a long skill directory). The Codex file shim reads pages instead: codex has no file-read tool, and its shell
 keeps the head and the tail of an output over its budget and drops the middle (`…N tokens
 truncated…`), so a printed core, or a `cat` of the file, loses workflow steps while its end line
@@ -447,10 +448,10 @@ and the installer's cannot diverge. `init` is a thin wrapper forwarding to
 
 **`packaging/opencode/` and `packaging/claude/` are further distributions of the same tree, and
 neither is a second host.** The Claude Code plugin closes this section.
-`packaging/opencode/` builds `opencode-multi-llm`, an npm package carrying `skills/multi-llm/` beside a v1
-OpenCode plugin: the `config` hook injects `/multi-llm` from a pack-time
-render of `hosts/opencode/plugin-command.md.tmpl`, and the `tool` hook registers a model-callable
-`multi_llm` whose `execute` composes the dispatcher argv, refuses the flags
+`packaging/opencode/` builds `opencode-multi-llm`, an npm package carrying `skills/multi-llm/` beside an
+OpenCode 2 plugin (a default export `{id, setup}`): `setup` registers `/multi-llm`, whose text is a
+pack-time render of `hosts/opencode/plugin-command.md.tmpl`, and a model-callable
+`multi_llm` tool whose `execute` composes the dispatcher argv, refuses the flags
 it owns, runs the uv preflight and supervises a `--detach`ed run to a terminal result.
 
 The point is that **the plugin knows where it is**: `import.meta.dirname` resolves the skill dir at
@@ -474,9 +475,9 @@ The JS holds no mode word, alias, summary, flag name, exit code or message of it
 the model reads is generated into `dist/cli-surface.json` from
 `modes.py`/`cli_common.py`, and `tests/test_opencode_package.py` greps the committed
 `src/index.mjs` for any of it. `hosts/opencode/shim.md.tmpl` is untouched and stays the file route's
-shim; the two routes are not mutually exclusive, and when both are installed the plugin's
-`config` hook overwrites the file entry wholesale — silently, as far as OpenCode is
-concerned — which is what `install-host --check`'s route-detection note exists to say.
+shim; the two routes are not mutually exclusive, and when both are installed the command FILE hides
+the plugin's command of the same name, silently as far as OpenCode is concerned, while the plugin's
+tool stays. `install-host --check`'s route-detection note says so.
 
 Both package supervisors accept an explicit preview that finishes before detaching without
 requiring a run-id banner. Surface schema v7 exports `dispatcher.foreground_preview_flags`
@@ -494,13 +495,27 @@ runtime module is never staged and `ALLOW_DIRTY=1` cannot see the gap —
 `utils/doctor.py` shipped that way once (2026-09-11), the modes table pointing at a module the
 tarball did not carry, `ModuleNotFoundError` on `doctor` from the staged tree.
 
-**And the plugin factory consumes its input's `client`**: `execute`
-resolves the session's current model from the newest assistant message (`resolveSessionModel`:
-`client.session.messages`, `providerID/modelID` plus `variant` as an
-`:effort` suffix, a bounded budget, never throws) and exports it as
+**The plugin asks the session, not the process.** It runs inside the OpenCode server, by default one
+background service per user that serves every project, so neither its working directory nor its
+environment says anything about the session. `sessionFacts` reads the session's directory and its
+current model (`ctx.session.get`, a bounded budget, never throws), and the model is exported as
 `env[surface.dispatcher.session_model_env]` for the launcher and every poll (the detached worker inherits it through
-`child_env`), echoing `session_model` on the result the way `anchor`
-is echoed.
+`child_env`), with its variant as an `:effort` suffix only when it is one of
+the efforts the adapter splits back off, which the surface lists. The result echoes `session_model` the
+way `anchor` is echoed.
+
+**A cancelled call and an unloaded plugin are two different ends.** A cancellation aborts the run the call
+started. An unload (a config reload, the server stopping) ends only the watching: the detached run goes on,
+and the result hands back the `next` that watches it. When a stopping server does both, the first one decides.
+Before the launch either one starts nothing, and an unloaded call says to send it again.
+
+OpenCode waits 5 s for the result of a cancelled tool. The launcher starts the worker a moment before it prints
+the banner with the run's id, so a cancelled launch that detaches is not killed at once: it has
+`LAUNCH_GRACE_MS` (3 s) to name its run, which is then aborted. Measured with the real dispatcher on a loaded
+machine: the worker starts 0.4 s into the launch, the banner follows 0.3 s later, and the abort takes about
+0.4 s. A launch that names no run in that time is killed, and the result says that a run may have started
+(`run_may_be_live`) and hands back a `status_command`. A commit range typed as a phrase has none, because
+`status` never resolves a range; the message says what sending the call again does instead.
 
 **The `instructions` attachment is gated on the outcome, not only on the mode**
 (`rowNeedsInstructions(row, outcome)`: `supports_detach` **and** an unfinished outcome — a non-null
@@ -519,14 +534,12 @@ itself in numbers**: `relays` (`{attempted, delivered, rejected, unavailable}`) 
 by `execute` — not by the dispatcher — because a silent relay failure was
 undiagnosable.
 
-`client.tui.showToast` persists nothing in `opencode.db` and `warn()` writes
-to a stderr `opencode.log` does not capture, so "the relay never fired", "every POST was
-rejected" and "it fired and the user missed it" left identical evidence: none. Counts only, no
-authored text, under the same rule — what it relays is the dispatcher's `progress_lines`,
-passed through verbatim. `attempted` is exact when the result is composed and
-`unavailable` counts the relays a host carrying no `showToast` route could never
-display; `delivered`/`rejected` settle asynchronously — nothing awaits the
-SDK call, which is what fire-and-forget costs — so the last relay of a call may land in neither.
+Progress goes through the tool context's `progress`, which updates the tool's own part: OpenCode 2 has no
+toast for a plugin. Nothing records a relay that failed, so without the counts "it never fired" and "the
+user missed it" leave the same evidence: none. Counts only, no
+authored text, under the same rule: what it relays is the dispatcher's `progress_lines`,
+passed through verbatim. `attempted` is exact when the result is composed;
+`delivered`/`rejected` settle asynchronously, so the last relay of a call may land in neither.
 
 Read them as a floor: `attempted - delivered - rejected <= 1`. **Both tool routes lift `user_next_step` and
 never follow it** (plans/next-phase-command.md §2.4): `terminalResult` here and the codex MCP
@@ -616,20 +629,46 @@ sees. The shared-version check itself (`--check-bump`) reads the registry and st
 ## Detecting the active route
 
 **`install-host --check` answers a question it never used to ask: *which route is live?***
-`host_install.package_route()` reads the merged host config **first** and stats exactly one computed cache
-path second (`<cache>/packages/<normalized spec>/node_modules/<name>` — the innermost component is load-bearing, since the spec
-directory is created before resolution is attempted and survives every failure as an empty
-directory). Config-first is deliberate: an extracted cache tree is not evidence of an install —
-uninstalling leaves it behind forever, every pin ever used stays beside the current one — and since
-the whole purpose is to warn about *shadowing*, a false shadowing warning is worse than none.
+`host_install.package_route()` reads the host's config files **first** and looks at one place on disk
+second. For opencode (`utils/host_routes/npm.py`, measured on 2.6.7) the files are, lowest precedence first:
+`opencode.json[c]` in the global directory, or in `$OPENCODE_CONFIG_DIR` *instead* of it;
+`$OPENCODE_CONFIG` in addition; `opencode.json[c]` in every directory from the root down to the project;
+then the same files in each `.opencode/` on that walk; and last the document in
+`$OPENCODE_CONFIG_CONTENT`, which the note names as that variable. A relative spec starts from the file that
+holds it, and from the working directory in the variable. `$OPENCODE_DISABLE_PROJECT_CONFIG` set to `1` or
+`true` (any case, nothing else) drops the project's files. Both the `plugins` key and its 1.x spelling
+`plugin` count, an entry is a string or `{"package", "options"}`, and `-multi-llm` or `-*` switches the
+plugin off. A spec is an npm one, whose copy is
+`<cache>/npm/<name>@<version, or latest>/<stamp>/node_modules/<name>` (the newest stamp, and only with the
+innermost component there: the spec directory is created before resolution and survives every failure
+empty), or a local directory, which counts when its `package.json` has our name. A package folder in a
+`plugins/` directory counts with no entry at all. Of several declarations the first that can load is the
+route: OpenCode refuses the later ones as duplicates.
+
+Config-first is deliberate: an extracted cache tree is not evidence of an install, because removing the
+entry leaves it behind, and a false warning is worse than none.
+
+**A 1.x build is not a route.** A payload whose entry file has no `setup` was published for OpenCode 1.x and
+2.x refuses to load it. Row 1 fails and says so, and here `install-host` is the right repair.
+
+**Nor is a package without its entry file**, which is a checkout's `packaging/opencode` before its build, or an
+npm copy that lost the file (`PackageRoute.missing_entry`). Row 1 fails with a repair of its own: build the
+directory, or delete OpenCode's copy so that it is installed again.
 
 Row 1 becomes route-aware rather than skipped (its question is "is a route present and loadable?",
-not "is there a file?"), so a package user is never told to run `install-host` and create
-the duplicate; a declared-but-unresolved route **fails** row 1 with the package route's own repair.
+not "is there a file?"), so the user of a package that loads is never told to run `install-host`, whose
+command would hide the package's; a declared-but-unresolved route **fails** row 1 with the package route's own repair.
 The **note** fires ungated by `path`, so `install-host --all` — the command the
-docs prescribe after every plugin update — says so at the moment it recreates the shadowed shim. It
+docs prescribe after every plugin update — says so at the moment it writes the shim that hides the
+package's command. It
 stays a note and never a row: `install()`'s verify path rolls back on a row failure, so a
 promoted note would roll back an install on any machine carrying a package route.
+
+**Three more notes come from the same sources.** `ignored_config` names a global `config.json` while there is no
+`opencode.json[c]`: 1.x read that file and 2.x does not. `doctor` and `--init` print it too. Nothing renames
+it. `redirected_commands` says that a set `$OPENCODE_CONFIG_DIR` moves the global command directory as well.
+`unread_project_shims` names a project shim while the project switch above is set: OpenCode then loads no
+project command either, so row 1 does not count that shim.
 
 ## Generated host documentation
 
@@ -651,15 +690,15 @@ remains the last known validator hash, rather than claiming a fresh read of miss
 ## OpenCode version updates
 
 **opencode supports its newest release only, and moving it is one command.** `OpenCodeProvider.min_version`
-equals `verified_version`, the newest `opencode-ai` on npm, and `engines.opencode`,
-the package README, the container's `opencode-ai` pin (`package.json`,
+equals `verified_version`, the newest `@opencode/cli` on npm, and `engines.opencode`,
+the package README, the container's `@opencode/cli` pin (`package.json`,
 `package-lock.json`, `cli-versions.lock`) and the mock's `--version` name the same
 release (`tests/test_opencode_version_pins.py` fails otherwise). Below it the executor refuses (exit 3, naming
-`opencode upgrade <pin>`); above it one line warns.
+`opencode upgrade --major <pin>`); above it one line warns.
 
 `make opencode-latest-check` exits 1 when npm has a newer release; `make opencode-bump VERSION=<x.y.z>`
 (`packaging/opencode/bump.py`) re-captures `tests/fixtures/opencode/capture/<v>/`, `auth_list.<v>.json` and
-`debug_config.<v>.json` offline from that release ($0, a localhost stub), deletes the previous
+`config_layers.<v>.json` offline from that release ($0, a localhost stub), deletes the previous
 captures and rewrites every pin. Tests reach the captures through `tests/opencode_fixtures.py`, so a red
 parser test after a bump is the release's change to review, never a reason to re-pin; then
 `make e2e-image` and re-seed the opencode row of `tests/container/cli-surface.yaml`.

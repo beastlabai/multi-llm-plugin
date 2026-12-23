@@ -5,81 +5,50 @@ inside OpenCode — several LLM CLIs in parallel, driven by one command.
 
 ## Install
 
-Add the plugin to your OpenCode config (`~/.config/opencode/opencode.json`) and
-restart:
+Requires **OpenCode 2.6.7 or newer** and [uv](https://docs.astral.sh/uv/). Each
+release of this package supports the OpenCode release that was newest when it was
+cut. It does not load in OpenCode 1.x, and OpenCode 2 does not load the versions
+made for 1.x.
+
+Add the plugin to your OpenCode config, `~/.config/opencode/opencode.json`:
 
 ```json
-{ "plugin": ["opencode-multi-llm@0.1.17"] }
+{ "plugins": ["opencode-multi-llm@0.1.18"] }
 ```
 
 Then `/multi-llm plans/my-feature.md` in a session.
 
-**Pin the version.** An unpinned entry resolves **once and never again**: the
-cache key is the literal spec string, and the installer early-returns whenever
-the package directory already exists. `"opencode-multi-llm"` resolves to
-`@latest` on the first start and then freezes there forever. A semver range
-freezes identically. Upgrading means **bumping the pin and restarting** — that is
-the whole update story, and there is no `opencode plugin update`.
+**Keep the exact version.** It never changes by itself: upgrading means changing
+the number. A bare name stays on the version it first installed until
+`opencode plugin update`; `@latest` and a range are checked at every start and
+once a day, and move without asking.
 
-Requires **OpenCode 1.19.6 or newer** (declared in `engines`, and enforced: an
-older host refuses the plugin with a clear compatibility error) and
-[uv](https://docs.astral.sh/uv/) on the machine. Each release of this package
-supports the OpenCode release that was newest when it was cut, and only that
-one; `opencode upgrade` moves an older host there.
+**OpenCode 2 reads only `opencode.json` and `opencode.jsonc`.** If your config is
+still in `~/.config/opencode/config.json`, which 1.x also read, rename it, or
+nothing in it is in force.
 
 Supported on **Linux**. Windows and macOS are untested on this route (see
-*Caveats*). The first start after an install or a pin change, and the first
-tool call after it, need the network (see *First run*). A spec naming a version
-npm does not have fails silently, like every failure on this route (see
-*Nothing happened, and there is no error*).
+*Caveats*). The first start after an install or a version change, and the first
+tool call after it, need the network (see *First run*).
 
-### Installing a local build — a **directory**, never the `.tgz`
+### Installing a local build: a directory, never the `.tgz`
 
-To run a build of your own instead of the published package, point `plugin[]`
-at the built package **directory**:
+To run a build of your own, name the built package **directory**:
 
 ```json
-{ "plugin": ["/abs/path/to/packaging/opencode"] }
+{ "plugins": ["/abs/path/to/packaging/opencode"] }
 ```
 
-A `file://` URL of that same directory works identically. What does **not** work
-is naming the tarball, and the way it fails is worse than not working. Measured
-2026-09-19 against opencode 1.18.31, four spec forms, each in `plugin[]` on a
-clean `$HOME`:
-
-| `plugin[]` entry | Loaded? |
-| --- | --- |
-| `<dir>` | **yes** |
-| `file://<dir>` | **yes** |
-| `<dir>/opencode-multi-llm-<version>.tgz` | **no** — the command map came back empty |
-| `file://<dir>/opencode-multi-llm-<version>.tgz` | **no** |
-
-OpenCode never opens the archive. A `.tgz` spec resolves to the archive's
-**containing directory** — confirmed by a fifth run with the tarball copied
-*inside* a valid package directory, which loaded. So a tarball path appears to
-work exactly when the directory holding it is itself an unpacked package, and
-`npm pack` writes its tarball straight into the tree it just packed: point at
-`packaging/opencode/opencode-multi-llm-<version>.tgz` after a `make opencode-package`
-and the plugin loads — not because the spec resolved, but because its directory
-did. Copy that tarball anywhere else, name it the same way, and it is a silent
-no-op.
-
-So: extract the tarball and name the extracted directory, or name the staging
-directory the build already produced. Never name the `.tgz`. Verify either way
-with the mutated-key check below, which is the only thing on this route that
-distinguishes loaded from not.
-
-A local directory spec also changes the cache story: there is no
-`~/.cache/opencode/packages/<spec>` entry to clear and no pinning to do, because
-the plugin is read from the path you gave. Re-staging the directory and restarting
-is the whole upgrade.
+A `file://` URL of the same directory works too. OpenCode loads directories, not
+archives, so extract a tarball first. After building again, run
+`opencode service restart`.
 
 ## First run
 
 **The first `/multi-llm` after an install or an upgrade needs network, or a warm
 `~/.cache/uv`.** Two downloads happen, at two different moments:
 
-1. **At startup**, OpenCode fetches the pinned package from npm, once per spec.
+1. **At startup**, OpenCode fetches the package from npm, once per exact version.
 2. **At the first tool call.** Every `/multi-llm` has the model call the
    plugin's `multi_llm` tool, and the first call runs the packaged Python through
    `uv run --frozen --no-dev`. That installs the runtime dependencies (only
@@ -92,46 +61,45 @@ After that the route works offline. This is the difference between "the first
 Each installed version pays for its own venv, and the old one is never reclaimed
 — see *Uninstalling* below.
 
+## Using it from a script
+
+`opencode run "/multi-llm …"` sends that text to the model as it is: `run` does
+not expand slash commands. Ask for the tool by name instead:
+
+```bash
+opencode run --standalone 'Call the multi_llm tool with mode review-plan and plan plans/my-feature.md'
+```
+
 ## Troubleshooting
 
-### Nothing happened, and there is no error
-
-**Every failure on this route exits 0.** The plugin stays listed in `plugin[]`,
-the run reports success, and `--print-logs --log-level DEBUG` writes a **0-byte**
-log. So do not diagnose with a presence check or an exit code — neither proves
-anything. Check for a **mutated key** instead:
+### `/multi-llm` does not exist
 
 ```bash
-opencode debug config | jq '.command["multi-llm"] != null'
+opencode plugin list
 ```
 
-`true` means the plugin loaded and its `config` hook ran. `false` means it did
-not, whatever `plugin[]` says.
+`multi-llm` in the ID column means the plugin loaded. A `-` there means OpenCode
+found the package and could not load it, most often because it is a version for
+1.x. No line at all means it was not installed: the version does not exist on
+npm, or the first start had no network. The exit code of `opencode run` is 0
+either way.
 
-### Clearing the cache — do it **online**
+### `/multi-llm` runs something else
 
-There is no `opencode plugin update` and no cache-clear command. The only support
-hatch is deleting the package's cache directory and restarting:
+A command file of the same name hides the plugin's command, and OpenCode does not
+say so. That is `multi-llm.md` in `commands/` or `command/`, under
+`~/.config/opencode/` or a project's `.opencode/`: what `install-host opencode`
+writes. Delete it to use the plugin. The `multi_llm` tool works in both cases.
+
+### Starting over
+
+OpenCode keeps each version in a directory of its own. Delete it while you are
+online, then start OpenCode again to install that version afresh:
 
 ```bash
-rm -rf ~/.cache/opencode/packages/opencode-multi-llm@0.1.17
+rm -rf ~/.cache/opencode/npm/opencode-multi-llm@0.1.18
+opencode service restart
 ```
-
-Spell the path from the **normalized** spec, which is not always the string in
-your config: `"opencode-multi-llm"` caches at
-`packages/opencode-multi-llm@latest`, and a scoped name nests as
-`packages/@scope/name@version/node_modules/@scope/name/`.
-
-Online this takes about a second and self-heals, and it is also the only thing
-that ever moves an unpinned entry to a newer version. **Offline it turns a
-working plugin into a missing one** — roughly 70 s burned per fetch chain, and the
-plugin comes back only if `~/.npm/_cacache` still holds the packument and
-tarball. Otherwise it is silently dropped at exit 0.
-
-One thing that hatch is *not* for: the spec directory's own `package.json` is an
-**output** of the last resolve and is rewritten by the next one, so hand-editing
-it changes nothing. The authoritative installed version is
-`node_modules/opencode-multi-llm/package.json`.
 
 ### `ModuleNotFoundError: No module named 'yaml'`
 
@@ -166,16 +134,10 @@ Two failure signatures, which look nothing alike:
 
 ## Uninstalling
 
-Delete the `plugin` entry from `opencode.json`. That is all this package ever
-writes — no shim, no file under `~/.config/opencode/commands/`, no provenance
-header anywhere.
+Delete the entry from the `plugins` list. That is all this package ever
+writes to: no command file, nothing else under `~/.config/opencode/`.
 
-**But deleting the line is not deleting the install.** The cache directory
-`~/.cache/opencode/packages/<spec>` stays on disk, and nothing ever reclaims it.
-A later reinstall of that same spec hits the installer's early return and
-silently runs the **old** payload — so a reinstall meant to pick up a newer
-version needs the `rm -rf` above first, online. Deleting the cache directory is
-optional but is not automatic.
+The installed copy stays in `~/.cache/opencode/npm/` until you delete it.
 
 ## Caveats
 
@@ -188,11 +150,17 @@ path argument, the detached worker's process-group signalling, and where OpenCod
 roots its cache. macOS is in the same position. This release is validated on
 Linux.
 
-**Stream parsing is best-effort above opencode 1.19.6.** The shipped parser
-fixtures were captured from that release, which is also this package's declared
-floor. On a newer OpenCode a run prints one warning line, and output that does
-not match the captured shapes degrades to a best-effort read rather than
-failing.
+**Stream parsing is best-effort above opencode 2.6.7.** The shipped parser
+fixtures were captured from that release. On a newer OpenCode a run prints one
+warning line, and output that does not match the captured shapes degrades to a
+best-effort read rather than failing.
+
+**OpenCode does not confine a write run.** multi-llm denies the runs it starts
+every file outside the project, but OpenCode 2 applies that rule to its own file
+tools only: a shell command such as `cp` or `rm` with an outside path still runs.
+
+**No pop-ups and no title on the tool line.** OpenCode 2 offers a plugin neither.
+Progress and results are in the tool's output.
 
 ## License
 

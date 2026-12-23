@@ -16,13 +16,14 @@ cancellation          ``opencode-package-gate-cancellation``
 
 **Every row runs the INSTALLED package** — `route: package`, opencode's own
 config declaring the payload Dockerfile §10b staged at
-`/opt/mllm/opencode-plugin`, no file shim — **from a real `opencode run`**,
-typed the way a user types it (`--command multi-llm -- <args>`), with the host's
+`/opt/mllm/opencode-plugin`, no file shim — **in a real opencode session**: a
+private `opencode serve`, told to run `/multi-llm <args>` the way opencode's own
+interfaces tell it (`container/opencode_session.py`), with the host's
 model a loopback stub scripted to make ONE `multi_llm` call. No credential, no
 route out (`--creds none` runs under `--network none`), $0. The in-container
 driver is `container/opencode_package_gate.py`; what it measured lands in the
-bundle as `opencode-gate.json` beside the process samples, the host's own
-`--format json` streams, the uv wrapper's receipts and the exported plan dir.
+bundle as `opencode-gate.json` beside the process samples, the host session's
+events, the uv wrapper's receipts and the exported plan dir.
 
 **Each grader writes `gate-grader.json` into its bundle** — the shape
 plans/opencode-plugin-publish.impl-contract.md fixes, which `release_gate.py

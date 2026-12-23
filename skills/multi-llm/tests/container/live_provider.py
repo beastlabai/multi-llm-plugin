@@ -209,18 +209,11 @@ def redact(text: str, secrets) -> str:
 #: Directories inside a seed tree that are UPSTREAM ARTIFACTS rather than our
 #: templates, skipped by both :func:`render_seed` and :func:`seed_guards`.
 #:
-#: MEASURED, and it is opencode that forces it. Its seed is not a config file: the
-#: image's warm-up bakes the whole cold-start tree into it — 3,654 files, 67 MB of
-#: ``node_modules`` plus the 4 MB models.dev catalogue — because a fresh
-#: ``opencode run`` otherwise npm-installs ~63 MB before it answers anything. Two
-#: consequences, both of which turn a green row red for no reason:
-#:
-#: * 68 of those files contain the substring ``localhost`` (``zod``'s test
-#:   fixtures, ``kubernetes-types``' declarations, the opencode SDK's own dev
-#:   server). ``seed_guards``' stub-address check would fail the row on every one
-#:   of them, and none is an endpoint this row could POST to;
-#: * rendering means READING and rewriting all 3,654, to substitute tokens that
-#:   appear in exactly three of them.
+#: A CLI unpacks its own files under these names (opencode its helper executables,
+#: linked in from the image; an npm-installed plugin its whole tree), and vendored
+#: text legitimately contains ``localhost`` or ``{{``. ``seed_guards``'
+#: stub-address check would fail the row on it, and none of it is an endpoint this
+#: row could POST to.
 #:
 #: Excluding these two names narrows nothing that matters: they hold no
 #: ``{{token}}``, and the endpoint a row really reached is graded off the DNS log
@@ -253,12 +246,11 @@ def render_seed(cli: str, home: Path, base_url: str, api_key_env: str,
     secret inside a seed tree is a committed credential).
 
     ``drop`` removes named files from the COPY, for a tree that is part live
-    configuration and part stub artifact. Wave 3.2 is what needs it: opencode's
-    seed carries both the baked cold-start tree this lane cannot run without AND
-    a stored credential (``.local/share/opencode/auth.json``) whose committed
+    configuration and part stub artifact. codex and opencode need it: each seed
+    carries a stored credential (``.local/share/opencode/auth.json``) whose committed
     value is the stub's session key — which on this lane would SHADOW the real
     ``OPENROUTER_API_KEY`` with a string worth nothing. ``--no-seed`` is
-    all-or-nothing and would throw away the 67 MB warm tree with it; a per-file
+    all-or-nothing; a per-file
     drop says the same thing at the resolution the tree actually has. Every
     dropped path is returned in the evidence, so "the file was removed" and "the
     file was never there" stay distinguishable after the fact.
@@ -321,8 +313,8 @@ def seed_guards(home: Path, base_url: str,
 
     ``require_base_url`` turns (ii) off for a row whose endpoint DOES NOT TRAVEL
     IN THE SEED — the CLI routes itself and the seed is there for other first-run
-    facts (opencode's baked cold-start tree; claude-code's onboarding and trust
-    entry). That is a real relaxation and it is per-row, declared host-side with
+    facts (claude-code's onboarding and trust entry), or it routes itself through
+    its own catalogue (opencode). That is a real relaxation and it is per-row, declared host-side with
     its measurement, never a default: guard (i) and the stub-address half of (ii)
     still run over the whole tree, and the endpoint a row REACHED is graded by
     assertion 1 off the DNS log — evidence about the wire rather than about a
@@ -460,7 +452,6 @@ def main() -> int:
                              "rendering (repeatable), for a tree that is part "
                              "live configuration and part stub artifact. See "
                              "`render_seed`'s docstring: opencode's seed carries "
-                             "both the baked cold-start tree this lane needs and "
                              "a stored credential whose committed value would "
                              "shadow the real key. The host driver decides; the "
                              "per-row measurement lives in SEED_DROP in the test "

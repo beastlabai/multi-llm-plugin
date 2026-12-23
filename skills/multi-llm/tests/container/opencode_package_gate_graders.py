@@ -32,7 +32,7 @@ PAYLOAD_SKILL_DIR = f"{INSTALLED_ROOT}/skills/multi-llm"
 #: The checkout copy every other row dispatches from. Seeing it here means the
 #: row graded the wrong object.
 CHECKOUT_SKILL_DIR = "/opt/mllm/skill"
-#: The host binary `opencode run` and `opencode serve` are, as `/proc` names it.
+#: The host's own `opencode serve`, as `/proc` names its binary.
 #: The fan-out's own opencode goes through `/opt/mllm/bin` and is the worker's
 #: descendant, never its ancestor.
 HOST_OPENCODE = "/opt/mllm/real/opencode"
@@ -175,8 +175,11 @@ class Bundle:
         return [e["scripted"] for e in self.stub_entries(leg)
                 if (e.get("scripted") or {}).get("phase") == "call"]
 
-    def tap(self) -> list[dict]:
-        return _jsonl(self.out / str(self.gate.get("tap") or "-"))
+    def turn_facts(self, leg: dict) -> set:
+        """What the stub recognised in the leg's turn (never its title request,
+        which advertises no tools)."""
+        return {fact for e in self.stub_entries(leg) if e.get("has_tools")
+                for fact in e.get("facts") or []}
 
     # -- the dispatcher ---------------------------------------------------- #
     def dispatcher_dirs(self) -> list[str]:
@@ -204,6 +207,12 @@ class Bundle:
         return {}
 
     # -- the process table ------------------------------------------------- #
+    def process(self, identity: dict | None) -> dict:
+        """The sampled process an identity names: its pid AND its start time."""
+        wanted = ((identity or {}).get("pid"), (identity or {}).get("start"))
+        return next((p for p in self.processes
+                     if (p.get("pid"), p.get("start")) == wanted), {})
+
     def alive_at_end(self, process: dict) -> bool:
         return (process.get("last_seen") == self.final_sample
                 and process.get("state") != "Z")
@@ -344,8 +353,7 @@ def common_checks(bundle: Bundle) -> tuple[dict, dict]:
     """
     result = bundle.result
     gate = bundle.gate
-    debug = gate.get("debug_config") or {}
-    origins = [str(o.get("spec")) for o in debug.get("plugin_origins") or []]
+    loaded = gate.get("loaded") or {}
     dirs = bundle.dispatcher_dirs()
     scripts = bundle.dispatcher_scripts()
     tool_argvs = [part["result"].get("argv") for leg in bundle.legs()
@@ -360,8 +368,8 @@ def common_checks(bundle: Bundle) -> tuple[dict, dict]:
         "timed_out": result.timed_out,
         "cap_reason": result.cap_reason,
         "wall_clock_s": result.wall_clock_s,
-        "plugin": (gate.get("wiring") or {}).get("plugin"),
-        "plugin_origins": origins,
+        "plugins": (gate.get("wiring") or {}).get("plugins"),
+        "loaded": loaded,
         "file_shims": gate.get("file_shims"),
         "receipts": len(bundle.receipts),
         "dispatcher_dirs": dirs,
@@ -384,10 +392,18 @@ def common_checks(bundle: Bundle) -> tuple[dict, dict]:
             and (result.container_posture.get("network") or {}).get(
                 "default_route") is False
             and not (result.host_posture.get("mismatches") or [])),
-        "package_declared": (gate.get("wiring") or {}).get("plugin")
-        == [INSTALLED_ROOT],
-        "plugin_loaded_from_installed_root": f"file://{INSTALLED_ROOT}" in origins,
-        "no_file_shim": gate.get("file_shims") == [],
+        "package_declared": (gate.get("wiring") or {}).get("plugins")
+        == [INSTALLED_ROOT] == loaded.get("plugins_declared"),
+        # opencode's own answer, per plugin: a config entry is there whether or
+        # not anything loaded from it.
+        "plugin_loaded_from_installed_root": [
+            (p.get("target"), p.get("status"))
+            for p in loaded.get("plugins_loaded") or []] == [(INSTALLED_ROOT, "active")],
+        # A command of the same name in a config file or a command file hides the
+        # plugin's.
+        "no_file_shim": (gate.get("file_shims") == []
+                         and "multi-llm" not in (loaded.get("config_commands")
+                                                 or [])),
         "dispatcher_ran_from_installed_payload": (
             bool(bundle.receipts) and dirs == [PAYLOAD_SKILL_DIR]
             and scripts == [f"{PAYLOAD_SKILL_DIR}/multi_llm.py"]
@@ -459,30 +475,29 @@ def _written(leg: dict) -> list[str]:
 def grade_init_status(result: harness.RowResult) -> tuple[dict, dict, None]:
     bundle = Bundle(result)
     checks, observed = common_checks(bundle)
-    debug = bundle.gate.get("debug_config") or {}
+    loaded = bundle.gate.get("loaded") or {}
     init, status = bundle.leg("init"), bundle.leg("status")
     init_result, status_result = _tool_result(init), _tool_result(status)
     init_added = sorted(name for name, (before, after)
                         in (init.get("census_delta") or {}).items()
                         if before is None and after)
     init_written, status_written = _written(init), _written(status)
-    facts = {fact for e in bundle.stub_entries(init) for fact in e.get("facts") or []}
+    facts = {leg.get("label"): sorted(bundle.turn_facts(leg)) for leg in (init, status)}
     status_payload = status_result.get("result") or {}
     # The skill dir the command's legs ran, read off the tool's own uv argv:
-    # the template this build ships names no path, so there is nothing to
-    # read one off on the config side (`debug_config` in the driver).
+    # the instructions this build ships name no path, so there is nothing to
+    # read one off on the prompt's side.
     command_dirs = sorted({str(_option(part["result"].get("argv") or [], "--project"))
                            for leg in (init, status)
                            for part in leg.get("tool_parts") or []
                            if isinstance(part.get("result"), dict)})
     command_skill_dir = command_dirs[0] if len(command_dirs) == 1 else None
     observed.update({
-        "command_keys": debug.get("command_keys"),
+        "command_names": loaded.get("command_names"),
         "command_skill_dir": command_skill_dir,
         "command_skill_dir_source": "the tool's uv argv (--project), init and status legs",
-        "template_matches_payload": debug.get("template_matches_payload"),
-        "description_matches_payload": debug.get("description_matches_payload"),
-        "init_facts": sorted(facts),
+        "description_matches_payload": loaded.get("description_matches_payload"),
+        "turn_facts": facts,
         "workspace_set_aside": bundle.gate.get("workspace_set_aside"),
         "init": {k: init_result.get(k) for k in ("ok", "state", "exit", "error",
                                                   "artifacts")},
@@ -496,22 +511,23 @@ def grade_init_status(result: harness.RowResult) -> tuple[dict, dict, None]:
         "status_census_delta": status.get("census_delta"),
         "status_written": status_written,
         "status_watch": status.get("workspace_watch"),
-        "legs": [{k: leg.get(k) for k in ("label", "exit", "timed_out",
+        "legs": [{k: leg.get(k) for k in ("label", "outcome", "error", "timed_out",
                                           "wall_clock_s", "error_events")}
                  for leg in bundle.legs()],
     })
     checks.update({
-        "command_registered": "multi-llm" in (debug.get("command_keys") or []),
-        # `command["multi-llm"]` is the payload's `dist/command.md` byte for
-        # byte, every `{SKILL_DIR}` resolved to the payload's tree, recomputed
-        # from the INSTALLED bytes — so only this payload's hook made it.
-        "command_is_the_payloads_own": (
-            debug.get("template_matches_payload") is True
-            and debug.get("description_matches_payload") is True),
+        "command_registered": (
+            "multi-llm" in (loaded.get("command_names") or [])
+            and loaded.get("description_matches_payload") is True),
+        # The prompt that reached the model on both legs: the text typed after
+        # the command, unchanged, a blank line, and the payload's own
+        # instructions, recomputed from the INSTALLED `dist/command.md` — so only
+        # this payload's command submitted it.
+        "command_submitted_the_payloads_prompt": all(
+            "command_prompt" in seen for seen in facts.values()),
         "command_ran_the_payload_skill_dir": command_skill_dir == PAYLOAD_SKILL_DIR,
-        "command_expanded_into_the_turn": "multi_llm_command" in facts,
-        "opencode_runs_exited_zero": all(
-            leg.get("exit") == 0 and not leg.get("timed_out")
+        "sessions_ended_on_their_own": all(
+            leg.get("outcome") == "succeeded" and not leg.get("timed_out")
             for leg in (init, status)),
         "init_returned_success": (
             init_result.get("ok") is True and init_result.get("exit") == EXIT_OK
@@ -700,7 +716,7 @@ def grade_completion(result: harness.RowResult) -> tuple[dict, dict, None]:
              if not (plan_dir and name.startswith(plan_dir + "/"))
              and name not in transient]
     observed.update({
-        "tool_parts": [{k: p.get(k) for k in ("status", "error", "title")}
+        "tool_parts": [{k: p.get(k) for k in ("status", "error")}
                        for p in leg.get("tool_parts") or []],
         "terminal": {k: terminal.get(k) for k in ("ok", "state", "exit", "run_id",
                                                    "log", "polls", "launch_state",
@@ -716,7 +732,7 @@ def grade_completion(result: harness.RowResult) -> tuple[dict, dict, None]:
         "workspace_written": written,
         "transient_bookkeeping": transient,
         "stray_writes": stray,
-        "opencode_exit": leg.get("exit"),
+        "session_outcome": leg.get("outcome"),
     })
     checks.update({
         "exactly_one_terminal_result": (
@@ -740,7 +756,8 @@ def grade_completion(result: harness.RowResult) -> tuple[dict, dict, None]:
         # Every path the leg moved, ends AND everything the watch saw between,
         # is under the plan's dir, the run's transient registry entry aside.
         "no_stray_writes": watch_complete(watch) and bool(written) and not stray,
-        "opencode_run_exited_zero": leg.get("exit") == 0 and not leg.get("timed_out"),
+        "session_ended_on_its_own": (leg.get("outcome") == "succeeded"
+                                     and not leg.get("timed_out")),
     })
     return checks, observed, None
 
@@ -782,31 +799,23 @@ def grade_cancellation(result: harness.RowResult) -> tuple[dict, dict, str | Non
     workers = bundle.workers(run_id)
     descendants = [p for p in bundle.processes if any(
         w["pid"] in bundle.ancestors(p["pid"]) for w in workers)]
-    provider = abort.get("provider_at_abort") or {}
+    turn = abort.get("provider_at_abort") or {}
+    client, server = turn.get("client") or {}, turn.get("server") or {}
     still = abort.get("supervising_at_abort") or {}
-    taps = [t for t in bundle.tap() if t.get("tool") == "multi_llm"]
-    report = {}
-    if len(taps) == 1:
-        try:
-            report = json.loads(taps[0].get("output") or "")
-        except ValueError:
-            report = {}
+    parts = leg.get("tool_parts") or []
+    report = (parts[0].get("result") or {}) if len(parts) == 1 else {}
     message = str(report.get("message") or "")
     log_path = run.get("log_path")
     events_errors = leg.get("error_events") or []
-    messages = _json(bundle.out / "gate-session-messages.json") or []
-    tool_states = [p.get("state") for m in messages if isinstance(m, dict)
-                   for p in m.get("parts") or []
-                   if p.get("type") == "tool" and p.get("tool") == "multi_llm"]
     method = (f"{abort.get('method')} with id {abort.get('session_id')} — "
               f"{abort.get('via')}") if abort.get("sent") else None
     observed.update({
         "abort": {k: abort.get(k) for k in ("method", "via", "sent", "session_id",
-                                             "sessions_listed", "http_status",
-                                             "response", "sent_at_s", "tap_seen")},
+                                             "response", "error", "sent_at_s",
+                                             "provider_alive_after")},
         "supervising_poll": poll,
         "supervising_at_abort": still,
-        "provider_at_abort": provider,
+        "provider_at_abort": turn,
         "banner": banner,
         "run_at_abort": at_abort.get("run"),
         "run_at_dispatch": dispatch,
@@ -821,9 +830,9 @@ def grade_cancellation(result: harness.RowResult) -> tuple[dict, dict, str | Non
         "descendants_alive_at_end": [p for p in descendants if bundle.alive_at_end(p)],
         "report": {k: report.get(k) for k in ("state", "ok", "reason", "run_id", "log",
                                                "abort_dispatched", "message")},
-        "client_exit": leg.get("exit"),
-        "client_error_events": events_errors,
-        "session_tool_states": tool_states,
+        "session_outcome": leg.get("outcome"),
+        "session_error_events": events_errors,
+        "tool_status": [p.get("status") for p in parts],
     })
     checks.update({
         "abort_sent_while_supervising_a_claimed_run": (
@@ -831,16 +840,18 @@ def grade_cancellation(result: harness.RowResult) -> tuple[dict, dict, str | Non
             and run_id == banner.get("run_id")
             and (at_abort.get("run") or {}).get("state") == "running"),
         # Mid-run, concretely: the fan-out's provider turn alive in the worker's
-        # group and the tool's poll of the claimed run still in flight.
+        # group (the real CLI, and the private server it started), a completion
+        # request of it held at the provider, and the tool's poll of the claimed
+        # run still in flight.
         "abort_landed_mid_run": (
-            bool(group) and provider.get("pgid") == group
+            bool(group) and client.get("pgid") == group
+            and server.get("ppid") == client.get("pid")
+            and (turn.get("requests_held") or 0) >= 1
             and still.get("run_id") == run_id),
-        "session_abort_accepted": (abort.get("http_status") == 200
-                                   and str(abort.get("response")).strip() == "true"),
-        "session_reported_aborted": any(
-            (e or {}).get("name") == "MessageAbortedError" for e in events_errors)
-        or any((s or {}).get("error") == "Tool execution aborted"
-               for s in tool_states),
+        "session_abort_accepted": (
+            isinstance(abort.get("response"), dict)
+            and abort["response"].get("interrupted") is True),
+        "session_reported_aborted": leg.get("outcome") == "interrupted",
         "tool_dispatched_abort_for_the_run": (
             len(abort_receipts) == 1
             and bool(abort_processes) and bool(serve_pid)
@@ -873,8 +884,18 @@ def grade_cancellation(result: harness.RowResult) -> tuple[dict, dict, str | Non
             bundle.alive_at_end(p) for p in in_group),
         "no_worker_descendant_survives": bool(workers) and not any(
             bundle.alive_at_end(p) for p in descendants),
+        # Named before the abort, by pid and start time, and gone after it. The
+        # server leads a session of its own, so a kill of the worker's group
+        # never reaches it: it has to end because its client did.
+        "provider_client_and_server_are_gone": (
+            abort.get("provider_alive_after") == []
+            and all(bool(bundle.process(p)) and not bundle.alive_at_end(bundle.process(p))
+                    for p in (client, server))),
+        # Read from the call opencode recorded, so a report that came later than
+        # opencode waits for one is a report nobody sees, and fails here.
         "report_names_the_run_and_its_log": (
-            len(taps) == 1 and report.get("run_id") == run_id
+            len(parts) == 1 and parts[0].get("status") == "completed"
+            and report.get("run_id") == run_id
             and bool(log_path) and report.get("log") == log_path
             and report.get("abort_dispatched") is True
             and bool(run_id) and run_id in message and log_path in message),

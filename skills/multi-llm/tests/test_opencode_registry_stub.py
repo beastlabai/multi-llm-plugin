@@ -124,7 +124,7 @@ class TestTheShapes:
             assert server.route("GET", "/-/ping")[0] == 200
 
     @pytest.mark.parametrize("method, path", [
-        ("GET", "/@opencode-ai%2fplugin"),
+        ("GET", "/@opencode%2fplugin"),
         ("GET", "/another-package"),
         ("GET", f"/{NAME}/9.9.9"),
         ("GET", f"/{NAME}/-/{NAME}-9.9.9.tgz"),

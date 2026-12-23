@@ -34,7 +34,10 @@ would be shipped for nothing and would fail that assertion.
 from __future__ import annotations
 
 import ast
+import fnmatch
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -85,11 +88,11 @@ class TestWhatItCopiesAndWhatItRefusesTo:
         """
         rig = _seed(tmp_path, "opencode", {
             ".config/opencode/opencode.json":
-                '{"provider": {"stub": {"options": '
+                '{"providers": {"stub": {"settings": '
                 '{"baseURL": "{{base_url}}", "apiKey": "{{stub_session_key}}"}}}}',
             ".local/share/opencode/auth.json":
                 '{"openrouter": {"type": "api", "key": "{{stub_session_key}}"}}',
-            ".config/opencode/node_modules/pkg/index.js": "module.exports = 1;\n",
+            ".config/opencode/agents/reviewer.md": "Review.\n",
         })
         monkeypatch.setattr(entrypoint, "RIG_DIR", rig)
         home = tmp_path / "home"
@@ -99,29 +102,21 @@ class TestWhatItCopiesAndWhatItRefusesTo:
         assert not (home / ".config" / "opencode" / "opencode.json").exists()
         assert not (home / ".local" / "share" / "opencode" / "auth.json").exists()
         # ...and the tree the skip exists to protect still arrived whole.
-        assert (home / ".config" / "opencode" / "node_modules" / "pkg"
-                / "index.js").is_file()
+        assert (home / ".config" / "opencode" / "agents" / "reviewer.md").is_file()
 
     def test_a_brace_that_is_not_a_seed_token_is_not_a_skip(self, tmp_path,
                                                             monkeypatch):
-        """The node_modules regression, in one file.
-
-        MEASURED in `mllm-e2e:local`: six files inside opencode's own baked
-        ``node_modules`` carry `{{` and none of them is a seed template —
-        `effect/dist/Graph.js`, `effect/src/Graph.ts`, two `httpApiScalar`
-        bundles and `zod/src/v4/core/errors.ts`. A brace-shaped heuristic drops
-        them out of the very tree the seeding exists to deliver, silently and
-        only in the offline posture, which is the hardest place to notice it.
+        """A file may legitimately carry `{{` (a bundled template, a JSX style).
+        A brace-shaped heuristic would drop it silently and only in the offline
+        posture, which is the hardest place to notice it.
         """
         rig = _seed(tmp_path, "opencode", {
-            ".config/opencode/node_modules/zod/src/v4/core/errors.ts":
-                'const tpl = "{{issue}} at {{path}}";\n',
+            ".config/opencode/commands/report.md": "Fill in {{issue}} at {{path}}.\n",
         })
         monkeypatch.setattr(entrypoint, "RIG_DIR", rig)
         home = tmp_path / "home"
         assert entrypoint.seed_host_home("opencode", home) == []
-        assert (home / ".config" / "opencode" / "node_modules" / "zod" / "src"
-                / "v4" / "core" / "errors.ts").is_file()
+        assert (home / ".config" / "opencode" / "commands" / "report.md").is_file()
 
     def test_it_merges_into_an_existing_home(self, tmp_path, monkeypatch):
         """`stage_host` and the two `wire_*` paths all write into the same tmpfs
@@ -271,3 +266,107 @@ class TestTheDiscoveryTierReallyCallsIt:
             "as separate statements, so their order is no longer pinned")
         for seeded, staged in blocks:
             assert max(seeded) < min(staged)
+
+
+class TestTheHostsOwnImageLinks:
+    """`redirect.yaml`'s `seed_links`, applied to a host's `$HOME` too: opencode
+    unpacks its ripgrep into `~/.cache/opencode/bin`, which is noexec here."""
+
+    def _rig(self, tmp_path, monkeypatch, target: Path) -> Path:
+        rig = _seed(tmp_path, "opencode", {".config/opencode/note.md": "x\n"})
+        (rig / "redirect.yaml").write_text(
+            "clis:\n  - cli: opencode\n    seed_links:\n"
+            f"      .cache/opencode/bin: {json.dumps(str(target))}\n", encoding="utf-8")
+        monkeypatch.setattr(entrypoint, "RIG_DIR", rig)
+        return tmp_path / "home"
+
+    @pytest.mark.skipif(os.name == "nt", reason="the image is Linux")
+    def test_seeding_the_host_links_the_images_executables(self, tmp_path, monkeypatch):
+        target = tmp_path / "opencode-bin"
+        (target / "ripgrep").mkdir(parents=True)
+        home = self._rig(tmp_path, monkeypatch, target)
+        entrypoint.seed_host_home("opencode", home)
+        link = home / ".cache" / "opencode" / "bin"
+        assert link.is_symlink() and (link / "ripgrep").is_dir()
+        # Seeding twice, or after the CLI made the directory itself, is no error.
+        assert entrypoint.link_image_trees("opencode", home) == []
+
+    def test_a_target_the_image_lacks_stops_the_row(self, tmp_path, monkeypatch):
+        home = self._rig(tmp_path, monkeypatch, tmp_path / "absent")
+        with pytest.raises(SystemExit, match="Rebuild it"):
+            entrypoint.seed_host_home("opencode", home)
+
+    def test_every_opencode_wiring_path_links_them(self):
+        """Each tier wires `$HOME` through its own function; one that forgot the
+        link would run a host whose every `grep` fails."""
+        tree = ast.parse(Path(entrypoint.__file__).read_text(encoding="utf-8"))
+        callers = {f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+                   for n in ast.walk(f) if isinstance(n, ast.Call)
+                   and getattr(n.func, "id", "") == "link_image_trees"}
+        assert callers == {"seed_host_home", "wire_stub_host", "wire_credentials",
+                           "wire_fallback_credentials"}
+
+
+class TestTheOpencodeHostConfig:
+    """What `_write_opencode_config` renders, in OpenCode 2's own shape."""
+
+    def _write(self, tmp_path, monkeypatch, route: str) -> dict:
+        plugin = tmp_path / "plugin"
+        plugin.mkdir()
+        (plugin / "package.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(entrypoint, "OPENCODE_PLUGIN_DIR", plugin)
+        entrypoint._write_opencode_config(tmp_path / "home", "vendor/model", route)
+        return json.loads((tmp_path / "home/.config/opencode/opencode.json")
+                          .read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _effect(document: dict, action: str, resource: str) -> str:
+        """The last rule that matches wins; `*` also matches `/`."""
+        effect = "allow"
+        for rule in document["permissions"]:
+            if rule["action"] == action and fnmatch.fnmatchcase(resource, rule["resource"]):
+                effect = rule["effect"]
+        return effect
+
+    def test_the_file_route_declares_no_plugin_and_opens_only_the_skill_tree(
+            self, tmp_path, monkeypatch):
+        document = self._write(tmp_path, monkeypatch, "file")
+        assert "plugins" not in document
+        assert document["providers"]["openrouter"]["models"] == {
+            "vendor/model": {"name": "vendor/model"}}
+        inside = f"{entrypoint.SKILL_DIR}/references/*"
+        assert self._effect(document, "external_directory", inside) == "allow"
+        assert self._effect(document, "external_directory", "/etc/*") == "deny"
+        assert self._effect(document, "shell", "uv run x") == "allow"
+        assert self._effect(document, "webfetch", "https://x") == "deny"
+
+    def test_the_package_route_adds_the_plugin_and_its_payload(self, tmp_path, monkeypatch):
+        document = self._write(tmp_path, monkeypatch, "package")
+        plugin = str(tmp_path / "plugin")
+        assert document["plugins"] == [plugin]
+        assert self._effect(document, "external_directory", f"{plugin}/skills/*") == "allow"
+        assert self._effect(document, "external_directory",
+                            f"{tmp_path}/home/.cache/opencode/npm/*") == "allow"
+        assert self._effect(document, "external_directory", "/etc/*") == "deny"
+
+    def test_no_1x_key_is_left_in_either(self, tmp_path, monkeypatch):
+        for route in ("file", "package"):
+            root = tmp_path / route
+            root.mkdir()
+            assert not {"plugin", "provider", "permission", "agent"} & set(
+                self._write(root, monkeypatch, route))
+
+
+class TestAHostProgram:
+    def test_a_cli_is_the_genuine_binary_and_a_rig_script_the_rigs(self, tmp_path, monkeypatch):
+        real, rig = tmp_path / "real", tmp_path / "rig"
+        for directory, name in ((real, "codex"), (rig, "opencode_session.py")):
+            directory.mkdir()
+            (directory / name).write_text("", encoding="utf-8")
+        monkeypatch.setattr(entrypoint, "REAL_DIR", real)
+        monkeypatch.setattr(entrypoint, "RIG_DIR", rig)
+        assert entrypoint.host_program(["codex", "exec", "x"]) == [str(real / "codex"), "exec", "x"]
+        assert entrypoint.host_program(["opencode_session.py", "--", "--ask"]) == [
+            sys.executable, str(rig / "opencode_session.py"), "--", "--ask"]
+        with pytest.raises(SystemExit, match="no real host binary"):
+            entrypoint.host_program(["opencode", "run"])

@@ -4566,34 +4566,27 @@ hosts:
       target: "$HOME/.config/opencode/commands/multi-llm.md"
       provenance: verified
       measured: >
-        Green (exit 0, five rows OK) on a COMPLETELY FRESH $HOME with no
-        credential at all — row 5 reported `auth=ok, version=1.18.18`. See the
-        auth_check note below: that is not the same thing as being authenticated.
-        Installing also creates ~/.local/share/opencode/opencode.db, so this host
-        writes state during the stage step.
+        Green (exit 0, five rows OK) with the seeded homes this lane gives the
+        runner: `auth=ok, version=2.6.7`. Measured 2026-12-22 with this rig's own
+        staging step outside the image. The auth probe starts a private server,
+        which creates the database of the home it runs in.
     reload: new-session
     list_step:
       # THE ONE CREDENTIAL-FREE DISCOVERY ASSERTION IN THE MATRIX, and the reason
       # the --creds none tier is worth shipping at all.
-      form: debug-config
-      command: "opencode debug config"
-      assert: 'json["command"] contains "multi-llm"'
+      form: command-list
+      command: "opencode api --standalone GET /api/command"
+      assert: 'json["data"][].name contains "multi-llm"'
       provenance: verified
       note: >
-        MEASURED offline, under --network none, with no credential and no model
-        call: `opencode debug config` emits the resolved configuration as JSON,
-        and an installed command appears under its `command` key by name. After
-        `install-host opencode --global` the key list is exactly ["multi-llm"],
-        carrying the shim's own description.
-        This is strictly better than the previously recorded fallback
-        (`opencode run --command multi-llm -- "--help"`), which is an AGENT
-        invocation: it needs a model, so it costs a credential and cannot run in
-        the free tier. That form is still what an end user types, so it stays the
-        `invoke_argv`; it is simply not the listing.
-        NOTE `opencode debug skill` is the WRONG surface and looks right: it lists
-        *skills*, our shim installs as a *command*, and it happily returns exit 0
-        listing only the built-in `customize-opencode` — a green command that
-        proves nothing.
+        MEASURED offline on 2.6.7 with no credential and no model call: the server
+        lists its commands by name, an installed command file among them. The rig
+        asks a private `opencode serve` rather than the one-shot command above,
+        because command files load after the server starts to answer and the first
+        answer can be an empty list; it polls until ours is there or 20 s pass.
+        Never `opencode debug config`: it reads the account's shared background
+        service, or starts one, and `GET /api/config` answers with every
+        credential in plaintext.
     # ----------------------------------------------------------------------- #
     # THE DOCUMENTED INVOCATION — see the codex entry's header for why this is a
     # different question from `invoke_argv`.
@@ -4601,7 +4594,8 @@ hosts:
     documented_invocation:
       surface: tui
       typed: "/multi-llm --review-plan {plan}"
-      launch_argv: ["opencode", "--model", "<stub-model>"]
+      # No `--model`: the TUI has none, so the rig's config names the model.
+      launch_argv: ["opencode", "--standalone"]
       stub_model: "stub/stub-model"
       # The composer's status bar, which is painted once the TUI is up. Chosen
       # over the banner because opencode repaints the whole screen and the banner
@@ -4612,57 +4606,46 @@ hosts:
       submit_gap_s: 2.0
       wall_clock_s: 300
       refusal: null
-      # MEASURED 2026-08-24, opencode 1.18.18: the documented spelling WORKS in a
+      # MEASURED 2026-12-22, opencode 2.6.7: the documented spelling WORKS in a
       # fresh TUI session. Typing `/multi-llm --review-plan plans/<marker>.md`
-      # expands the installed command into the turn — the prompt the host sent
-      # carried the shim's own title, its dispatcher block with `{SKILL_DIR}`
-      # already substituted to the absolute skill path, `--host opencode --yes
-      # --exec-subagents`, and `--review-plan plans/<marker>.md` still adjacent.
+      # expands the installed command file into the turn, `{SKILL_DIR}` already
+      # substituted and `--review-plan plans/<marker>.md` still adjacent.
       #
-      # HEADLESS IS A DIFFERENT ANSWER, and the README already half-says so.
-      # `opencode run -- "/multi-llm --review-plan plans/<marker>.md"` does NOT
-      # expand: the line goes to the model as literal text. The headless form is
-      # `opencode run --command multi-llm -- "<args>"` (capabilities.yaml's
-      # `headless_invocation`), whose mandatory `--` the README documents; the
-      # part it does not say is that `--command` is what performs the resolution,
-      # not the separator.
+      # HEADLESS IS A DIFFERENT ANSWER. `opencode run "/multi-llm …"` sends the
+      # line to the model as literal text, and `run` has no flag that names a
+      # command. The server's API runs one, which is what `invoke_argv` does.
       resolves: true
       provenance: verified
-    invoke_argv: ["opencode", "run", "--command", "multi-llm", "--format", "json",
-                  "--print-logs", "--log-level", "ERROR", "--model",
+    invoke_argv: ["opencode_session.py", "--command", "multi-llm", "--model",
                   "openrouter/<model>", "--", "<args>"]
     # NOT a prompt: `<args>` is the argument string the shim maps to a mode, so
     # this host takes the row's `args` verbatim with no template around it.
     prompt_template: null
-    invoke_provenance: verified      # in-repo, capabilities.yaml headless_invocation
+    invoke_provenance: verified      # measured on 2.6.7, file and plugin command
     invoke_note: >
-      The `--` separator is MANDATORY headless: `opencode run` parses its message
-      with yargs, so an argument list starting with a flag (--ask ..., --review-plan
-      ... — i.e. every invocation this skill makes) is swallowed as an option and
-      the run silently prints yargs' own help instead.
+      `opencode_session.py` is a rig script, not a CLI: a private `opencode serve`,
+      one session, `POST /api/session/<id>/command` with the argument string, and
+      the session printed as the events `opencode run --format json` prints, so
+      every reader of this host's transcript keeps one format. A permission prompt
+      or a question is refused, as `run` refuses it.
     cwd: /work/sample-project
     turn_bound: {kind: wall-clock, value: 900}
     parser: utils/providers/opencode.py
     credential_mode: openrouter
     credential_provenance: verified          # measured 2026-08-14, live row
     credential_note: >
-      MEASURED, and it is exactly the form providers.yaml:116 documents: a STORED
-      credential, written non-interactively as
+      A stored credential, written non-interactively as
       $HOME/.local/share/opencode/auth.json = {"openrouter": {"type": "api",
       "key": "<key>"}} (mode 0600, in the tmpfs $HOME, never in the repo).
-      `opencode auth list` then reports it, and `opencode models` lists
-      `openrouter/~deepseek/deepseek-v4-flash-latest`. No `opencode auth login`
-      turn is needed — the file IS the credential.
-      TWO THINGS THE ROW ALSO NEEDS, neither of them a credential:
-      (1) the image's baked cold-start tree (home_seed/opencode: the
-      $XDG_CONFIG_HOME/opencode/node_modules the warm-up installs plus the
-      models.dev catalog under .cache/opencode). The host's tmpfs $HOME is seeded
-      from it, or the first `opencode run` pays a ~63 MB npm install first.
-      (2) an $HOME/.config/opencode/opencode.json declaring the pinned slug under
-      the built-in `openrouter` provider, so a slug the models.dev catalog does
-      not name still resolves — plus `permission: {bash: allow, edit: allow}`.
-      The seed's own opencode.json (the provider lane's {{base_url}} stub block)
-      is OVERWRITTEN rather than copied, or it shadows the host wiring.
+      OpenCode 2 keeps credentials in its database and imports this file when it
+      creates one (measured on 2.6.7), so the file has to be there before the
+      first start, and `opencode auth list` then reports it.
+      THE ROW ALSO NEEDS an $HOME/.config/opencode/opencode.json declaring the
+      pinned slug under the built-in `openrouter` provider, so a slug the bundled
+      catalog does not name still resolves, plus the permission rules an
+      unattended agent needs. The seed's own opencode.json (the provider lane's
+      {{base_url}} stub block) is OVERWRITTEN rather than copied, or it shadows
+      the host wiring.
     # SWITCHED 2026-10-01 (see the MODEL POLICY block above `hosts:`) from the
     # 2026-08-14 pin `~deepseek/deepseek-v4-flash-latest`, `verified`; that block's `why:` below is
     # the history of the old pin. Evidence on the new slug: measured on opencode rows 2026-10-01: file shim passed (runs/20261001T130949Z, T115548Z); package passed (T115138Z, T131625Z); the ask / review-plan / write rows have never run on it.
@@ -4692,33 +4675,26 @@ hosts:
     # can still force its stored auth.json in, which then drives the OpenRouter
     # `model:` pin above with the entrypoint's warning.
     auth_check:
-      probe: ["opencode", "auth", "list"]
+      probe: ["opencode", "auth", "list", "--standalone", "--format", "json"]
       provenance: verified
-      logged_out: {stdout: "0 credentials", exit: 0, classify: true}
-      logged_in:  {stdout: "1 credentials", exit: 0, classify: true}
+      logged_out: {stdout: "[]", exit: 0, classify: false}
+      logged_in:  {stdout: "a list naming openrouter with its connections", exit: 0, classify: true}
       seed: ".local/share/opencode/auth.json"
       finding: >
-        THIS HOST DOES NOT FAIL CLOSED, and it is the one measured result that
-        contradicts the plan. A logged-out `opencode auth list` exits 0 and prints
-        "0 credentials", which matches NONE of the adapter's auth_error_patterns
-        ('not logged in', 'no credentials', 'unauthorized', ...), so
-        classify_auth_probe returns True — "authenticated". `install-host opencode`
-        duly reports auth=ok on a $HOME with no credential in it.
-        Consequence for Phase 4: the planned negative auth row CANNOT expect a
-        named not_authenticated refusal on opencode. The gate simply opens, and the
-        failure surfaces later at dispatch. codex and opencode therefore do NOT
-        fail the same way, and a green codex negative row proves nothing about
+        THE EXIT CODE SAYS NOTHING: logged in and logged out both exit 0, and only
+        the list tells them apart (measured on 2.6.7). `OpenCodeProvider.
+        classify_auth_probe` reads it, so a runner whose provider needs a stored
+        credential is refused `not_authenticated`. codex fails on its own exit
+        code instead, so a green codex negative row still proves nothing about
         opencode.
-        This is a finding about the PRODUCT (a missing pattern, or a probe that
-        should key on the credential count), recorded here rather than fixed:
-        the rig is not a second source of truth for adapter behaviour.
     baked_flags: ["--host opencode", "--yes", "--exec-subagents"]
     dispatch: detach            # detach: required — timeout_ceiling_s: 120
     dispatch_note: >
       A foreground row on OpenCode is a WRONG row, not a slow one: detach: required
-      plus a 120 s bash ceiling is why that shim offers no foreground fan-out path
-      at all, so a --review-plan typed without --detach is killed mid-run — and
-      would be testing an invocation the product does not ship.
+      plus a 120 s wait of its `shell` tool (after which 2.x moves the command to
+      the background) is why that shim offers no foreground fan-out path
+      at all, so a --review-plan typed without --detach leaves the agent's sight
+      mid-run — and would be testing an invocation the product does not ship.
     continuation: {who: worker, mechanism: in-process under --exec-subagents}
     result_source: "{phase}/orchestrator-run.log + .status.json"
     result_line_in_stream:
@@ -5154,10 +5130,11 @@ hosts:
         wall_clock_s: 900
         cost_budget_usd: 1.00   # UNMEASURED: a provisional stand-in, not an estimate — 2x headroom makes its ceiling the $2.00 lane default, so the lane total is what binds until a first pass replaces it
         expect:
-          # NOT not_authenticated — see the auth_check finding above. This row is
-          # recorded so the difference from codex is asserted rather than assumed.
+          # The adapter reads the credential list now (auth_check above), so a
+          # re-recorded run is expected to refuse `not_authenticated`. Unmeasured
+          # on this lane, so recorded rather than asserted.
           exit: unknown
-          reason: "probe passes while logged out; failure surfaces at dispatch"
+          reason: "not re-recorded since the adapter reads the credential list"
           # THE ONE CELL IN THIS FILE THAT STILL READS `unmeasured` AFTER
           # `runs/20260820T093838Z`, and the reason is NOT the one the word used
           # to imply. The row had its credential; what never happened is the
@@ -5230,8 +5207,8 @@ hosts:
       # `route: package` is read by `test_container_host_lane.py`'s `graded`
       # fixture into `harness.Row.route`, which makes `build_run_argv` forward
       # `--route package`, which makes `stage_host` stage NO file shim (two
-      # command sources in one $HOME would leave the plugin silently overwriting
-      # the shim's entry) and `_write_opencode_config` write `plugin[]`.
+      # command sources in one $HOME would leave the shim's command silently
+      # hiding the plugin's) and `_write_opencode_config` write `plugins`.
       - id: opencode-package-ask
         route: package
         args: '--ask "plans/auth-feature.md" "What does this plan change?" --quick'
@@ -5489,9 +5466,8 @@ hosts:
           whose `execute` composes the argv in JavaScript. `route: package` is
           read into `harness.Row.route`, which makes `build_run_argv` forward
           `--route package`, which makes `stage_host` stage NO file shim (two
-          command sources in one $HOME would leave the plugin silently
-          overwriting the shim's entry) and `_write_opencode_config` write
-          `plugin[]`. Crediting a plugin run to the shim, or the reverse, would
+          command sources in one $HOME would leave the shim's command silently
+          hiding the plugin's) and `_write_opencode_config` write `plugins`. Crediting a plugin run to the shim, or the reverse, would
           let either route rot behind the other's evidence.
 
         # T10 (plans/next-phase-command.md): what this row answers, and how,

@@ -89,7 +89,7 @@ CRED_SHAPES = (
 # The env capture is an ALLOWLIST rather than a denylist. A denylist here would be
 # a guess about which variable a future CLI release reads its key from.
 #
-# `OPENCODE_CONFIG_CONTENT` is captured so the goldens pin the permission block
+# `OPENCODE_CONFIG_CONTENT` is captured so the goldens pin the policies
 # each opencode dispatch actually received (T4.9). It is safe to log for the
 # same reason it is safe to carry, and `build_child_env` refuses a value that
 # holds a key BEFORE this capture runs. Capture is prefix matching, so like
@@ -134,20 +134,24 @@ ENV_CARRY_EXACT = (
     # one.
     "MAX_STRUCTURED_OUTPUT_RETRIES",
     # opencode's last-applied config layer, and the ONLY route by which
-    # `OpenCodeProvider` delivers the permission block that turns `run`'s
-    # auto-rejected `ask` into a `deny` the model is told about
-    # (plans/opencode-validator-false-rate-limit-and-denied-turn.md §4.2, T4.9).
-    # Scrubbed, every container row tested an opencode that ends its turn on the
-    # first out-of-cwd read — a configuration the product stopped shipping.
+    # `OpenCodeProvider` delivers its containment `policies`: the
+    # `external_directory` deny, without which
+    # OpenCode 2 lets a dispatch read and edit anywhere. Scrubbed, every
+    # container row would test an unconfined opencode the product does not ship.
     # It holds no credential BY CONSTRUCTION: in a hermetic slot it is built
     # from `providers.opencode.config_providers`, which carries no key (auth
-    # stays in `auth.json`), plus the permission rows; for `agent-write` it is
-    # the permission block merged over the inherited value, and this rig sets
+    # stays in opencode's own store), plus the policies; for `agent-write` it is
+    # the inherited value with the policies added, and this rig sets
     # no inherited value. A structured value can still hide a key where a
     # scalar knob cannot, so the argument is ENFORCED rather than trusted:
     # `carried_config_violation` fails the invocation before anything is
     # logged or executed if the carried JSON has an `apiKey` anywhere.
     "OPENCODE_CONFIG_CONTENT",
+    # `OpenCodeProvider.get_env`: the private server's log level, which
+    # `--log-level` does not reach (without it a healthy dispatch writes INFO
+    # logs to stderr), and the switch that keeps a hermetic slot from reading the
+    # project's own opencode config. Two words, no credential.
+    "OPENCODE_LOG_LEVEL", "OPENCODE_DISABLE_PROJECT_CONFIG",
     # DshProvider.get_env: dsh has no model flag, so the model and its effort
     # ride in these two (read by the profile patch), plus the telemetry opt-out
     # and the private DSH_HOME holding that patch. None carries a credential
@@ -174,7 +178,7 @@ def _is_key_name(name: str) -> bool:
 def carried_config_violation(name: str, value: str) -> str | None:
     """Why a carried JSON config must not reach the child, or ``None``.
 
-    Walks the whole document, so a key nested under ``provider.<id>.options``
+    Walks the whole document, so a key nested under ``providers.<id>.settings``
     (where opencode reads it) is found as surely as a top-level one. The reason
     names the variable and the JSON PATH of the offending key, never a value:
     it is printed to the child's stderr, which the executor's attempt records
@@ -805,8 +809,9 @@ def run_child(real: Path, binary: str, argv: list[str], env: dict,
     removed after it", and ``os.execve`` leaves nobody to do the removing: from
     that call on, the wrapper process *is* the CLI. Nothing else prunes
     ``/tmp/mllm-inv/<cli>-<exec_id>`` during a row, and every exec copies the
-    whole per-CLI home into it — for opencode the ~63 MB baked ``node_modules``
-    tree — onto a tmpfs whose pages count against the container's memory limit.
+    whole per-CLI home into it, and the CLI then unpacks its own files there (for
+    opencode ~22 MB of native libraries per exec), onto a tmpfs whose pages count
+    against the container's memory limit.
     A long chain then accumulates gigabytes of dead config roots and dies of OOM
     somewhere that looks nothing like the bug.
 

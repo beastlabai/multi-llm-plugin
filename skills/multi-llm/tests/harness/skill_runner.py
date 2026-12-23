@@ -363,6 +363,12 @@ class SkillRunner:
         env["MULTI_LLM_PROVIDERS_CONFIG"] = str(self.skill_dir / "providers.yaml")
         env.pop("MULTI_LLM_PROVIDERS_CONFIG_PERMISSIVE", None)
 
+        # opencode's adapter makes a missing database before a dispatch
+        # (`opencode.ensure_database`), under the caller's own data directory.
+        # The mock has none, so a machine that never ran opencode would ask it,
+        # and write a lock file there, on every dispatch.
+        env["OPENCODE_DB"] = ":memory:"
+
         # Add any extra environment variables
         env.update(self.extra_env)
 

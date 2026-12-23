@@ -800,12 +800,11 @@ entries:
     prompt: stdin
     min_records: 1
 
-  # `--pure` is M4's hermetic leg: it is emitted only inside an active dispatch
-  # context, together with the run-scoped XDG_CONFIG_HOME redirect, so a run
-  # cannot pick up the user's own opencode config. `generate` and
-  # `agent-readonly` are hermetic; `agent-write` deliberately is NOT (it keeps
-  # inherited config), which is why the agent-write row below carries no
-  # `--pure` and must not gain one.
+  # `--standalone` is on every opencode call that talks to a server: without it
+  # the command attaches to a background service shared by the whole account,
+  # which has none of the dispatch's environment (credentials, the hermetic
+  # config redirect, the containment policies). No argv says whether a slot is
+  # hermetic; that is an environment matter (`XDG_CONFIG_HOME`).
   - provider: opencode
     profile: agent-readonly
     transport: stdin
@@ -814,10 +813,10 @@ entries:
     options:
       "--agent": "plan"
       "--format": "json"
-      "--log-level": "ERROR"
+      "--log-level": "error"
       "--model": "<model>"
       "--print-logs": null
-      "--pure": null
+      "--standalone": null
     tail: []
     prompt: stdin
     min_records: 1
@@ -830,9 +829,10 @@ entries:
     options:
       "--agent": "build"
       "--format": "json"
-      "--log-level": "ERROR"
+      "--log-level": "error"
       "--model": "<model>"
       "--print-logs": null
+      "--standalone": null
     tail: []
     prompt: stdin
     min_records: 1
@@ -844,10 +844,10 @@ entries:
     subcommands: ["run"]
     options:
       "--format": "json"
-      "--log-level": "ERROR"
+      "--log-level": "error"
       "--model": "<model>"
       "--print-logs": null
-      "--pure": null
+      "--standalone": null
     tail: ["<prompt>"]
     prompt: argv
     min_records: 1
@@ -868,7 +868,9 @@ entries:
     transport: stdin
     binary: opencode
     subcommands: ["auth", "list"]
-    options: {}
+    options:
+      "--format": "json"
+      "--standalone": null
     tail: []
     prompt: stdin
     min_records: 1
@@ -881,47 +883,28 @@ entries:
     transport: stdin
     binary: opencode
     subcommands: ["models"]
-    options: {}
-    tail: []
-    prompt: stdin
-    min_records: 1
-
-  # §8's hermetic reconstructibility leg (T8.2/T8.5):
-  # `read_user_declared_config`/`_user_defines_provider` resolve the user's OWN
-  # opencode config through `opencode [--pure] debug config` whenever the file
-  # read alone is inconclusive (`_user_config_files_conclusive`) — an
-  # `OPENCODE_CONFIG*` env var, a project config on the walk up from `cwd`, or a
-  # `.jsonc`/`config.json` global file. It answers "does the user's config define
-  # this provider?" for a model naming a prefix `providers.opencode.
-  # config_providers` does not declare, ahead of the refusal that spawn exists to
-  # prevent. No credential and no prompt travel on this call. Pre-existing
-  # machinery (`utils/providers/opencode.py`'s §8 leg), observed here from
-  # `driver.subagent_runner`'s own preflight (`subagent_executor.
-  # describe_unresolvable`) on every chain row that shares `opencode` as its
-  # write runner.
-  - provider: opencode
-    profile: probe
-    transport: stdin
-    binary: opencode
-    subcommands: ["debug", "config"]
-    options: {}
-    tail: []
-    prompt: stdin
-    min_records: 1
-
-  # M4's flag gate: opencode is asked once per process whether it advertises
-  # `--pure` before the flag is emitted, so an older opencode degrades to a
-  # non-hermetic run instead of dying on an unknown flag. One help spawn per
-  # (binary, help argv) per process, hence min_records: 1 rather than one per
-  # dispatch.
-  - provider: opencode
-    profile: probe
-    transport: stdin
-    binary: opencode
-    subcommands: ["run"]
     options:
-      "--help": null
+      "--standalone": null
     tail: []
+    prompt: stdin
+    min_records: 1
+
+  # `CONFIG_READ_ARGV`, `opencode api --standalone GET /api/config`, for two
+  # reasons that share one argv. A dispatch that finds no database has one private
+  # server make it first (`ensure_database`), and the wrapper gives every exec a
+  # home of its own, so on this lane that is before every model turn. And the
+  # hermetic reconstructibility leg asks which providers the user's own config
+  # declares, when the files alone cannot answer. No credential and no prompt
+  # travel on it. The normalizer reads the token after an option as its value,
+  # hence `GET` here.
+  - provider: opencode
+    profile: probe
+    transport: stdin
+    binary: opencode
+    subcommands: ["api"]
+    options:
+      "--standalone": "GET"
+    tail: ["/api/config"]
     prompt: stdin
     min_records: 1
 

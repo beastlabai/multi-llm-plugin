@@ -38,9 +38,12 @@ what publication actually produced. Its shape is
 **The first-release exception is decided from the tag's commit,** never from the
 version number: ``git show <tag>:skills/multi-llm/hosts/capabilities.yaml``,
 and whether it has ``hosts.opencode.package.public_version``. While it has none,
-no version has been verified, so the record sets ``previous_pin: null`` and
-carries no upgrade criterion (there is nothing to upgrade from); that also
-covers a Recovery replacement for a first release whose own check failed.
+no published version has been verified on the supported OpenCode, so the record
+sets ``previous_pin: null`` and carries no upgrade criterion (there is nothing to
+upgrade from). That covers the package's very first release, the first one for a
+new OpenCode major (every version published before it loads in the old major
+only, so no upgrade between two loadable versions exists yet), and a Recovery
+replacement for either whose own check failed.
 Otherwise the release is a later one: ``previous_pin`` must be
 ``<name>@<public_version>``, older than the new version, and the upgrade
 criterion must pass. Each side's record is refused on the other's shape.

@@ -808,6 +808,9 @@ COPY skills/multi-llm/tests/container/seed_cli_surface.py /opt/mllm/rig/seed_cli
 # Row 8 of plans/opencode-plugin-publish.md: the opencode package-gate scenarios,
 # imported by entrypoint.py (`--probe gate-*`), so it sits beside it.
 COPY skills/multi-llm/tests/container/opencode_package_gate.py /opt/mllm/rig/opencode_package_gate.py
+# The one client that runs a slash command headless in OpenCode 2 (its API; the
+# CLI has none): the host lane's `invoke_argv`, and what the gate above drives.
+COPY skills/multi-llm/tests/container/opencode_session.py /opt/mllm/rig/opencode_session.py
 # The Claude Code package route's install, session, dispatch and upgrade legs,
 # imported by entrypoint.py for the same reason.
 COPY skills/multi-llm/tests/container/claude_package.py /opt/mllm/rig/claude_package.py
@@ -864,7 +867,8 @@ ENV MLLM_SKILL_DIR=/opt/mllm/skill \
 # 3.0.39 to 3.0.55 *while a probe was running*; the read-only root is the second
 # layer under this, not the first.
 #
-# OPENCODE_DISABLE_MODELS_FETCH pairs with the pre-baked catalog in step 9.
+# OPENCODE_DISABLE_MODELS_FETCH keeps opencode on the model catalogue compiled
+# into its binary, which is the one `--network none` leaves it anyway.
 #
 # AGY_CLI_DISABLE_AUTO_UPDATE IS `true`, NOT `1`, and that is measured rather
 # than stylistic: with `=1` agy spawned a background updater and rewrote itself
@@ -885,63 +889,37 @@ ENV CLINE_NO_AUTO_UPDATE=1 \
     GROK_AUTO_UPDATE=0 \
     AGY_CLI_DISABLE_AUTO_UPDATE=true \
     OPENCODE_DISABLE_MODELS_FETCH=1 \
+    OPENCODE_DISABLE_AUTOUPDATE=1 \
     DO_NOT_TRACK=1 \
     NO_UPDATE_NOTIFIER=1 \
     NPM_CONFIG_UPDATE_NOTIFIER=false
 
 # --------------------------------------------------------------------------- #
-# 9. opencode's cold start, moved into the build -- where the network is.
+# 9. opencode's helper executables, unpacked in the build -- where they can run.
 #
-# MEASURED (Phase 1): on a fresh $XDG_CONFIG_HOME, opencode npm-installs ~63 MB
-# into $XDG_CONFIG_HOME/opencode/node_modules and fetches ~3.6 MB of models.json
-# from models.dev before it will answer anything. Under --network none that is
-# not a slow row, it is a HARD failure that never reaches the stub at all -- and
-# it presents as a redirection bug rather than as a missing install step.
+# OpenCode 2 needs no network to start: the model catalogue and the
+# `openai-compatible` provider package are compiled into its binary, and a first
+# run on an empty home answers with every proxy dead (measured on 2.6.7). So
+# there is no node_modules tree and no models.json to bake.
 #
-# So it is resolved here and folded into home_seed/opencode, which the entrypoint
-# copies to /work/homes/opencode and the wrapper then seeds each per-invocation
-# root from. The build is the one point in the pipeline with an index to reach.
+# What it needs is a place its helpers may EXECUTE. On first use it writes the
+# ripgrep behind `grep`/`glob` and the process daemon behind `shell` into
+# $XDG_CACHE_HOME/opencode/bin, and every home in this posture is a noexec tmpfs,
+# where each `grep` then fails with "ripgrep execution failed" (measured on a
+# noexec mount). opencode_warmup.mjs runs one offline turn that makes it unpack
+# both and copies them here; `redirect.yaml`'s `seed_links` points each home's
+# `.cache/opencode/bin` at them (wrapper.py per exec, entrypoint.py for a host).
 #
-# THE TRIGGER IS `opencode run`, NOT `opencode models`. Measured in this image:
-# `models` fetches the catalog and stops, leaving node_modules absent; the
-# provider SDK install only happens once a `provider` block names an `npm`
-# package and a run needs it. So the warm-up writes a throwaway config declaring
-# the same `@ai-sdk/openai-compatible` package the redirect matrix uses and runs
-# one prompt. That run is EXPECTED to fail -- there is no stub listening at build
-# time -- and it fails at the connect step, which is after the install. The
-# assertion is the node_modules tree, never the exit code.
-#
-# The throwaway opencode.json is deleted before the tree is folded in: the base
-# URL belongs to redirect.yaml, which the wrapper renders per exec, and a stale
-# config baked into the image would shadow it. package.json / package-lock.json
-# stay, because they are what stops opencode re-resolving the tree on first use.
+# Its bundled native libraries go to $TMPDIR and are mapped from there, which the
+# noexec mount does not stop for `run`, `serve` and the listings (measured); the
+# TUI is the exception entrypoint.py's documented-invocation probe already
+# carries.
 # --------------------------------------------------------------------------- #
-RUN warm=/tmp/opencode-warm \
- && conf="$warm/.config/opencode" \
- && mkdir -p "$conf" "$warm/.cache" "$warm/.local/share" \
- && printf '%s\n' \
-      '{"provider":{"mllmstub":{"npm":"@ai-sdk/openai-compatible","name":"mllm stub",' \
-      '"options":{"baseURL":"http://127.0.0.1:8099/v1","apiKey":"mllm-build-warmup"},' \
-      '"models":{"stub-model":{"name":"stub-model"}}}},"model":"mllmstub/stub-model"}' \
-      > "$conf/opencode.json" \
- && ( cd /tmp && HOME="$warm" \
-        XDG_CONFIG_HOME="$warm/.config" XDG_CACHE_HOME="$warm/.cache" \
-        XDG_DATA_HOME="$warm/.local/share" XDG_STATE_HOME="$warm/.local/state" \
-        OPENCODE_DISABLE_MODELS_FETCH= \
-        /opt/mllm/real/opencode run -- "warm up the provider tree" \
-        >/tmp/opencode-warm.log 2>&1 || true ) \
- && { test -d "$conf/node_modules" && test -s "$warm/.cache/opencode/models.json"; } \
-      || { echo "opencode warm-up baked nothing: node_modules and/or models.json are missing, so every --network none row would die on the cold start and look like a redirection bug" >&2; \
-           tail -40 /tmp/opencode-warm.log >&2; exit 1; } \
- && rm -f "$conf/opencode.json" \
- && seed=/opt/mllm/rig/home_seed/opencode \
- && mkdir -p "$seed/.config/opencode" "$seed/.cache/opencode" \
- && cp -a "$conf/."                 "$seed/.config/opencode/" \
- && cp -a "$warm/.cache/opencode/." "$seed/.cache/opencode/" \
- && test -d "$seed/.config/opencode/node_modules" \
-      || { echo "the baked tree landed in the wrong place" >&2; exit 1; } \
- && du -sh "$seed" \
- && rm -rf "$warm" /tmp/opencode-warm.log
+COPY skills/multi-llm/tests/container/opencode_warmup.mjs /opt/mllm/npm/opencode_warmup.mjs
+RUN node /opt/mllm/npm/opencode_warmup.mjs /opt/mllm/real/opencode /opt/mllm/opencode-bin \
+ && chmod -R a=rX /opt/mllm/opencode-bin \
+ && test -n "$(find /opt/mllm/opencode-bin -type f -name rg -perm -001 -print -quit)" \
+ && du -sh /opt/mllm/opencode-bin
 
 # --------------------------------------------------------------------------- #
 # 10. The skill layer -- LAST, and by named paths only.
@@ -1026,29 +1004,15 @@ RUN /opt/mllm/real/uv sync --project /opt/mllm/skill --locked --no-dev \
 # 10b. The opencode PLUGIN route -- the host lane's SECOND way in.
 #
 # `install-host opencode` writes a COMMAND file ($HOME/.config/opencode/commands/
-# multi-llm.md), and that is the only route any opencode row has ever graded. The
-# npm package `opencode-multi-llm` is the other one, and it is the route
-# hosts/capabilities.yaml calls recommended: it registers the same `/multi-llm`
-# command AND a model-callable `multi_llm` tool, out of a plugin module rather
-# than out of a file the host happens to scan. The two resolve differently -- the
-# plugin overwrites a file shim's command entry wholesale and in memory -- so a
-# lane that grades only the shim grades only half of what ships.
+# multi-llm.md). The npm package `opencode-multi-llm` is the other route: it
+# registers the same `/multi-llm` command AND a model-callable `multi_llm` tool,
+# out of a plugin module rather than out of a file the host happens to scan. A
+# lane that grades only the shim grades only half of what ships, and the two never
+# belong in one home: a command file of the same name hides the plugin's command.
 #
-# WHY A DIRECTORY AND NOT THE .tgz. MEASURED 2026-09-19 against opencode 1.18.31,
-# four spec forms, each on a clean $HOME, verdict read from `opencode debug
-# config | jq '.command["multi-llm"] != null'`:
-#
-#     <dir>                  -> LOADED
-#     file://<dir>           -> LOADED
-#     <dir>/<pkg>.tgz        -> NOT loaded (the command map came back empty)
-#     file://<dir>/<pkg>.tgz -> NOT loaded
-#
-# opencode never opens the archive. A `.tgz` spec resolves to the archive's
-# CONTAINING DIRECTORY, which is why pointing at a tarball appears to work when
-# that directory is itself an unpacked package -- confirmed by a fifth run with
-# the tarball copied INSIDE the package dir, which loaded. So the image ships the
-# unpacked tree and names it directly: no tarball, and no dependence on a
-# behaviour upstream never documented.
+# WHY A DIRECTORY AND NOT THE .tgz. OpenCode loads package names (which need a
+# registry) and directories; it takes no archive from disk. So the image ships the
+# unpacked tree and names it directly.
 #
 # THE PAYLOAD CARRIES ITS OWN SKILL COPY AND SHARES §10's VIRTUALENV, which is
 # not the arrangement this layer was first written for and is worth the six lines

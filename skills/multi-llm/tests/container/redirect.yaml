@@ -1212,16 +1212,20 @@ clis:
     provenance: verified
     lane: provider
     surface: chat
-    mechanism: "$XDG_CONFIG_HOME/opencode/opencode.json custom openai-compatible provider block"
+    mechanism: "$XDG_CONFIG_HOME/opencode/opencode.json `providers.stub`, the binary's own openai-compatible package"
     model_arg: "stub/stub-model"
     session_prefix: true
     seed_files:
       - ".config/opencode/opencode.json"
-      - ".config/opencode/node_modules/"
-      - ".config/opencode/package.json"
-      - ".cache/opencode/models.json"
+      - ".local/share/opencode/auth.json"
+    # The ripgrep behind `grep`/`glob` and the daemon behind `shell`, which
+    # opencode otherwise unpacks into this noexec home, where they cannot run
+    # (Dockerfile step 9).
+    seed_links:
+      ".cache/opencode/bin": "/opt/mllm/opencode-bin"
     env_extra:
       OPENCODE_DISABLE_MODELS_FETCH: "1"
+      OPENCODE_DISABLE_AUTOUPDATE: "1"
     http_log:
       - {method: POST, path: /v1/chat/completions, stream: true, has_tools: false,
          note: "session-title generator"}
@@ -1237,30 +1241,24 @@ clis:
     # start and the workspace seed.
     chain_s: 51.4
     chain_row_timeout_s: 600
-    version_measured: "1.18.18"
+    version_measured: "2.6.7"
     help_invocation: "opencode run --help"
     version_offline: true
     notes: >
-      COLD START IS A NETWORK DEPENDENCY, and it is the biggest image-level finding
-      in the spike. On a fresh home opencode npm-installs ~63 MB into
-      $XDG_CONFIG_HOME/opencode/node_modules (writing its own package.json and
-      lockfile) and fetches a ~3.6 MB models.json from models.dev. Measured at
-      >120 s, never reaching the stub. Under --network none that is a HARD FAILURE
-      unless the image PRE-BAKES both, and it presents as a redirection bug rather
-      than a missing install step. OPENCODE_DISABLE_MODELS_FETCH=1 guards the
-      catalog half.
-      "opencode auth login" is NOT needed: the key travels in the config block.
+      EVERY RUN IS A CLIENT AND A PRIVATE SERVER. The adapter passes
+      `--standalone`, so `opencode run` starts `opencode serve` for itself, in a
+      session of its own, and the server exits when the client does. Without the
+      flag the client would attach to a shared background service.
+      NOTHING IS FETCHED ON A COLD START (measured on 2.6.7 with every proxy dead):
+      the model catalogue and the openai-compatible provider are in the binary.
+      The first start creates the database, and imports a
+      `.local/share/opencode/auth.json` it finds at that moment, which is how the
+      seeded credential reaches `opencode auth list`. The run itself needs none:
+      the key travels in the config block.
       TWO requests per exec, same shape as claude-code - a tool-free session-title
       call then the real one with tools.
-      THE timeout-WRAPPER HAZARD HAS A MECHANISM, AND IT IS WORSE THAN RECORDED:
-      a killed run leaves its PROJECT DIRECTORY poisoned, and every later run in
-      that directory hangs at init with zero bytes - surviving a fresh $HOME, a
-      fresh $TMPDIR, an empty process table and deletion of the .git/opencode
-      marker. A clean exit poisons nothing. So a chain may reuse
-      /work/sample-project, but a row that trips its cap burns the directory for
-      every later opencode step; recreating it is the recovery.
       The adapter does NOT bake a "--" separator - build_command ends with a bare
-      trailing positional. Fine for prompts not starting with "-", but the yargs
+      trailing positional. Fine for prompts not starting with "-", but the option
       hazard is still live for a materialized prompt beginning with "--", and
       cli-surface.yaml must not record a separator the product does not send.
 

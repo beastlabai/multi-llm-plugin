@@ -93,10 +93,10 @@ side_turns:
     note: "\"Generate a concise, sentence-case title (3-7 words)\"; the instruction is in `system`, so the extracted prompt STARTS with ours"
   opencode-session-title:
     fixture: ../responses/session_title/plain_title.txt
-    note: "\"You are a title generator. You output ONLY a thread title.\""
+    note: "\"You name conversations so the user can find them later in a list of past sessions.\", quoting our prompt IN FULL between <message> tags (recorded from 2.6.7)"
   kilocode-session-title:
     fixture: ../responses/session_title/plain_title.txt
-    note: "byte-identical to opencode's - kilocode is an opencode fork"
+    note: "\"You are a title generator. You output ONLY a thread title.\""
   goose-session-title:
     fixture: ../responses/session_title/plain_title.txt
     note: "\"Generate a short title (four words or less)\", quoting our prompt IN FULL between ---BEGIN/END USER MESSAGES---"

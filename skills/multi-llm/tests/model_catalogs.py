@@ -142,7 +142,7 @@ SOURCES: Dict[str, Source] = {
         ),
         Source(
             name="opencode",
-            command=("opencode", "models"),
+            command=("opencode", "models", "--standalone"),
             version_cmd=("opencode", "--version"),
             parse=_parse_opencode,
             needs="the network (models.dev) and a login for each provider you list",

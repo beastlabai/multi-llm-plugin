@@ -1,0 +1,3 @@
+{"i": 0, "path": "/v1/chat/completions", "tools": false, "child": false, "nmsgs": 2, "tool_calls": [], "tool_results": []}
+{"i": 1, "path": "/v1/chat/completions", "tools": true, "child": false, "nmsgs": 2, "tool_calls": [], "tool_results": []}
+{"i": 2, "path": "/v1/chat/completions", "tools": true, "child": false, "nmsgs": 4, "tool_calls": [{"name": "read", "arguments": "{\"path\":\"/rig/outside/f.txt\"}"}], "tool_results": ["{\"error\":{\"type\":\"permission.rejected\",\"message\":\"Blocked by configuration policy\"},\"content\":[]}"]}

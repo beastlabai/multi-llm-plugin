@@ -191,26 +191,78 @@ def run_node(script: str, *, cwd: Path | None = None, env: dict | None = None):
     )
 
 
+#: What the snippets below stand on. ``calling`` is the call ``execute`` runs on
+#: (``callFrom``'s shape), for a session in one directory whose permission is
+#: granted; ``opencode`` is a plugin context of 2.x's shapes, recording what the
+#: plugin registers and submits, with ``over`` replacing whole domains.
+HARNESS_JS = """
+    const calling = (directory, extra = {}) => ({
+      facts: async () => ({ anchor: directory, model: null }),
+      authorize: async () => {},
+      ...extra,
+    })
+    const opencode = (over = {}) => {
+      const seen = { tools: [], commands: [], prompts: [], asserted: [], listed: null }
+      let wake = null
+      const ctx = {
+        location: {
+          directory: process.cwd(),
+          project: { id: "p", directory: process.cwd(), canonical: process.cwd() },
+        },
+        tool: { transform: async (edit) => { edit({ add: (t) => seen.tools.push(t) }) } },
+        command: {
+          transform: async (edit) => { edit({ add: (c) => seen.commands.push(c) }) },
+          list: async () => ({ location: {}, data: seen.listed ?? seen.commands }),
+        },
+        session: {
+          get: async ({ sessionID }) => ({ id: sessionID, location: {} }),
+          context: async () => [],
+          prompt: async (input) => { seen.prompts.push(input) },
+        },
+        permission: { assert: async (input) => { seen.asserted.push(input) } },
+        event: {
+          subscribe: ({ signal }) => (async function* () {
+            while (!signal.aborted) {
+              await new Promise((resolve) => {
+                wake = resolve
+                signal.addEventListener("abort", resolve, { once: true })
+              })
+              if (!signal.aborted) yield { type: "command.updated" }
+            }
+          })(),
+        },
+        ...over,
+      }
+      // The registry changed: hand the plugin one event and let it look.
+      const updated = async () => {
+        wake?.()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      return { ctx, seen, updated }
+    }
+    const toolContext = (extra = {}) => ({
+      sessionID: "ses_1", agent: "build", messageID: "msg_1", id: "call_1",
+      signal: new AbortController().signal, progress: async () => {}, ...extra,
+    })
+"""
+
+
 def node_json(script: str, package: Path, **kwargs):
     """Import the built plugin, run *script*, and parse its printed JSON.
 
-    The snippet gets ``MultiLlmPlugin`` (the module's **one** export), ``T``
-    (its test hooks) and ``surface`` (the generated CLI surface) already bound.
+    The snippet gets ``plugin`` (the module's default export), ``T`` (its test
+    hooks), ``surface`` (the generated CLI surface) and :data:`HARNESS_JS`.
 
-    ``T`` and ``MultiLlmPlugin.execute`` are reached as *properties of the
-    factory*, never as module exports, and that is not a style choice. Measured
-    against opencode 1.18.18 and 1.18.21: the loader calls **every** named export
-    as a plugin factory, so a second export that is not a function makes it
-    refuse the whole module — ``Plugin export is not a function`` — at exit 0.
-    ``test_every_export_is_a_plugin_factory`` is what holds that line; this
-    helper simply reads the shape that rule leaves behind.
+    ``plugin.execute`` and ``T`` hang on the exported object beside ``id`` and
+    ``setup``. The loader reads those two and ignores the rest (measured on
+    2.6.7), so the suite reaches them without a second export.
     """
     prelude = f"""
-    const {{ MultiLlmPlugin }} = await import({json.dumps(module_url(package))})
-    const T = MultiLlmPlugin.__testing
+    const {{ default: plugin }} = await import({json.dumps(module_url(package))})
+    const T = plugin.__testing
     const surface = T.loadSurface()
     const emit = (value) => console.log("@@" + JSON.stringify(value) + "@@")
-    """
+    """ + HARNESS_JS
     result = run_node(prelude + textwrap.dedent(script), **kwargs)
     assert result.returncode == 0, result.stdout + result.stderr
     match = re.search(r"@@(.*)@@", result.stdout, re.S)
@@ -244,7 +296,7 @@ class TestManifest:
         assert not manifest.get("peerDependencies")
 
     def test_the_plugin_sdk_types_are_the_host_pin(self):
-        """``devDependencies["@opencode-ai/plugin"]`` is the supported host
+        """``devDependencies["@opencode/plugin"]`` is the supported host
         release, exactly, and ``make opencode-bump`` is what moves it.
 
         Nothing compiles against it: ``src/index.mjs`` is plain JavaScript the
@@ -260,18 +312,18 @@ class TestManifest:
         from utils.providers.opencode import OpenCodeProvider
 
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-        pinned = manifest.get("devDependencies", {}).get("@opencode-ai/plugin")
+        pinned = manifest.get("devDependencies", {}).get("@opencode/plugin")
         # Exact, never a range: a range resolves independently of the host it
         # describes, which is the drift this row exists to stop.
         assert pinned == OpenCodeProvider.verified_version, (
-            f"@opencode-ai/plugin is {pinned!r}, the host pin is "
+            f"@opencode/plugin is {pinned!r}, the host pin is "
             f"{OpenCodeProvider.verified_version}; move both with "
             "`make opencode-bump VERSION=<x.y.z>`"
         )
         bump = _load_bump()
         sites = [
             name for name, rel, pattern in bump.PINS
-            if rel == MANIFEST.relative_to(REPO_ROOT) and "@opencode-ai/plugin" in pattern
+            if rel == MANIFEST.relative_to(REPO_ROOT) and "@opencode/plugin" in pattern
         ]
         assert len(sites) == 1, (
             "the SDK pin is not one bump.PINS site, so `make opencode-bump` "
@@ -371,7 +423,7 @@ class TestManifest:
                 f"the npm README says {unavailable!r}, and npm only ever shows it "
                 "for a published version"
             )
-        assert '{ "plugin": ["/abs/path/to/packaging/opencode"] }' in readme
+        assert '{ "plugins": ["/abs/path/to/packaging/opencode"] }' in readme
         flags = " ".join(unattended.DEFAULT_UV_RUN_ARGS)
         assert f"`uv run {flags}`" in flat, (
             f"the first-run section no longer names `uv run {flags}`"
@@ -380,6 +432,43 @@ class TestManifest:
         assert "Supported on **Linux**." in flat
         assert "**Windows is untested on this route.**" in flat
         assert "macOS is in the same position." in flat
+
+    #: The last plugin version made for OpenCode 1.x.
+    LAST_1X = "0.1.17"
+
+    def test_the_package_readme_says_whether_npm_has_a_version_for_opencode_2(self):
+        """The page ships inside the package, so what it says about npm has to be
+        true of the version it ships in: there is none for OpenCode 2 while the
+        tree still carries the last 1.x number, and the first number after it is
+        that first version."""
+        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        page = (PACKAGE_DIR / "README.md").read_text(encoding="utf-8")
+        flat = " ".join(page.split())
+        notice = "**No version for OpenCode 2 is on npm yet.**"
+        lead = "From the first release for OpenCode 2 on, add the plugin to your OpenCode config"
+        if manifest["version"] == self.LAST_1X:
+            assert notice in flat and lead in flat, (
+                f"{self.LAST_1X} on npm is the plugin for OpenCode 1.x, so while the "
+                "package carries that number its README must say that no version for "
+                "OpenCode 2 is on npm yet"
+            )
+            return
+        assert "on npm yet" not in flat and "From the first release" not in flat, (
+            f"version {manifest['version']} is a release for OpenCode 2, and "
+            "packaging/opencode/README.md ships inside it. Under \"## Install\", "
+            f"delete the whole paragraph that starts with {notice!r}, and reword "
+            f"the start of the next one, {lead!r}, to \"Add the plugin to your "
+            'OpenCode config".'
+        )
+        assert "Add the plugin to your OpenCode config" in flat
+
+    def test_the_package_readme_paragraphs_fit_the_page(self):
+        """Prose only: a table, a code block or a list entry may be wider."""
+        page = (PACKAGE_DIR / "README.md").read_text(encoding="utf-8")
+        prose = re.sub(r"^```.*?^```", "", page, flags=re.S | re.M)
+        wide = [line for line in prose.splitlines()
+                if len(line) > 82 and not line.startswith(("|", "- ", "#"))]
+        assert wide == []
 
     def test_engines_floor_matches_the_container_pin(self):
         """A4 item 6: the ``engines`` floor is the one supported release.
@@ -393,25 +482,23 @@ class TestManifest:
 
         Second half of the same row: the floor must sit **at or above** the
         parser-fixture pin, so the package's declared floor does not disagree
-        with the second, undeclared floor. The ``engines`` gate dominates it and
-        the compatibility error is unambiguously about ``engines``.
+        with the second, undeclared floor. OpenCode 2 does not enforce
+        ``engines`` (measured on 2.6.7), so the field informs and gates nothing.
         """
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
         spec = manifest["engines"]["opencode"]
         floor = re.search(r">=\s*([0-9]+\.[0-9]+\.[0-9]+)", spec)
         assert floor, f"no floor in engines.opencode: {spec!r}"
-        # The ceiling is at the major only. A tighter one would hard-fail the
-        # container on the next release, and the undocumented JSON-Schema
-        # fallback it exists for is reachable by a *minor* anyway.
-        assert "<2.0.0" in spec, f"the ceiling must be <2.0.0, got {spec!r}"
+        # The ceiling is at the major only, where the plugin API may change.
+        assert "<3.0.0" in spec, f"the ceiling must be <3.0.0, got {spec!r}"
 
         container = json.loads(
             (SKILL_ROOT / "tests" / "container" / "package.json").read_text("utf-8")
         )
-        pinned = container["dependencies"]["opencode-ai"].lstrip("^~=")
+        pinned = container["dependencies"]["@opencode/cli"].lstrip("^~=")
         assert _version(floor.group(1)) <= _version(pinned), (
             f"engines floor {floor.group(1)} is above the container's "
-            f"opencode-ai pin {pinned}; the container could never load the "
+            f"@opencode/cli pin {pinned}; the container could never load the "
             "package it is supposed to grade"
         )
 
@@ -429,17 +516,17 @@ class TestManifest:
         parser-fixture pin; under the support policy (the newest release is the
         only supported one) those collapse to one release, and this is the
         equality the gate grades. The whole spec is matched, so a ceiling other
-        than ``<2.0.0`` or a second clause fails too.
+        than ``<3.0.0`` or a second clause fails too.
         """
         spec = json.loads(MANIFEST.read_text(encoding="utf-8"))["engines"]["opencode"]
-        match = re.fullmatch(r">=([0-9]+\.[0-9]+\.[0-9]+) <2\.0\.0", spec)
-        assert match, f"engines.opencode is {spec!r}, not `>=<pin> <2.0.0`"
+        match = re.fullmatch(r">=([0-9]+\.[0-9]+\.[0-9]+) <3\.0\.0", spec)
+        assert match, f"engines.opencode is {spec!r}, not `>=<pin> <3.0.0`"
         container = json.loads(
             (SKILL_ROOT / "tests" / "container" / "package.json").read_text("utf-8")
         )
-        pinned = container["dependencies"]["opencode-ai"]
+        pinned = container["dependencies"]["@opencode/cli"]
         assert match.group(1) == pinned, (
-            f"engines floor {match.group(1)} is not the container's opencode-ai pin "
+            f"engines floor {match.group(1)} is not the container's @opencode/cli pin "
             f"{pinned}; `make opencode-bump` moves both"
         )
 
@@ -651,71 +738,34 @@ class TestBuildArtifacts:
             SRC_MJS.read_bytes()
         )
 
-    def test_every_export_is_a_plugin_factory(self, built_package):
-        """The built module exports exactly one thing, and it is a function.
+    def test_the_module_is_one_plugin_definition(self, built_package):
+        """The built module's one export is a ``default`` with ``id`` and ``setup``.
 
-        MEASURED against the real binary — opencode 1.18.18 in the container and
-        1.18.21 on the host — the plugin loader iterates **every named export** of
-        the module and calls each one as a plugin factory. Two consequences, both
-        observed rather than reasoned about:
+        MEASURED on 2.6.7: the loader reads ``default`` and refuses a module
+        without an ``id`` and a ``setup`` there with one WARN in OpenCode's own
+        log file, exit 0 and no tool offered. A property it does not know and a
+        second named export are ignored, neither read nor called, which is why
+        ``execute`` and ``__testing`` may sit beside the two.
 
-        * A single export that is not a function makes opencode refuse the
-          **whole module**::
-
-              level=ERROR message="failed to load plugin"
-              path=opencode-multi-llm@0.1.0
-              error="Plugin export is not a function"
-
-          and it fails in the shape this package keeps having to defend against:
-          **silently**. Exit 0, the spec still listed in ``plugin[]``, and
-          ``command["multi-llm"]`` simply never appearing. Nothing a user runs
-          says the plugin is dead.
-        * Exporting the *same* factory twice — which this package did, as
-          ``export const MultiLlmPlugin`` beside ``export default
-          MultiLlmPlugin`` — gets it invoked twice.
-
-        The shipped package carried ``export const __testing = {…}``, an object,
-        so on a real opencode **the plugin never loaded at all**; proven in
-        Docker, offline, on the pinned 1.18.18 image. ``execute`` and
-        ``__testing`` are hung on the factory as properties instead: function
-        properties are not module exports, so the loader never walks them while
-        the suite still reaches them through a plain ``import``.
-
-        It grades the **built** ``dist/index.mjs``, not the source, because what
-        opencode loads is whatever ``main``/``exports`` resolve to — a stray
-        ``export`` introduced by a future build step would be invisible to the
-        (src) greps above.
+        It grades the **built** ``dist/index.mjs``, because what OpenCode loads
+        is whatever ``exports`` resolve to.
         """
         result = run_node(
             f"""
             const module = await import({json.dumps(module_url(built_package))})
-            const table = Object.keys(module).map((n) => [n, typeof module[n]])
-            console.log("@@" + JSON.stringify(table) + "@@")
+            const one = module.default
+            console.log("@@" + JSON.stringify({{
+              exports: Object.keys(module), id: one?.id, setup: typeof one?.setup,
+              keys: Object.keys(one ?? {{}}).sort(),
+            }}) + "@@")
             """
         )
         assert result.returncode == 0, result.stdout + result.stderr
-        match = re.search(r"@@(.*)@@", result.stdout, re.S)
-        assert match, f"the export probe printed nothing:\n{result.stdout}"
-        table = [tuple(row) for row in json.loads(match.group(1))]
-
-        # The offending export is named, with its type, because "the module has
-        # two exports" is not the sentence that fixes this — "`__testing` is an
-        # object" is.
-        offenders = [f"{name} -> {kind}" for name, kind in table if kind != "function"]
-        assert not offenders, (
-            "every export must be a plugin factory; these are not: "
-            + ", ".join(offenders)
-            + '. opencode calls each export and refuses the whole module with '
-            '`Plugin export is not a function` — silently: exit 0, still listed '
-            "in plugin[], and the /multi-llm command key never injected. Hang "
-            "the value on the factory as a property instead."
-        )
-        assert [name for name, _ in table] == ["MultiLlmPlugin"], (
-            "the module must export exactly one factory, and it exports "
-            f"{[name for name, _ in table]}. A second export of the same "
-            "function does not fail loudly — it gets the plugin instantiated "
-            "once per export."
-        )
+        found = json.loads(re.search(r"@@(.*)@@", result.stdout, re.S).group(1))
+        assert found == {
+            "exports": ["default"], "id": "multi-llm", "setup": "function",
+            "keys": ["__testing", "execute", "id", "setup"],
+        }
 
     def test_command_md_matches_render(self, built_package):
         """The command body is a faithful render of an authored template.
@@ -1553,25 +1603,18 @@ class TestToolDefinition:
         """
         definition = node_json(
             """
-            const p = await MultiLlmPlugin()
-            // Collected the way opencode's ToolRegistry collects it —
-            // `Object.entries(plugin.tool ?? {})` — so a `tool` hook that is a
-            // registering function yields nothing here, as it does there.
-            const registry = Object.fromEntries(Object.entries(p.tool ?? {}))
-            const tool = registry["multi_llm"] ?? {}
+            const host = opencode()
+            await plugin.setup(host.ctx)
+            const [tool] = host.seen.tools
             emit({
-              hookIsAFunction: typeof p.tool === "function",
-              names: Object.keys(registry),
-              description: tool.description ?? null,
-              args: tool.args ?? null,
+              names: host.seen.tools.map((one) => one.name),
+              description: tool.description,
+              input: tool.input,
+              options: tool.options,
               hasExecute: typeof tool.execute === "function",
             })
             """,
             built_package,
-        )
-        assert not definition["hookIsAFunction"], (
-            "`Hooks.tool` is `{ [id]: ToolDefinition }`; opencode reads it with "
-            "`Object.entries`, and a function contributes no tools at all"
         )
         surface = pkg_build.cli_surface()
         assert definition["names"] == [surface["tool_name"]] == [
@@ -1580,6 +1623,9 @@ class TestToolDefinition:
             "the id is `multi_llm`: never versioned, never suffixed"
         )
         assert definition["hasExecute"]
+        # In the model's own tool list, not only inside the code-running tool.
+        assert definition["options"] == {"codemode": False}
+        definition["args"] = definition["input"]["properties"]
 
         description = definition["description"]
         # Schema v4: the registered definition IS the surface's, byte for byte.
@@ -1610,7 +1656,7 @@ class TestToolDefinition:
 
         # Four properties, each a defined empty value, and (schema v6) the
         # optional `revs`; `mode` a plain string and not an enum, because the
-        # fallback schema has no `enum` to carry one.
+        # plugin's own refusal names the legal words.
         assert set(definition["args"]) == {
             "mode", "plan", "question", "extra_flags", "revs"}
         assert definition["args"]["revs"]["type"] == "string"
@@ -1623,40 +1669,53 @@ class TestToolDefinition:
         for flag in surface["reserved_flags"]["exact"]:
             assert flag in definition["args"]["extra_flags"]["description"]
 
-    def test_the_registered_execute_returns_one_json_string(self, built_package):
-        """``ToolResult`` is ``string | {output, title?, metadata?, attachments?}``.
-
-        opencode reads a non-string result as exactly those four keys, so handing
-        back the raw envelope keeps only ``output`` — the human stdout — and
-        drops ``state``, ``ok``, ``next``, ``anchor`` and ``result`` on the floor
-        (an error branch, which carries no ``output`` at all, would arrive as
-        ``undefined``). A rejected mode is the cheap terminal branch: it returns
-        before any spawn.
-        """
-        outcome = node_json(
+    def test_only_what_a_call_cannot_do_without_is_required(self, built_package):
+        """OpenCode refuses a call lacking a ``required`` key before the plugin
+        sees it (measured on 2.6.7: "Missing key"), so the list is exactly the
+        keys ``validateArgs`` itself refuses to go without."""
+        found = node_json(
             """
-            const p = await MultiLlmPlugin()
-            const tool = Object.entries(p.tool ?? {}).find(([id]) => id === "multi_llm")[1]
-            const r = await tool.execute(
-              {mode: "definitely-not-a-mode", plan: "", question: "", extra_flags: []},
-              {directory: process.cwd()},
-            )
-            emit({type: typeof r, parsed: typeof r === "string" ? JSON.parse(r) : r})
+            const full = { mode: "init", plan: "", question: "", extra_flags: [], revs: "" }
+            const refused = Object.keys(full).filter((key) => {
+              const { [key]: _, ...rest } = full
+              return !T.validateArgs(T.withAbsentQuestion(rest), surface).ok
+            })
+            emit({ schema: T.toolInput(surface), refused })
             """,
             built_package,
         )
-        assert outcome["type"] == "string", (
-            "a plain object reaches the model as `mo.output` alone"
+        assert found["schema"]["type"] == "object"
+        assert sorted(found["schema"]["required"]) == sorted(found["refused"]) == [
+            "extra_flags", "mode", "plan"]
+
+    def test_the_registered_execute_returns_one_json_string(self, built_package):
+        """``content`` is all a model is shown of a result, so the whole envelope
+        travels in it as one JSON string. A rejected mode is the cheap terminal
+        branch: it returns before any spawn, and asks for no permission."""
+        outcome = node_json(
+            """
+            const host = opencode()
+            await plugin.setup(host.ctx)
+            const r = await host.seen.tools[0].execute(
+              {mode: "definitely-not-a-mode", plan: "", question: "", extra_flags: []},
+              toolContext(),
+            )
+            emit({keys: Object.keys(r), parsed: JSON.parse(r.content),
+                  asked: host.seen.asserted.length})
+            """,
+            built_package,
         )
+        assert outcome["keys"] == ["content"]
         assert outcome["parsed"]["ok"] is False
         assert outcome["parsed"]["state"] == "error"
+        assert outcome["asked"] == 0
 
     def test_the_description_carries_worked_examples(self, built_package):
         """``init`` with three empties, ``ask`` with a question, an unexpanded
         alias, and a mode with ``extra_flags``.
 
-        Examples travel inside the description because the fallback schema has
-        nowhere to put an ``examples`` key the host would render. Rendered by
+        Examples travel inside the description, where every model reads them.
+        Rendered by
         ``packaging/common/surface.py`` since schema v4, so this reads them out
         of the surface's ``tool_description`` — the string the plugin
         registers unchanged (``test_tool_definition_matches_the_generated_surface``).
@@ -1687,162 +1746,176 @@ class TestToolDefinition:
 
 
 # ===========================================================================
-# The config hook
+# setup: the command, a degraded payload, a command that hides this one, unload
 # ===========================================================================
 
-class TestConfigHook:
-    def test_plugin_init_degrades_and_leaves_skills_alone(self, built_package):
-        """The hook's contract, which nothing else pins.
+def _broken_package(directory: Path, surface: dict | None = None) -> Path:
+    """The plugin beside a payload lacking ``command.md`` (and the surface)."""
+    (directory / "dist").mkdir(parents=True)
+    shutil.copy2(SRC_MJS, directory / "dist" / "index.mjs")
+    if surface is not None:
+        (directory / "dist" / "cli-surface.json").write_text(
+            json.dumps(surface), encoding="utf-8")
+    return directory
 
-        It sets the command key from the rendered body with ``{SKILL_DIR}``
-        resolved, touches ``cfg.skills`` not at all, and — with the payload
-        missing — warns and returns instead of throwing. Nothing validated the
-        payload at install time, so a missing skill dir must be a degraded
-        plugin, never a crashed OpenCode startup.
+
+def _set_up(package: Path, script: str):
+    """Run *script* after ``setup`` on the harness's host: its payload and stderr."""
+    result = run_node(
+        f"""
+        const {{ default: plugin }} = await import({json.dumps(module_url(package))})
+        const T = plugin.__testing
+        const emit = (value) => console.log("@@" + JSON.stringify(value) + "@@")
+        {HARNESS_JS}
+        const host = opencode()
+        const cleanup = await plugin.setup(host.ctx)
+        """ + textwrap.dedent(script)
+    )
+    assert result.returncode == 0, "the plugin threw:\n" + result.stderr
+    found = re.search(r"@@(.*)@@", result.stdout, re.S)
+    assert found, result.stdout + result.stderr
+    return json.loads(found.group(1)), result.stderr
+
+
+class TestSetup:
+    REGISTERED = """
+        emit({ tools: host.seen.tools.map((t) => t.name),
+               commands: host.seen.commands.map((c) => c.name) })
+    """
+
+    def test_the_command_submits_the_typed_text_then_the_instructions(
+        self, built_package
+    ):
+        """The text exactly as typed, a blank line, then the generated body.
+
+        The body speaks of the argument text *above* it, and an attachment's
+        ``mention`` offsets point into what was typed, so the typed text is
+        first and nothing in it is a pattern: ``$1``, ``$&`` and ``$ARGUMENTS``
+        are the user's words.
         """
-        outcome = node_json(
-            """
-            const cfg = {}
-            const p = await MultiLlmPlugin()
-            await p.config(cfg)
-            emit({
-              keys: Object.keys(cfg),
-              command: Object.keys(cfg.command || {}),
-              description: cfg.command["multi-llm"].description,
-              template: cfg.command["multi-llm"].template,
-              skills: cfg.skills === undefined,
-            })
-            """,
+        typed = "--review-plan \"p x.md\" $1 $& $ARGUMENTS 'q' -x\n  second line "
+        files = [{"uri": "file:///w/a.txt", "mention": {"start": 0, "end": 3, "text": "a"}}]
+        got, _ = _set_up(
             built_package,
+            f"""
+            const [command] = host.seen.commands
+            const run = (prompt, delivery) =>
+              command.execute({{ sessionID: "ses_9", prompt, delivery }})
+            await run({{ text: {json.dumps(typed)}, files: {json.dumps(files)},
+                         agents: [], skills: [{{ id: "s" }}], later: 1 }}, "queue")
+            await run({{ text: "" }}, "steer")
+            emit({{ name: command.name, description: command.description,
+                    prompts: host.seen.prompts, names: host.seen.commands.length }})
+            cleanup()
+            """,
         )
-        assert outcome["command"] == ["multi-llm"]
-        # It deliberately does not contribute a skill: opencode's frontmatter
-        # schema silently rejects `argument-hint`, which this SKILL.md carries,
-        # so it would never list — and a host already carrying its own copy of
-        # the tree would then discover two `multi-llm` skills.
-        assert outcome["skills"], "the hook touched cfg.skills"
-        assert "skills" not in outcome["keys"]
-        assert outcome["description"], "the frontmatter description was dropped"
-        # The token is resolved to the real on-disk directory, and no
-        # placeholder survives into what the model reads.
-        assert "{SKILL_DIR}" not in outcome["template"]
-        assert "---" not in outcome["template"].split("\n")[0]
+        assert got["name"] == "multi-llm" and got["names"] == 1
+        assert got["description"], "the frontmatter description was dropped"
+        body = pkg_build.command_body().split("---\n", 2)[2].lstrip()
+        first, empty = got["prompts"]
+        head, instructions = first["text"].split("\n\n# Multi-LLM", 1)
+        assert head == typed
+        assert ("# Multi-LLM" + instructions).split("{SKILL_DIR}")[0] == (
+            body.split("{SKILL_DIR}")[0])
+        assert "{SKILL_DIR}" not in first["text"]
+        assert empty["text"] == "\n\n# Multi-LLM" + instructions
+        # Everything else the user's prompt carried rides along.
+        assert {k: v for k, v in first.items() if k != "text"} == {
+            "sessionID": "ses_9", "files": files, "agents": [],
+            "skills": [{"id": "s"}], "later": 1, "delivery": "queue",
+        }
+        assert empty["delivery"] == "steer" and empty["sessionID"] == "ses_9"
 
     def test_a_broken_payload_degrades_rather_than_throwing(self, tmp_path):
-        """A missing ``dist/command.md`` warns; it does not throw."""
-        broken = tmp_path / "broken"
-        (broken / "dist").mkdir(parents=True)
-        shutil.copy2(SRC_MJS, broken / "dist" / "index.mjs")
-        # No command.md, no cli-surface.json.
-        result = run_node(
-            f"""
-            const {{ MultiLlmPlugin }} = await import({json.dumps(module_url(broken))})
-            const cfg = {{}}
-            const p = await MultiLlmPlugin()
-            await p.config(cfg)
-            console.log("@@" + JSON.stringify({{
-              command: Object.keys(cfg.command || {{}}),
-              tools: Object.keys(p.tool ?? {{}}),
-            }}) + "@@")
-            """
-        )
-        assert result.returncode == 0, (
-            "a partial payload crashed the plugin:\n" + result.stderr
-        )
-        payload_json = json.loads(re.search(r"@@(.*)@@", result.stdout, re.S).group(1))
-        assert payload_json["command"] == []
-        assert payload_json["tools"] == [], (
-            "the tool registered against an unreadable surface"
-        )
-        assert "[multi-llm]" in result.stderr, "the degradation was not warned"
+        """No ``command.md`` and no surface: warned, nothing registered. A throw
+        out of ``setup`` would lose the plugin with nothing on screen."""
+        got, stderr = _set_up(_broken_package(tmp_path / "broken"), self.REGISTERED)
+        assert got == {"tools": [], "commands": []}
+        assert "[multi-llm]" in stderr, "the degradation was not warned"
 
     def test_a_right_version_wrong_shape_surface_degrades_rather_than_throwing(
         self, tmp_path
     ):
-        """A surface with the right ``schema_version`` and the wrong shape warns.
+        """A surface ``loadSurface`` passes and the builders cannot read warns.
 
-        ``loadSurface`` checks the *version* and the route signal (schema v5's
-        ``dispatcher.route_env``) and nothing else, so a truncated or
-        hand-edited payload that still declares the current version and a
-        route sails past it and only
-        blows up later, inside ``toolDescription``/``toolArgs``, where
-        ``surface.tool_name`` and ``surface.argument_descriptions`` are read. Unlike ``config``, the ``tool`` hook is a **map built eagerly
-        at plugin init**, so that TypeError would escape the factory itself and
-        take OpenCode's whole plugin load with it — the one thing the header's
-        rule 4 says must never happen. An unregistered tool is a warned,
-        degraded plugin; a throw is a dead host.
+        It checks the version and a few fields, so the TypeError comes later,
+        out of ``toolDescription``/``toolArgs``.
         """
-        broken = tmp_path / "wrong-shape"
-        (broken / "dist").mkdir(parents=True)
-        shutil.copy2(SRC_MJS, broken / "dist" / "index.mjs")
-        # The right version and a usable route signal (so `loadSurface`
-        # passes it), and then nothing else the builders need: no `modes`, no
-        # `reserved_flags`, no `tool_name`.
-        (broken / "dist" / "cli-surface.json").write_text(
-            json.dumps({
-                "schema_version": pkg_build.SURFACE_SCHEMA_VERSION,
-                "description_lede": "x",
-                "dispatcher": {
-                    "route_env": pkg_build.cli_surface()["dispatcher"]["route_env"],
-                },
-            }),
-            encoding="utf-8",
-        )
-        result = run_node(
-            f"""
-            const {{ MultiLlmPlugin }} = await import({json.dumps(module_url(broken))})
-            const p = await MultiLlmPlugin()
-            console.log("@@" + JSON.stringify({{
-              tools: Object.keys(p.tool ?? {{}}),
-            }}) + "@@")
-            """
-        )
-        assert result.returncode == 0, (
-            "a right-version wrong-shape surface threw out of plugin init:\n"
-            + result.stderr
-        )
-        payload_json = json.loads(re.search(r"@@(.*)@@", result.stdout, re.S).group(1))
-        assert payload_json["tools"] == [], (
+        surface = {k: v for k, v in pkg_build.cli_surface().items()
+                   if k not in ("argument_descriptions", "tool_description")}
+        got, stderr = _set_up(
+            _broken_package(tmp_path / "wrong-shape", surface), self.REGISTERED)
+        assert got["tools"] == [], (
             "the tool registered against a surface the builders cannot read"
         )
-        assert "[multi-llm]" in result.stderr, "the degradation was not warned"
-        assert "reinstall" in result.stderr, (
+        assert "[multi-llm]" in stderr, "the degradation was not warned"
+        assert "reinstall" in stderr, (
             "the warning named no repair the user can act on"
         )
 
-    def test_the_hook_reports_a_pre_existing_command(self, built_package):
-        """The plugin is the only place the two-route collision can be reported.
-
-        OpenCode merges every command file into one map first, then hands that
-        same object **by reference** to each plugin's ``config`` hook — hooks run
-        in load order, return nothing, and neither their output nor the merge is
-        validated or checked for collisions. So plain assignment makes the npm
-        route win and the file shim inert: still on disk, never invoked, with no
-        WARN, no ERROR and no mention of the name at DEBUG.
-        """
-        result = run_node(
+    @pytest.mark.parametrize("domain", ["tool", "command", "event"])
+    def test_a_host_that_refuses_a_registration_loses_only_that(
+        self, built_package, domain
+    ):
+        got, stderr = _set_up(
+            built_package,
             f"""
-            const {{ MultiLlmPlugin }} = await import({json.dumps(module_url(built_package))})
-            const cfg = {{command: {{"multi-llm": {{template: "old", description: "d",
-                                                     agent: "x"}}}}}}
-            const p = await MultiLlmPlugin()
-            await p.config(cfg)
-            console.log("@@" + JSON.stringify({{
-              template: cfg.command["multi-llm"].template.slice(0, 20),
-              agent: cfg.command["multi-llm"].agent ?? null,
-            }}) + "@@")
+            const broken = opencode({{ {domain}: {{
+              transform: async () => {{ throw new Error("REFUSED") }},
+              subscribe: () => {{ throw new Error("REFUSED") }},
+            }} }})
+            await plugin.setup(broken.ctx)
+            await new Promise((resolve) => setTimeout(resolve, 20))
+            emit([broken.seen.tools.length, broken.seen.commands.length])
+            """,
+        )
+        assert got == {"tool": [0, 1], "command": [1, 0], "event": [1, 1]}[domain]
+        assert "REFUSED" in stderr
+
+    def test_a_config_command_that_hides_the_plugins_is_reported(self, built_package):
+        """OpenCode 2 gives the name to the config file's command.
+
+        The file's commands join the registry after every plugin is set up, so
+        ``setup`` itself sees only the plugin's own; ``command.updated`` follows.
+        Said once per appearance, with a command that exists.
+        """
+        shim = re.search(
+            r'^description: "(.*)"$',
+            (SKILL_ROOT / "hosts/opencode/shim.md.tmpl").read_text("utf-8"), re.M)
+        got, stderr = _set_up(
+            built_package,
+            f"""
+            const own = {{ name: "multi-llm", description: host.seen.commands[0].description }}
+            const shim = {{ name: "multi-llm", description: {json.dumps(shim.group(1))} }}
+            for (const one of [own, shim, shim, own, shim]) {{
+              host.seen.listed = [{{ name: "init" }}, one]
+              await host.updated()
+            }}
+            emit(own.description)
+            """,
+        )
+        # The registry says nothing of either but its description.
+        assert got != shim.group(1)
+        warned = [line for line in stderr.splitlines() if "[multi-llm]" in line]
+        assert len(warned) == 2, warned
+        assert "hides this plugin's command" in warned[0]
+        assert "uninstall-host opencode" in warned[0], (
+            "the collision was not reported with a repair the user can run"
+        )
+
+    def test_the_cleanup_ends_the_subscription(self, built_package):
+        got, stderr = _set_up(
+            built_package,
             """
+            const asked = []
+            host.ctx.command.list = async () => { asked.push(1); return { data: [] } }
+            cleanup()
+            await host.updated()
+            emit(asked.length)
+            """,
         )
-        assert result.returncode == 0, result.stderr
-        outcome = json.loads(re.search(r"@@(.*)@@", result.stdout, re.S).group(1))
-        # Replaced WHOLESALE — template, description AND agent.
-        assert outcome["template"] != "old"
-        assert outcome["agent"] is None
-        assert "uninstall-host" in result.stderr, (
-            "the collision was not reported with a repair the user can run — and "
-            "it must name a command that exists: there is no "
-            "`install-host --uninstall` flag"
-        )
+        assert got == 0
+        assert "[multi-llm]" not in stderr
 
 
 # ===========================================================================
@@ -1914,7 +1987,9 @@ class TestUvPreflight:
         The wording lives in exactly one place. A plugin that carried its own
         copy would be a second owner of a message the file route already prints.
         """
-        served = node_json("emit(T.uvMissingText(surface))", built_package)
+        served = node_json(
+            "emit(T.uvMissingText({ ...surface, uv: { ...surface.uv, "
+            "missing_server_note: null } }))", built_package)
         shipped = (
             built_package / "skills" / "multi-llm" / "hosts" / "uv-missing.txt"
         ).read_text("utf-8").rstrip("\n")
@@ -1925,6 +2000,19 @@ class TestUvPreflight:
         for line in shipped.splitlines():
             if len(line.strip()) > 40:
                 assert line.strip() not in body
+
+    def test_the_uv_message_names_the_servers_own_path(self, built_package):
+        """The tool runs in the OpenCode server, whose PATH is the one it was
+        started with. The shipped advice (restart the shell) does not reach it,
+        so the surface's sentence says what was searched and how to change it."""
+        served = node_json(
+            "emit(T.uvMissingText(surface, "
+            "{ PATH: '/a/bin:/b/bin', Path: '/a/bin:/b/bin' }))", built_package)
+        note = mode_table.UV_MISSING_SERVER_NOTE
+        assert pkg_build.cli_surface()["uv"]["missing_server_note"] == note
+        assert served.endswith(
+            note.replace("{path}", "/a/bin:/b/bin").replace("{env}", unattended.UV_ENV))
+        assert served.startswith(unattended.uv_missing_text().rstrip("\n"))
 
     def test_a_crlf_message_file_is_served_without_a_carriage_return(
         self, built_package
@@ -1986,9 +2074,9 @@ class TestUvPreflight:
             delete process.env.MULTI_LLM_UV
             delete process.env.HOME
             process.env.HOME = {json.dumps(str(tmp_path / "nohome"))}
-            const r = await MultiLlmPlugin.execute(
+            const r = await plugin.execute(
               {{mode: "review-plan", plan: "p.md", question: "", extra_flags: []}},
-              {{directory: {json.dumps(str(tmp_path))}}}, surface,
+              calling({json.dumps(str(tmp_path))}), surface,
             )
             process.env.PATH = saved
             emit({{state: r.state, ok: r.ok, message: r.message}})
@@ -2070,7 +2158,7 @@ def spawnable_stub(directory: Path, name: str, source: str) -> tuple[Path, dict]
 #: A `uv` replacement that records its argv and replays scripted exits. Every
 #: poll-loop row drives the real `execute` through this, so the loop's control
 #: flow is exercised rather than asserted about.
-def _abort_after_call(log: Path, call: int, settle_ms: int) -> str:
+def _abort_after_call(log: Path, call: int, settle_ms: int, reason: str = "") -> str:
     """JS defining ``controller``, aborted *settle_ms* after the uv stub's
     *call*-th child logged its argv (the stub logs before it prints), with a
     20 s backstop so a row whose child never starts fails instead of hanging.
@@ -2090,16 +2178,16 @@ def _abort_after_call(log: Path, call: int, settle_ms: int) -> str:
             const watcher = setInterval(() => {{
               if (started() < {call}) return
               clearInterval(watcher)
-              setTimeout(() => controller.abort(), {settle_ms}).unref?.()
+              setTimeout(() => controller.abort({reason}), {settle_ms}).unref?.()
             }}, 10)
             watcher.unref?.()
-            setTimeout(() => controller.abort(), 20000).unref?.()
+            setTimeout(() => controller.abort({reason}), 20000).unref?.()
     """
 
 
 UV_SCRIPT_STUB = r'''#!/usr/bin/env python3
 """Replay a scripted sequence of dispatcher outcomes, recording every argv."""
-import json, os, sys, time
+import json, os, subprocess, sys, time
 
 log = os.environ["STUB_LOG"]
 script = json.loads(
@@ -2151,6 +2239,15 @@ with open(log, "r", encoding="utf-8") as handle:
     index = sum(1 for _ in handle) - 1
 
 step = script[index] if index < len(script) else script[-1]
+# `worker` starts the run in a session of its own, as `detach.launch()` does, and
+# `before` is the time the launcher then takes to print the banner naming it.
+if step.get("worker"):
+    worker = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(log + ".pids", "w", encoding="utf-8") as handle:
+        json.dump({"launcher": os.getpid(), "worker": worker.pid}, handle)
+time.sleep(step.get("before", 0))
 for line in step.get("stdout", []):
     print(line, flush=True)
 for line in step.get("stderr", []):
@@ -2189,11 +2286,11 @@ def uv_stub(tmp_path):
                 "STUB_SCRIPT_FILE": str(script_path),
             }
             env.update(extra_env or {})
-            context = ctx or {"directory": str(tmp_path)}
+            anchor = (ctx or {"directory": str(tmp_path)})["directory"]
             result = node_json(
                 f"""
-                emit(await MultiLlmPlugin.execute(
-                  {json.dumps(args)}, {json.dumps(context)}, surface,
+                emit(await plugin.execute(
+                  {json.dumps(args)}, calling({json.dumps(anchor)}), surface,
                 ))
                 """,
                 package,
@@ -2206,25 +2303,21 @@ def uv_stub(tmp_path):
             return result, calls
 
         def relay(
-            self, package, args, script, *, with_metadata=True,
-            client_js="undefined", extra_env=None, abort_on_call=None,
+            self, package, args, script, *,
+            progress_js="(update) => { updates.push(update) }",
+            extra_env=None, abort_on_call=None, signal="signal",
         ):
             """``run``'s sibling for the rows about the mid-run relay.
 
-            ``run`` hands ``execute`` a **JSON** context, and JSON cannot carry a
-            function — while the relay's entire contract is a callback. So this
-            composes the context in JS instead, records every ``ctx.metadata``
-            update and every toast the stub client is asked for, and returns
-            them beside the result and the argv log.
-
-            ``client`` is passed as ``execute``'s fourth argument exactly as the
-            plugin factory passes it, so the fallback row exercises the real
-            parameter rather than a shape invented here.
+            ``run`` composes its call from JSON, and JSON cannot carry a
+            function, while the relay's entire contract is a callback. So this
+            records every ``progress`` update and returns them beside the result
+            and the argv log. *progress_js* ``None`` leaves the callback out.
 
             ``abort_on_call=n`` hands ``execute`` a real ``AbortSignal`` and
-            fires it a moment after the stub's *n*-th child starts, which is
-            how the cancellation rows reach a seam with a live ``metadata``
-            callback attached. It is driven off the argv log rather than off a
+            fires it a moment after the stub's *n*-th child starts, as the
+            call's ``signal`` or, with ``signal="disposed"``, as the unloading of
+            the plugin instance. It is driven off the argv log rather than off a
             bare timer because a timer picks its child by how fast the machine
             is; the short settle after the log line is what makes the abort
             land *after* that child's stdout, the stub recording its argv
@@ -2240,45 +2333,24 @@ def uv_stub(tmp_path):
                 "STUB_SCRIPT_FILE": str(script_path),
             }
             env.update(extra_env or {})
-            # Omitted entirely rather than set to null: "this host's context
-            # carries no metadata callback" is the condition the fallback exists
-            # for, and a key holding null is not that condition.
-            metadata_js = (
-                "metadata: (update) => { updates.push(update) }," if with_metadata
-                else ""
-            )
-            abort_js = "" if abort_on_call is None else f"""
-                const fs = await import("node:fs")
-                const controller = new AbortController()
-                const started = () => {{
-                  try {{
-                    return fs.readFileSync({json.dumps(str(log))}, "utf8")
-                      .split("\\n").filter(Boolean).length
-                  }} catch {{ return 0 }}
-                }}
-                const watcher = setInterval(() => {{
-                  if (started() < {abort_on_call}) return
-                  clearInterval(watcher)
-                  setTimeout(() => controller.abort(), 250).unref?.()
-                }}, 10)
-                watcher.unref?.()
-                setTimeout(() => controller.abort(), 20000).unref?.()
-            """
-            abort_ctx = "" if abort_on_call is None else "abort: controller.signal,"
+            # Omitted entirely rather than set to null: a context that carries
+            # no callback is the condition, and a key holding null is not it.
+            extra = "" if progress_js is None else f"progress: {progress_js},"
+            abort_js = ""
+            if abort_on_call is not None:
+                reason = "T.UNLOADED" if signal == "disposed" else ""
+                abort_js = _abort_after_call(log, abort_on_call, 250, reason)
+                extra += f"{signal}: controller.signal,"
             payload = node_json(
                 f"""
                 const updates = []
-                const toasts = []
-                const client = {client_js}
                 {abort_js}
-                const answer = await MultiLlmPlugin.execute(
+                const answer = await plugin.execute(
                   {json.dumps(args)},
-                  {{ directory: {json.dumps(str(tmp_path))},
-                     {abort_ctx} {metadata_js} }},
+                  calling({json.dumps(str(tmp_path))}, {{ {extra} }}),
                   surface,
-                  client,
                 )
-                emit({{result: answer, updates, toasts}})
+                emit({{result: answer, updates}})
                 """,
                 package,
                 env=env,
@@ -2287,60 +2359,7 @@ def uv_stub(tmp_path):
                 json.loads(line)
                 for line in log.read_text(encoding="utf-8").splitlines() if line
             ]
-            return payload["result"], calls, payload["updates"], payload["toasts"]
-
-        def relay_repeatedly(self, package, args, script, *, calls=2):
-            """*calls* ``execute`` invocations **inside one node process**.
-
-            Every other row in this file spawns a fresh node per ``execute``,
-            which makes a per-call relay memory and a module-level one
-            indistinguishable: the module is re-imported, so its Set is empty
-            again either way. In the real host this module is imported once for
-            a whole OpenCode session and lives across every tool call, so that
-            distinction is the difference between a roster shown on every run
-            and a roster shown on the session's first run only. This helper is
-            the only thing here that can see it.
-
-            Each toast is tagged with the ``execute`` call it came from, since
-            what the rows below assert is *which call* said what, not how many
-            toasts there were in total. The stub picks its scripted step by the
-            global argv-log line count, so one flat script spans every call.
-            """
-            log.write_text("", encoding="utf-8")
-            script_path = tmp_path / "script.json"
-            script_path.write_text(json.dumps(script), encoding="utf-8")
-            env = {
-                **uv_env,
-                "STUB_LOG": str(log),
-                "STUB_SCRIPT_FILE": str(script_path),
-            }
-            payload = node_json(
-                f"""
-                const toasts = []
-                let call = 0
-                const client = {{
-                  tui: {{
-                    showToast: async (options) => {{
-                      toasts.push({{call, message: options?.body?.message}})
-                      return true
-                    }},
-                  }},
-                }}
-                const answers = []
-                for (call = 0; call < {calls}; call += 1) {{
-                  answers.push(await MultiLlmPlugin.execute(
-                    {json.dumps(args)},
-                    {{ directory: {json.dumps(str(tmp_path))} }},
-                    surface,
-                    client,
-                  ))
-                }}
-                emit({{answers, toasts}})
-                """,
-                package,
-                env=env,
-            )
-            return payload["answers"], payload["toasts"]
+            return payload["result"], calls, payload["updates"]
 
     return Driver()
 
@@ -3279,9 +3298,9 @@ class TestExecuteStateMachine:
         not_a_binary.chmod(0o644)
         outcome = node_json(
             """
-            const r = await MultiLlmPlugin.execute(
+            const r = await plugin.execute(
               {mode: "init", plan: "", question: "", extra_flags: []},
-              {directory: "/"}, surface,
+              calling("/"), surface,
             )
             emit({state: r.state, message: r.message})
             """,
@@ -3432,7 +3451,7 @@ class TestExecuteStateMachine:
         assert outcome[1] is None
 
     def test_post_return_abort_is_not_a_cancellation(self, built_package, uv_stub):
-        """``ctx.abort`` firing ~20 ms after ``execute`` returns changes nothing.
+        """``signal`` firing ~20 ms after ``execute`` returns changes nothing.
 
         That signal is the per-call AbortController tearing down, not a
         cancellation. Code treating it as "I was cancelled" mis-fires on **every
@@ -3454,9 +3473,9 @@ class TestExecuteStateMachine:
         outcome = node_json(
             f"""
             const controller = new AbortController()
-            const promise = MultiLlmPlugin.execute(
+            const promise = plugin.execute(
               {{mode: "review-plan", plan: "p.md", question: "", extra_flags: []}},
-              {{directory: {json.dumps(str(log.parent))}, abort: controller.signal}}, surface,
+              calling({json.dumps(str(log.parent))}, {{ signal: controller.signal }}), surface,
             )
             const settled = await promise
             controller.abort()               // the ~20 ms teardown
@@ -3505,9 +3524,9 @@ class TestExecuteStateMachine:
         # the launch record, and the run id in it, has certainly been read.
         outcome = node_json(
             _abort_after_call(log, 2, 250) + f"""
-            emit(await MultiLlmPlugin.execute(
+            emit(await plugin.execute(
               {{mode: "review-plan", plan: "p.md", question: "", extra_flags: []}},
-              {{directory: {json.dumps(str(log.parent))}, abort: controller.signal}}, surface,
+              calling({json.dumps(str(log.parent))}, {{ signal: controller.signal }}), surface,
             ))
             """,
             built_package,
@@ -3526,6 +3545,198 @@ class TestExecuteStateMachine:
         aborts = [call for call in calls if "--abort" in call]
         assert aborts, "a claimed run was abandoned rather than aborted"
         assert "CLAIMED" in aborts[0]
+
+    def test_unloading_the_plugin_leaves_the_run_going(self, built_package, uv_stub):
+        """A config reload ends the watch, never the run.
+
+        OpenCode keeps the call open across the reload and gives its result to
+        the model (measured on 2.6.7), so the answer is the call that watches the
+        same run, which the plugin's new instance takes. No abort is dispatched.
+        """
+        live = _fanout("fan-out", 1, 1, 3, a="done", b="running", c="queued")
+        result, calls, _ = uv_stub.relay(
+            built_package, RELAY_ARGS,
+            [RELAY_LAUNCH, _poll(2, live), {**_poll(2, live), "sleep": 30}],
+            abort_on_call=3, signal="disposed",
+        )
+        surface = pkg_build.cli_surface()
+        assert len(calls) == 3, "something was dispatched after the unload"
+        assert not any("--abort" in call for call in calls)
+        assert result["state"] == cli_common.STATE_RUNNING and result["ok"] is True
+        assert result["exit"] == cli_common.EXIT_NOTHING_TO_DO
+        assert result["run_id"] == "RID-P" and result["log"] == "/tmp/relay.log"
+        word, *flags = surface["dispatcher"]["poll"]
+        assert result["next"]["tool"] == surface["tool_name"]
+        assert result["next"]["args"] == {
+            "mode": word, "plan": "p.md", "question": "",
+            "extra_flags": [*flags, surface["dispatcher"]["run_id_option"], "RID-P"],
+        }
+        assert "instructions" not in result
+
+    @pytest.mark.parametrize("first, aborts", [("signal", True), ("disposed", False)])
+    def test_whichever_of_the_two_fired_first_decides(
+        self, built_package, uv_stub, first, aborts
+    ):
+        """Both fire when the server ends: a stopping one unloads its plugins and
+        then aborts their calls in the same instant, an interrupted ``opencode
+        run`` the other way round (measured on 2.6.7)."""
+        log = uv_stub.log_path
+        script = log.parent / "both.json"
+        script.write_text(json.dumps(
+            [RELAY_LAUNCH, {**_poll(2), "sleep": 30}, RELAY_ABORTED]), encoding="utf-8")
+        log.write_text("", encoding="utf-8")
+        outcome = node_json(
+            _abort_after_call(log, 2, 250) + f"""
+            const both = {{ signal: new AbortController(), disposed: new AbortController() }}
+            controller.signal.addEventListener("abort", () => {{
+              for (const name of {json.dumps(
+                  [first, "disposed" if first == "signal" else "signal"])}) {{
+                both[name].abort(name === "disposed" ? T.UNLOADED : undefined)
+              }}
+            }})
+            emit(await plugin.execute({json.dumps(RELAY_ARGS)},
+              calling({json.dumps(str(log.parent))},
+                {{ signal: both.signal.signal, disposed: both.disposed.signal }}),
+              surface))
+            """,
+            built_package,
+            env={**uv_stub.env, "STUB_LOG": str(log), "STUB_SCRIPT_FILE": str(script)},
+        )
+        assert ("--abort" in log.read_text(encoding="utf-8")) is aborts
+        assert outcome["state"] == (
+            "needs-human" if aborts else cli_common.STATE_RUNNING)
+
+    @pytest.mark.parametrize("signal", ["signal", "disposed"])
+    @pytest.mark.parametrize(
+        "when", ["before", "while the session is read", "while asked", "as it is allowed"])
+    def test_a_stopped_call_starts_nothing(self, built_package, uv_stub, when, signal):
+        """Cancelled, or its plugin instance unloaded, before the first launch.
+
+        The two read differently: an unloaded instance's call is sent again.
+        """
+        log = uv_stub.log_path
+        log.write_text("", encoding="utf-8")
+        outcome = node_json(
+            f"""
+            const when = {json.dumps(when)}
+            const controller = new AbortController()
+            const stop = () => controller.abort(
+              {json.dumps(signal)} === "disposed" ? T.UNLOADED : undefined)
+            if (when === "before") stop()
+            const asked = []
+            const outcome = await plugin.execute({json.dumps(RELAY_ARGS)},
+              calling({json.dumps(str(log.parent))}, {{
+                {signal}: controller.signal,
+                facts: async () => {{
+                  if (when === "while the session is read") stop()
+                  return {{ anchor: {json.dumps(str(log.parent))}, model: null }}
+                }},
+                authorize: () => {{
+                  asked.push(1)
+                  stop()
+                  // A question nobody answers: the stop ends the wait.
+                  return when === "while asked" ? new Promise(() => {{}}) : undefined
+                }},
+              }}), surface)
+            emit({{ outcome, asked: asked.length }})
+            """,
+            built_package, env={**uv_stub.env, "STUB_LOG": str(log)},
+        )
+        result = outcome["outcome"]
+        assert log.read_text(encoding="utf-8") == "", "a child was started"
+        assert outcome["asked"] == (1 if when in ("while asked", "as it is allowed") else 0)
+        assert result["ok"] is False and "run_id" not in result
+        if signal == "signal":
+            assert result["reason"] == "the call was cancelled"
+        else:
+            assert result["reason"] == "the plugin instance was unloaded"
+            assert "nothing was run" in result["message"]
+            assert "Send the call again" in result["message"]
+            # Which says there is no command to give, beside a message giving one.
+            assert "no_command_reason" not in result
+
+    @pytest.mark.parametrize("path", [
+        "allowed", "refused", "threw", "unanswered-signal", "unanswered-disposed",
+        "launch-cancelled", "unloaded"])
+    def test_no_listener_outlives_the_call(self, built_package, uv_stub, path):
+        """``disposed`` lives as long as the plugin, so a listener left on it by
+        each call is a leak; ``signal`` gets the same check."""
+        log = uv_stub.log_path
+        log.write_text("", encoding="utf-8")
+        script = log.parent / "listeners.json"
+        launch = {**RELAY_LAUNCH, "sleep": 1} if path == "launch-cancelled" else RELAY_LAUNCH
+        script.write_text(json.dumps(
+            [launch, {**_poll(2), "sleep": 30} if path == "unloaded" else _DONE, _DONE]),
+            encoding="utf-8")
+        stops = {"launch-cancelled": ("signal", 1), "unloaded": ("disposed", 2)}
+        name, call = stops.get(path, (None, 0))
+        fire = "" if name is None else _abort_after_call(log, call, 250) + f"""
+            controller.signal.addEventListener("abort", () =>
+              stops.{name}.abort({json.dumps(name)} === "disposed" ? T.UNLOADED : undefined))
+            """
+        left = node_json(
+            f"""
+            const {{ getEventListeners }} = await import("node:events")
+            const stops = {{ signal: new AbortController(), disposed: new AbortController() }}
+            {fire}
+            const path = {json.dumps(path)}
+            await plugin.execute({json.dumps(RELAY_ARGS)},
+              calling({json.dumps(str(log.parent))}, {{
+                signal: stops.signal.signal, disposed: stops.disposed.signal,
+                authorize: () => {{
+                  if (path === "threw") throw new Error("no")
+                  if (path === "refused") return Promise.reject(new Error("no"))
+                  if (path.startsWith("unanswered")) {{
+                    stops[path.split("-")[1]].abort()
+                    return new Promise(() => {{}})
+                  }}
+                }},
+              }}), surface)
+            emit(["signal", "disposed"].map(
+              (name) => getEventListeners(stops[name].signal, "abort").length))
+            """,
+            built_package,
+            env={**uv_stub.env, "STUB_LOG": str(log), "STUB_SCRIPT_FILE": str(script)},
+        )
+        assert left == [0, 0]
+
+    def test_an_unload_during_the_launch_still_reports_how_it_ended(
+        self, built_package, uv_stub
+    ):
+        """The launch finished without a run: its stop and the command that
+        resumes it are the answer, reload or not. Only the instructions, which
+        the call a ``next`` hands back brings itself, are left out."""
+        stopped = {"exit": 3, "before": 1, "stdout": [
+            'MULTI_LLM_RESULT: {"mode":"review-plan","phase":"review-plan",'
+            '"state":"needs-human","exit":3,"artifacts":[],"next":null,"error":"stopped"}']}
+        result, calls, _ = uv_stub.relay(
+            built_package, RELAY_ARGS, [stopped], abort_on_call=1, signal="disposed")
+        assert len(calls) == 1 and result["exit"] == 3
+        assert result["resume_command"]
+        owed = {"exit": 2, "before": 1, "stdout": [
+            'MULTI_LLM_RESULT: {"mode":"review-plan","state":"nothing-to-do","exit":2,'
+            '"artifacts":[],"next":"uv run -- python multi_llm.py status p.md --wait"}']}
+        result, calls, _ = uv_stub.relay(
+            built_package, RELAY_ARGS, [owed], abort_on_call=1, signal="disposed")
+        assert len(calls) == 1 and result["next"]["args"]["mode"] == "status"
+        assert "instructions" not in result and "instructions_error" not in result
+
+    def test_no_child_is_spawned_for_a_signal_that_already_fired(
+        self, built_package, uv_stub
+    ):
+        """The one gate every launch passes, whatever loop it came from."""
+        log = uv_stub.log_path
+        log.write_text("", encoding="utf-8")
+        child = node_json(
+            """
+            const signal = AbortSignal.abort()
+            emit(await T.runChild({ uv: process.env.MULTI_LLM_UV, argv: ["x"], signal,
+              cwd: process.cwd(), env: process.env, marker: "M:" }))
+            """,
+            built_package, env={**uv_stub.env, "STUB_LOG": str(log)},
+        )
+        assert child["aborted"] is True and child["code"] is None
+        assert log.read_text(encoding="utf-8") == ""
 
     @pytest.mark.parametrize("failure", [None, "error", "exit"])
     def test_windows_cancellation_kills_the_tree_before_its_wrapper(
@@ -3679,9 +3890,9 @@ class TestExecuteStateMachine:
         # so the abort lands inside the launch window however loaded the runner.
         outcome = node_json(
             _abort_after_call(log, 1, 1000) + f"""
-            emit(await MultiLlmPlugin.execute(
+            emit(await plugin.execute(
               {{mode: "review-plan", plan: "p.md", question: "", extra_flags: []}},
-              {{directory: {json.dumps(str(log.parent))}, abort: controller.signal}}, surface,
+              calling({json.dumps(str(log.parent))}, {{ signal: controller.signal }}), surface,
             ))
             """,
             built_package,
@@ -3702,6 +3913,146 @@ class TestExecuteStateMachine:
         aborts = [call for call in calls if "--abort" in call]
         assert aborts, "the launch window claimed a run and then abandoned it"
         assert "CLAIMED" in aborts[0]
+
+    def _stopped_launch(self, package, uv_stub, args, script, fire="stops.signal.abort()"):
+        """``execute`` over *script*, *fire* run 100 ms into its first child.
+
+        Answers the result, the argv log, what was still running of the launch
+        when ``execute`` returned, how long after *fire* that was, and the timers
+        that would still hold the process.
+        """
+        log = uv_stub.log_path
+        log.write_text("", encoding="utf-8")
+        script_path = log.parent / "launch-window.json"
+        script_path.write_text(json.dumps(script), encoding="utf-8")
+        got = node_json(
+            _abort_after_call(log, 1, 100) + f"""
+            const stops = {{ signal: new AbortController(), disposed: new AbortController() }}
+            let fired = null
+            controller.signal.addEventListener("abort", () => {{
+              fired = Date.now()
+              {fire}
+            }})
+            const result = await plugin.execute({json.dumps(args)},
+              calling({json.dumps(str(log.parent))},
+                {{ signal: stops.signal.signal, disposed: stops.disposed.signal }}), surface)
+            const took = Date.now() - fired
+            const alive = (pid) => {{ try {{ process.kill(pid, 0); return true }} catch {{ return false }} }}
+            let pids = {{}}
+            try {{ pids = JSON.parse(fs.readFileSync({json.dumps(str(log) + ".pids")}, "utf8")) }} catch {{}}
+            const running = Object.fromEntries(
+              Object.entries(pids).map(([name, pid]) => [name, alive(pid)]))
+            if (running.worker) process.kill(pids.worker, "SIGKILL")
+            emit({{ result, took, running, grace: T.LAUNCH_GRACE_MS,
+              timers: process.getActiveResourcesInfo().filter((one) => one === "Timeout") }})
+            """,
+            package,
+            env={**uv_stub.env, "STUB_LOG": str(log), "STUB_SCRIPT_FILE": str(script_path)},
+        )
+        got["calls"] = [
+            json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line]
+        return got
+
+    def test_a_run_named_after_the_cancellation_is_aborted(self, built_package, uv_stub):
+        """The worker starts some time before the banner that names it. A launch
+        cancelled in between is given the time to name it."""
+        got = self._stopped_launch(
+            built_package, uv_stub, RELAY_ARGS,
+            [{**RELAY_LAUNCH, "worker": True, "before": 1}, RELAY_ABORTED])
+        launch, abort = got["calls"]
+        assert "--detach" in launch and "--abort" in abort
+        assert abort[abort.index("--run-id") + 1] == "RID-P"
+        assert got["result"]["run_id"] == "RID-P"
+        assert got["result"]["abort_dispatched"] is True
+        assert "status_command" not in got["result"]
+        assert got["timers"] == []
+
+    def test_a_cancelled_launch_that_names_no_run_says_one_may_be_going(
+        self, built_package, uv_stub
+    ):
+        """It is ended after the grace, and its worker, out of reach in a session
+        of its own, is not denied: the result hands back the call that finds it."""
+        got = self._stopped_launch(
+            built_package, uv_stub, RELAY_ARGS,
+            [{**RELAY_LAUNCH, "worker": True, "before": 60}])
+        result = got["result"]
+        assert len(got["calls"]) == 1
+        assert got["running"]["launcher"] is False
+        if os.name != "nt":  # `taskkill /T` follows parents, not sessions.
+            assert got["running"]["worker"] is True
+        assert got["took"] >= got["grace"] - 50
+        assert got["timers"] == []
+        assert result["state"] == "needs-human" and result["ok"] is False
+        assert "run_id" not in result and result["run_may_be_live"] is True
+        assert "A run may have started" in result["message"]
+        assert "nothing to stop" not in json.dumps(result)
+        assert result["status_command"] == {
+            "tool": mode_table.TOOL_NAME,
+            "args": {"mode": "status", "plan": "p.md", "question": "", "extra_flags": []}}
+        assert "no_command_reason" not in result
+        assert list(result)[:4] == ["ok", "state", "user_next_step", "status_command"]
+
+    def test_the_grace_leaves_the_abort_its_share_of_the_hosts_five_seconds(
+        self, built_package
+    ):
+        """OpenCode waits 5 s for a cancelled tool. On 2.6.7 the real dispatcher's
+        abort of a fresh run took 0.3 to 0.5 s, on a machine under load."""
+        assert node_json("emit(T.LAUNCH_GRACE_MS)", built_package) <= 4000
+
+    def test_a_call_that_detaches_nothing_stops_at_once(self, built_package, uv_stub):
+        got = self._stopped_launch(
+            built_package, uv_stub,
+            {"mode": "init", "plan": "", "question": "", "extra_flags": []},
+            [{"exit": 0, "worker": True, "before": 60}])
+        assert got["took"] < got["grace"] and got["running"]["launcher"] is False
+        assert "status_command" not in got["result"]
+
+    def test_a_stopping_server_leaves_the_run_its_launch_named(
+        self, built_package, uv_stub
+    ):
+        """It unloads the plugin and then cancels its calls: the first decides,
+        during the launch as during the watch."""
+        got = self._stopped_launch(
+            built_package, uv_stub, RELAY_ARGS,
+            [{**RELAY_LAUNCH, "before": 1}, RELAY_ABORTED],
+            fire="stops.disposed.abort(T.UNLOADED); stops.signal.abort()")
+        assert len(got["calls"]) == 1, "the run was aborted"
+        assert got["result"]["state"] == cli_common.STATE_RUNNING
+        assert "RID-P" in got["result"]["next"]["args"]["extra_flags"]
+
+    def test_the_status_call_of_an_unnamed_launch_is_one_status_takes(self, built_package):
+        """For every mode that detaches. A range mode's run is filed under the
+        commits its range stands for, which ``status`` never works out, so there
+        is a call only for a range given as those commits or as their brief."""
+        base = {"plan": "", "question": "", "revs": "", "extraFlags": []}
+        cases = [
+            {**base, "word": row["name"], "revs": revs} if row in RANGE_ROWS
+            else {**base, "word": row["name"], "plan": "/w/p.md", "planArg": "p.md"}
+            for row in PHASE_ROWS + RANGE_ROWS
+            for revs in ((PHRASE, "", PINNED, BRIEF) if row in RANGE_ROWS else ("",))]
+        reports = node_json(
+            f"""
+            emit({json.dumps(cases)}.map((values) => {{
+              const report = T.unnamedLaunchReport({{ anchor: "/w", surface, values }})
+              T.handBackTyped(report, values, surface)
+              const call = report.status_command
+              return {{ report, valid: call ? T.validateArgs(call.args, surface) : null }}
+            }}))
+            """,
+            built_package,
+        )
+        for case, got in zip(cases, reports):
+            report = got["report"]
+            plan = case.get("planArg") or (
+                case["revs"] if case["revs"] in (PINNED, BRIEF) else None)
+            assert "A run may have started" in report["message"], case
+            if plan is None:
+                assert "status_command" not in report, case
+                assert "`status_command`" not in report["message"]
+                assert "Sending this call again names it while it is going" in report["message"]
+            else:
+                assert report["status_command"]["args"]["plan"] == plan, case
+                assert got["valid"]["ok"] is True, got["valid"]
 
     def test_launch_failing_after_its_banner_aborts_the_claimed_run(
         self, built_package, uv_stub,
@@ -3812,51 +4163,83 @@ class TestExecuteStateMachine:
     def test_child_cwd_is_the_workspace(self, built_package, uv_stub, tmp_path):
         """Composed from a process whose own cwd is outside the workspace.
 
-        ``ctx.worktree ?? ctx.directory``, in that precedence; a relative plan
+        The session's checkout, as ``sessionFacts`` resolved it; a relative plan
         resolves against it with ``~/`` expanded; and the anchor used is echoed
         in the result, because a wrong anchor is otherwise invisible — it
         surfaces as a model-selection bug, not as a config error.
         """
         workspace = tmp_path / "ws"
         workspace.mkdir()
-        other = tmp_path / "other"
-        other.mkdir()
-
         result, calls = uv_stub.run(
             built_package,
             {"mode": "init", "plan": "", "question": "", "extra_flags": []},
             [{"exit": 0, "stdout": [
                 'MULTI_LLM_RESULT: {"state":"done","exit":0,"next":null}']}],
-            ctx={"worktree": str(workspace), "directory": str(other)},
+            ctx={"directory": str(workspace)},
         )
-        # worktree wins over directory.
         assert result["anchor"] == str(workspace)
 
         # A relative plan resolves under the anchor, not under the process cwd.
         argv = node_json(
             f"""
-            const anchor = T.resolveAnchor(
-              {{worktree: {json.dumps(str(workspace))},
-                directory: {json.dumps(str(other))}}})
+            const anchor = {json.dumps(str(workspace))}
             emit({{
-              anchor,
               relative: T.normalizePlan("plans/x.md", anchor),
               absolute: T.normalizePlan("/abs/x.md", anchor),
               home: T.normalizePlan("~/x.md", anchor),
-              fallback: T.resolveAnchor({{}}) === process.cwd(),
-              directoryOnly: T.resolveAnchor(
-                {{directory: {json.dumps(str(other))}}}),
             }})
             """,
             built_package,
             cwd=Path("/"),
         )
-        assert argv["anchor"] == str(workspace)
         assert argv["relative"] == str(workspace / "plans" / "x.md")
         assert argv["absolute"] == "/abs/x.md"
         assert argv["home"] == str(Path.home() / "x.md")
-        assert argv["fallback"] is True
-        assert argv["directoryOnly"] == str(other)
+
+    @pytest.mark.parametrize("session, instance, root, anchor", [
+        # A session in a subdirectory is anchored on its checkout's root.
+        ("repo/sub/deep", "repo/sub/deep", "repo", "repo"),
+        # A git worktree's project directory is the worktree, not the main checkout.
+        ("wt2", "wt2", "wt2", "wt2"),
+        # A session of another directory than this instance's: its own, never
+        # this instance's root, which is another checkout's here.
+        ("repo/.worktrees/b", "repo", "repo", "repo/.worktrees/b"),
+        # The lookup gave nothing: the instance's own location.
+        (None, "repo/sub", "repo", "repo"),
+        # A root that does not hold the directory, or none at all, is not used.
+        ("repo/sub", "repo/sub", "other", "repo/sub"),
+        ("repo/sub", "repo/sub", None, "repo/sub"),
+        ("repo/sub", "repo/sub", "/", "repo/sub"),
+        # Nothing says: null, never this process's cwd.
+        (None, None, None, None),
+    ])
+    def test_the_anchor_is_the_sessions_own_checkout(
+        self, built_package, tmp_path, session, instance, root, anchor
+    ):
+        def at(name):
+            if name is None:
+                return None
+            return Path(tmp_path.anchor).as_posix() if name == "/" else str(tmp_path / name)
+
+        location = {"directory": at(instance), "project": {
+            "directory": at(root), "canonical": str(tmp_path / "main")}}
+        found = node_json(
+            f"emit(T.resolveAnchor({json.dumps(at(session))}, {json.dumps(location)}))",
+            built_package,
+        )
+        assert found == at(anchor)
+
+    def test_no_directory_at_all_runs_nothing(self, built_package, uv_stub):
+        answer = node_json(
+            f"""
+            emit(await plugin.execute({json.dumps(RELAY_ARGS)}, calling(null), surface))
+            """,
+            built_package, env=uv_stub.env,
+        )
+        assert answer["ok"] is False and answer["state"] == "needs-human"
+        assert "could not determine which workspace" in answer["message"]
+        assert "{probed}" not in answer["message"]
+        assert not uv_stub.log_path.exists()
 
     def test_a_plan_spelled_from_the_repository_root(self, built_package, tmp_path):
         """Fix round 26 (live run 11): the dispatcher runs a plan that names
@@ -3943,7 +4326,7 @@ class TestExecuteStateMachine:
 
         ``init`` declares no positional, so it has no plan to anchor on and
         resolves its target from the child's cwd alone. Spawned from the package
-        cache it would scaffold inside ``~/.cache/opencode/packages/…`` or report
+        cache it would scaffold inside ``~/.cache/opencode/npm/…`` or report
         "not a git repository", and every later run would silently fall back to
         the shipped defaults. Every other mode has the resolved plan path as a
         second anchor; ``init`` has only the first, which is why the mode with no
@@ -3965,9 +4348,9 @@ class TestExecuteStateMachine:
 
         outcome = node_json(
             f"""
-            emit(await MultiLlmPlugin.execute(
+            emit(await plugin.execute(
               {{mode: "init", plan: "", question: "", extra_flags: []}},
-              {{directory: {json.dumps(str(workspace))}}}, surface,
+              calling({json.dumps(str(workspace))}), surface,
             ))
             """,
             built_package,
@@ -3990,13 +4373,6 @@ class TestExecuteStateMachine:
 # ===========================================================================
 # The mid-run progress relay
 # ===========================================================================
-
-#: A `client` stub carrying only the one SDK route the fallback uses. It closes
-#: over the `toasts` array the driver's snippet declares above it.
-TOAST_CLIENT = (
-    "{ tui: { showToast: async (options) => { toasts.push(options); return true } } }"
-)
-
 
 def _poll(exit_code, progress=None, state=None, **extra):
     """One scripted `status` child, with or without a ``progress`` payload."""
@@ -4100,8 +4476,8 @@ class TestProgressRelay:
     data and was silent. These rows assert the relay's *cadence* (one update per
     non-terminal poll — "at least one" is satisfied by a single terminal flush
     and proves nothing), its *silence* after the answer and after a
-    cancellation, its *channels*, and that a payload it cannot read costs it
-    nothing.
+    cancellation, and that a host refusing it, or a payload it cannot read, costs
+    the run nothing.
     """
 
     def test_one_update_per_non_terminal_poll(self, built_package, uv_stub):
@@ -4116,7 +4492,7 @@ class TestProgressRelay:
         third = _fanout("fan-out", 2, 1, 3, a="done", b="failed", c="running")
         terminal = _fanout("TERMINAL-STEP", 3, 2, 3, a="done", b="failed", c="done")
 
-        result, calls, updates, toasts = uv_stub.relay(
+        result, calls, updates = uv_stub.relay(
             built_package,
             RELAY_ARGS,
             [
@@ -4133,7 +4509,7 @@ class TestProgressRelay:
         # run: the count IS the criterion.
         assert len(updates) == 4, updates
 
-        bodies = [update["metadata"] for update in updates]
+        bodies = updates
         # The launch seam: identifiers the moment the banner yields them, before
         # a whole `--wait` has elapsed. Its result line carries no map, and that
         # relays as null rather than throwing or being dropped.
@@ -4150,11 +4526,6 @@ class TestProgressRelay:
         # Not a rendered line, not a summary: the JS relays the object it was
         # handed and composes no prose of its own.
         assert all(isinstance(body["progress"], dict) for body in bodies[1:])
-        # No `client` was handed to `execute` on this row, so the toast channel
-        # simply is not there — this assertion pins that the missing client
-        # costs nothing, not that metadata suppresses the toast. The two-channel
-        # contract is pinned in `test_every_update_goes_out_on_both_channels`.
-        assert toasts == []
 
     def test_the_terminal_poll_neither_repeats_nor_appends(
         self, built_package, uv_stub
@@ -4168,7 +4539,7 @@ class TestProgressRelay:
         """
         running = _fanout("fan-out", 1, 1, 2, a="done", b="running")
         terminal = _fanout("TERMINAL-STEP", 2, 2, 2, a="done", b="done")
-        result, calls, updates, toasts = uv_stub.relay(
+        result, calls, updates = uv_stub.relay(
             built_package,
             RELAY_ARGS,
             [RELAY_LAUNCH, _poll(2, running), _poll(0, terminal, state="done")],
@@ -4181,12 +4552,12 @@ class TestProgressRelay:
         assert "TERMINAL-STEP" not in json.dumps(updates)
         # And the last thing relayed is the last non-terminal poll, so no update
         # trails the answer.
-        assert updates[-1]["metadata"]["progress"] == running
+        assert updates[-1]["progress"] == running
 
     def test_cancellation_ends_the_updates_at_the_last_live_poll(
         self, built_package, uv_stub
     ):
-        """Zero updates after a cancellation, on both channels.
+        """Zero updates after a cancellation.
 
         The abort lands while a poll child is sleeping, and three things have
         to stay silent from that moment: the poll that was killed (its payload
@@ -4196,21 +4567,18 @@ class TestProgressRelay:
         last *live* poll — which is what "silent after cancellation" means on a
         route where the poll loop is the only thing that speaks.
 
-        Driven through the relay driver rather than ``uv_stub.run``: ``run``
-        hands ``execute`` a JSON context, JSON cannot carry a callback, and
-        every other cancellation row in this file is blind to the updates for
-        exactly that reason.
+        Driven through the relay driver rather than ``uv_stub.run``, whose
+        call carries no callback.
         """
         live = _fanout("fan-out", 1, 1, 3, a="done", b="running", c="queued")
         # Scripted and printed, and still never relayed: this is the child the
         # cancellation kills mid-sleep.
         killed = _fanout("KILLED-POLL", 2, 2, 3, a="done", b="done", c="running")
-        result, calls, updates, toasts = uv_stub.relay(
+        result, calls, updates = uv_stub.relay(
             built_package,
             RELAY_ARGS,
             [RELAY_LAUNCH, _poll(2, live), {**_poll(2, killed), "sleep": 30},
              RELAY_ABORTED],
-            client_js=TOAST_CLIENT,
             abort_on_call=3,
         )
 
@@ -4226,14 +4594,12 @@ class TestProgressRelay:
         # The launch seam and the one live poll. Not three: the killed poll
         # relays nothing, and neither does the abort dispatch behind it.
         assert len(updates) == 2, updates
-        assert len(toasts) == 2, toasts
-        bodies = [update["metadata"] for update in updates]
+        bodies = updates
         # `polls` is incremented before the aborted child is inspected, so the
         # killed poll's number is 2 — and no update carries it.
         assert [body["polls"] for body in bodies] == [0, 1]
         assert bodies[-1]["progress"] == live
         assert "KILLED-POLL" not in json.dumps(updates)
-        assert "KILLED-POLL" not in json.dumps(toasts)
 
     def test_a_launch_cancelled_mid_flight_relays_nothing(
         self, built_package, uv_stub
@@ -4250,11 +4616,10 @@ class TestProgressRelay:
         failed still relays, and moving the seam below the checks satisfies
         only the first.
         """
-        result, calls, updates, toasts = uv_stub.relay(
+        result, calls, updates = uv_stub.relay(
             built_package,
             RELAY_ARGS,
             [{**RELAY_LAUNCH, "sleep": 30}, RELAY_ABORTED],
-            client_js=TOAST_CLIENT,
             abort_on_call=1,
         )
         assert result["state"] == "needs-human" and result["ok"] is False
@@ -4262,7 +4627,7 @@ class TestProgressRelay:
         # a launcher killed before it ever printed a banner, which claims
         # nothing and would have nothing to relay anyway.
         assert result["run_id"] == "RID-P" and result["abort_dispatched"] is True
-        assert updates == [] and toasts == []
+        assert updates == []
 
         # The other half: a launcher that printed its banner and then failed
         # was never cancelled, and its one update is what a human reads.
@@ -4270,13 +4635,12 @@ class TestProgressRelay:
             "exit": 3,
             "stdout": [*RELAY_LAUNCH["stdout"], "the launcher fell over"],
         }
-        result, _, updates, toasts = uv_stub.relay(
+        result, _, updates = uv_stub.relay(
             built_package, RELAY_ARGS, [failed, RELAY_ABORTED],
-            client_js=TOAST_CLIENT,
         )
         assert result["state"] == "needs-human" and result["run_id"] == "RID-P"
-        assert len(updates) == 1 and len(toasts) == 1, (updates, toasts)
-        assert updates[0]["metadata"]["log"] == "/tmp/relay.log"
+        assert len(updates) == 1, updates
+        assert updates[0]["log"] == "/tmp/relay.log"
 
     def test_a_result_with_no_progress_payload_degrades_quietly(
         self, built_package, uv_stub
@@ -4292,7 +4656,7 @@ class TestProgressRelay:
         cadence depend on the run's age.
         """
         silent = {"exit": 2, "stdout": ["still working"]}
-        result, calls, updates, toasts = uv_stub.relay(
+        result, calls, updates = uv_stub.relay(
             built_package,
             RELAY_ARGS,
             [RELAY_LAUNCH, _poll(2), silent, _poll(0, state="done")],
@@ -4301,358 +4665,19 @@ class TestProgressRelay:
         assert result["state"] == "done" and result["ok"] is True, result
         assert "progress" not in result["result"]
         assert len(updates) == 3, updates
-        assert [update["metadata"]["progress"] for update in updates] == [
+        assert [update["progress"] for update in updates] == [
             None, None, None,
         ]
-        assert [update["metadata"]["polls"] for update in updates] == [0, 1, 2]
+        assert [update["polls"] for update in updates] == [0, 1, 2]
 
-    def test_every_update_goes_out_on_both_channels(self, built_package, uv_stub):
-        """``ctx.metadata`` **and** ``client.tui.showToast``, on every seam.
-
-        This row used to pin the opposite — metadata wins, the toast is skipped
-        — on the reading that ``ctx.metadata`` is what opencode's bash tool
-        streams through, so the host renders it mid-call. That holds for *bash*,
-        which has a dedicated renderer; the generic renderer a third-party
-        plugin tool gets is not known to paint a running tool's metadata, and
-        this suite cannot see the host's TUI to settle it. So the assertion was
-        changed deliberately: ``ctx.metadata`` still goes out (it is cheap and
-        it attaches the update to this tool part, which is the right record),
-        and the toast goes out beside it because that channel is definitely
-        displayed. A successful metadata call no longer suppresses it.
-
-        There is still no ``tool.execute.progress`` hook to prefer over either —
-        ``tool.execute.after`` fires only once the result exists.
-
-        Every payload here carries no ``progress_lines``, which is why the two
-        channels are still byte-for-byte identical below: with nothing rendered
-        to show, the toast serializes the same object it always did. The rows
-        above pin the other half — that a payload which *does* render one sends
-        the line to the toast and the whole object to the record.
-        """
-        running = _fanout("fan-out", 1, 2, 4, a="done", b="running")
-        script = [RELAY_LAUNCH, _poll(2, running), _poll(0, state="done")]
-
-        result, _, updates, toasts = uv_stub.relay(
-            built_package, RELAY_ARGS, script, client_js=TOAST_CLIENT,
-        )
-        assert result["ok"] is True
-        # Both channels, same cadence — the launch seam and the one
-        # non-terminal poll — and byte-for-byte the same object on each.
-        assert len(updates) == 2, updates
-        assert len(toasts) == 2, toasts
-        assert [json.loads(toast["body"]["message"]) for toast in toasts] == [
-            update["metadata"] for update in updates
-        ]
-        assert updates[-1]["metadata"]["progress"] == running
-
-        # A context that carries no ``metadata`` callback at all (an older host,
-        # or any caller that built the context itself) loses that channel and
-        # nothing else: the toast still carries every seam.
-        result, _, updates, toasts = uv_stub.relay(
-            built_package, RELAY_ARGS, script,
-            with_metadata=False, client_js=TOAST_CLIENT,
-        )
-        assert result["ok"] is True
-        assert updates == []
-        # Same seams, same cadence, same payload — only the transport differs.
-        assert len(toasts) == 2, toasts
-        assert json.loads(toasts[-1]["body"]["message"])["progress"] == running
-        # A `message` field has to hold a string, so the object goes over as
-        # JSON. It is still data: the plugin authors no sentence about the run.
-        assert toasts[-1]["body"]["variant"] in {
-            "info", "success", "warning", "error"
-        }
-
-    def test_a_command_hidden_in_progress_is_redacted_on_both_channels(
-        self, built_package, uv_stub
-    ):
-        """``progress`` goes out redacted, exactly as the terminal result does.
+    def test_a_command_hidden_in_an_update_is_redacted(self, built_package, uv_stub):
+        """The update goes out redacted, exactly as the terminal result does.
 
         ``progress`` is not the plugin's text and it is not the dispatcher's
         prose either: ``models[*].error`` is whatever sentence a provider handed
-        back, mirrored by the executor into the status file. So a runnable
-        ``uv run … multi_llm.py …`` can reach the relay by the same route it
-        reaches ``child.result`` — and a command a model can paste is a command
-        a model may paste, whichever field it arrived in. Both exits therefore
-        run the same redaction; a relay that skipped it would enforce the rule
-        for the model reading the result and not for the model reading the
-        toast.
-        """
-        planted = (
-            "uv run --project /skill -- python /skill/multi_llm.py "
-            "review-plan /w/p.md --host opencode --yes"
-        )
-        running = _fanout("fan-out", 1, 0, 2, a="running", b="failed")
-        # The provider's own sentence, with the command inside it: the prose
-        # must survive, only the runnable span may go.
-        running["models"]["b"]["error"] = (
-            f"the provider timed out; resume it with `{planted}` if you must"
-        )
-        script = [RELAY_LAUNCH, _poll(2, running), _poll(0, state="done")]
-
-        result, _, updates, toasts = uv_stub.relay(
-            built_package, RELAY_ARGS, script, client_js=TOAST_CLIENT,
-        )
-
-        assert result["ok"] is True
-        assert len(updates) == 2 and len(toasts) == 2, (updates, toasts)
-        relayed = [update["metadata"] for update in updates]
-        tui = [json.loads(toast["body"]["message"]) for toast in toasts]
-
-        # Neither channel carries a pasteable command.
-        assert "uv run" not in json.dumps(relayed), (
-            "a runnable command survived into ctx.metadata"
-        )
-        assert "uv run" not in json.dumps(tui), (
-            "a runnable command survived into the toast"
-        )
-        # The whole span went, not just its head.
-        assert "multi_llm.py" not in json.dumps(relayed)
-        assert "multi_llm.py" not in json.dumps(tui)
-        # Redacted in place, not dropped: the provider's own sentence is still
-        # there, and so is every other field of the object.
-        scrubbed = relayed[-1]["progress"]["models"]["b"]["error"]
-        assert "the provider timed out" in scrubbed
-        assert planted not in scrubbed
-        assert scrubbed != running["models"]["b"]["error"]
-        assert relayed[-1]["progress"]["step"] == "fan-out"
-        assert relayed[-1]["progress"]["models_total"] == 2
-        assert relayed[-1]["progress"]["models"]["a"]["state"] == "running"
-        assert relayed[-1]["polls"] == 1 and relayed[-1]["run_id"] == "RID-P"
-        # And the two channels still carry byte-for-byte the same object, so
-        # the redaction is one pass rather than one per transport.
-        assert tui == relayed
-
-    def test_the_toast_shows_the_line_the_dispatcher_rendered(
-        self, built_package, uv_stub
-    ):
-        """The reported defect, closed: a sentence, not a serialized object.
-
-        Measured 2026-09-21 on a 5 m 40 s four-model fan-out: the user saw
-        nothing at all and then one compressed line. The toast was firing — it
-        was carrying `JSON.stringify(update)`, which is the whole poll payload
-        including the per-model map. `ctx.metadata` was firing too and producing
-        no persisted part update whatsoever (opencode's `event` table ran
-        `pending` → `running` → `completed` with no gap across four `relay()`
-        calls), so the toast is the only channel there is.
-
-        What fills `message` now is the dispatcher's own rendered line, passed
-        through byte for byte — asserted against the Python renderer's output,
-        because a plugin that composed the sentence itself would pass an
-        assertion written against a string typed into this file.
-        """
-        running = _fanout("fan-out", 0, 0, 2, a="running", b="queued")
-        result, _, updates, toasts = uv_stub.relay(
-            built_package,
-            RELAY_ARGS,
-            [
-                RELAY_LAUNCH,
-                _poll(2, running, progress_lines=[RELAY_ROSTER]),
-                _poll(0, state="done"),
-            ],
-            client_js=TOAST_CLIENT,
-        )
-
-        assert result["ok"] is True
-        assert len(toasts) == 2, toasts
-        # The launch seam carries no rendered line (its result is a handshake),
-        # so it is the object as before — which is also the fallback this row's
-        # sibling below is about.
-        assert json.loads(toasts[0]["body"]["message"])["run_id"] == "RID-P"
-        # And the poll carries the line, alone, exactly as Python wrote it.
-        assert toasts[-1]["body"]["message"] == RELAY_ROSTER
-        assert RELAY_ROSTER.startswith("[PROGRESS] fan-out over 2 models: ")
-
-        # The structured half is untouched on both channels: the record still
-        # carries the map, the identifiers and the lines it displayed.
-        body = updates[-1]["metadata"]
-        assert body["progress"] == running
-        assert body["lines"] == [RELAY_ROSTER]
-        assert body["run_id"] == "RID-P" and body["polls"] == 1
-
-    def test_the_roster_is_said_once_and_the_news_every_time(
-        self, built_package, uv_stub
-    ):
-        """Selection, which is the one judgement this file is allowed.
-
-        The roster is byte-identical on every poll of one run — it names what
-        the fan-out is *over*, which does not change — so repeating it every
-        83 s would bury the line that is news under the line that is not. The
-        plugin remembers what it has shown and shows what it has not; it reads
-        no line's content to decide, so no wording from the Python side is
-        spelled on this side. A poll with nothing fresh falls back to the
-        object, which keeps the cadence exactly what it was: one update per
-        non-terminal poll, never a silent one.
-        """
-        first = _fanout("fan-out", 0, 0, 2, a="running", b="queued")
-        second = _fanout("fan-out", 1, 1, 2, a="done", b="running")
-        third = _fanout("fan-out", 1, 1, 2, a="done", b="running")
-        result, _, updates, toasts = uv_stub.relay(
-            built_package,
-            RELAY_ARGS,
-            [
-                RELAY_LAUNCH,
-                _poll(2, first, progress_lines=[RELAY_ROSTER]),
-                _poll(2, second, progress_lines=[RELAY_ROSTER, RELAY_JUST_FINISHED]),
-                _poll(2, third, progress_lines=[RELAY_ROSTER]),
-                _poll(0, state="done"),
-            ],
-            client_js=TOAST_CLIENT,
-        )
-
-        assert result["ok"] is True
-        messages = [toast["body"]["message"] for toast in toasts]
-        assert len(messages) == 4, messages
-        # Poll 1: the roster, said once.
-        assert messages[1] == RELAY_ROSTER
-        # Poll 2: only the news — the roster came again and was not repeated.
-        assert messages[2] == RELAY_JUST_FINISHED
-        # Poll 3: nothing fresh, so the object — the relay still speaks.
-        assert json.loads(messages[3])["polls"] == 3
-
-    def test_a_second_tool_call_in_one_process_says_the_roster_again(
-        self, built_package, uv_stub
-    ):
-        """The relay memory is per call, and only one process can prove it.
-
-        `relayMemory()` is created inside `execute`, so its `shown` Set dies
-        with the call — which is what makes a second tool call a second run
-        whose roster is news again. Moved to module scope the plugin would
-        still pass every other row in this class, because each of those spawns
-        a fresh node and re-imports the module: the Set is empty at the start
-        of each one either way. The real host imports this module once per
-        OpenCode session, so the regression it would ship is a roster the user
-        sees on the session's first run and never again — for runs the plugin
-        has never seen.
-
-        Two full runs, one node process, one flat script: launch, roster poll,
-        terminal poll, twice over. The second call's roster must be relayed.
-        """
-        first = _fanout("fan-out", 0, 0, 2, a="running", b="queued")
-        second = _fanout("fan-out", 0, 0, 2, a="running", b="queued")
-        one_run = [
-            RELAY_LAUNCH,
-            _poll(2, first, progress_lines=[RELAY_ROSTER]),
-            _poll(0, state="done"),
-        ]
-        answers, toasts = uv_stub.relay_repeatedly(
-            built_package,
-            RELAY_ARGS,
-            [*one_run,
-             RELAY_LAUNCH,
-             _poll(2, second, progress_lines=[RELAY_ROSTER]),
-             _poll(0, state="done")],
-            calls=2,
-        )
-
-        assert [answer["ok"] for answer in answers] == [True, True], answers
-        shown = {}
-        for toast in toasts:
-            shown.setdefault(toast["call"], []).append(toast["message"])
-        assert sorted(shown) == [0, 1], shown
-        # Each call: the launch seam (the object, since this scripted launch
-        # renders no line of its own) then the poll's roster.
-        for call in (0, 1):
-            assert len(shown[call]) == 2, shown[call]
-            assert json.loads(shown[call][0])["run_id"] == "RID-P"
-            assert shown[call][1] == RELAY_ROSTER, (
-                f"call {call} did not announce its roster; a relay memory that "
-                "outlives the call suppresses every run after the first"
-            )
-
-    def test_a_launch_that_renders_its_own_roster_says_it_at_the_banner(
-        self, built_package, uv_stub
-    ):
-        """The roster ~83 s early, and no line of JS changed to get it.
-
-        The launch's `MULTI_LLM_RESULT` is the first thing this loop can relay
-        and the next relay is a whole `--wait` away, while the *terminal* poll
-        is deliberately never relayed — so a run that went terminal inside that
-        first wait announced its models nowhere at all. `detach.launch` now
-        renders the roster from the selection it resolved and puts it on that
-        handshake line; the launch seam here already read
-        `result.progress_lines`, so the only thing this row asserts about the JS
-        is that it needed nothing.
-
-        And the poll behind it brings the identical string, which the per-call
-        memory drops — so the user is told the line-up once, at the start,
-        rather than twice or a poll late.
-        """
-        launched = {
-            "exit": 0,
-            "stdout": [
-                "run_id: RID-P",
-                "log: /tmp/relay.log",
-                "MULTI_LLM_RESULT: " + json.dumps({
-                    "mode": "review-plan", "state": "done", "exit": 0,
-                    "artifacts": [], "next": None,
-                    "progress_lines": [RELAY_ROSTER],
-                }),
-            ],
-        }
-        running = _fanout("fan-out", 0, 0, 2, a="running", b="queued")
-        result, _, updates, toasts = uv_stub.relay(
-            built_package,
-            RELAY_ARGS,
-            [
-                launched,
-                _poll(2, running, progress_lines=[RELAY_ROSTER]),
-                _poll(2, running, progress_lines=[RELAY_ROSTER,
-                                                  RELAY_JUST_FINISHED]),
-                _poll(0, state="done"),
-            ],
-            client_js=TOAST_CLIENT,
-        )
-
-        assert result["ok"] is True
-        messages = [toast["body"]["message"] for toast in toasts]
-        assert len(messages) == 3, messages
-        # The banner seam: the roster, as a sentence, before any poll ran.
-        assert messages[0] == RELAY_ROSTER
-        # The first poll brings it again and is not allowed to repeat it, so it
-        # falls back to the object — the cadence never goes silent.
-        assert json.loads(messages[1])["polls"] == 1
-        # And the news is news.
-        assert messages[2] == RELAY_JUST_FINISHED
-        assert updates[0]["metadata"]["lines"] == [RELAY_ROSTER]
-
-    def test_a_dispatcher_that_renders_nothing_still_relays_the_object(
-        self, built_package, uv_stub
-    ):
-        """The compatibility half: an older dispatcher must not break.
-
-        A package and the skill tree it carries travel together, but a user's
-        `MULTI_LLM_PROVIDERS_CONFIG`, a hand-run dispatcher or a phase with no
-        per-model map at all (`generate-tasks`, an apply phase) all produce a
-        poll with `progress` and no `progress_lines`. That is the payload this
-        plugin shipped against and it goes over exactly as it did — the key is
-        read optionally, never required.
-        """
-        running = _fanout("fan-out", 1, 1, 2, a="done", b="running")
-        result, _, updates, toasts = uv_stub.relay(
-            built_package,
-            RELAY_ARGS,
-            [RELAY_LAUNCH, _poll(2, running), _poll(0, state="done")],
-            client_js=TOAST_CLIENT,
-        )
-
-        assert result["ok"] is True
-        assert len(toasts) == 2, toasts
-        assert json.loads(toasts[-1]["body"]["message"])["progress"] == running
-        assert updates[-1]["metadata"]["lines"] is None
-
-    def test_a_command_hidden_in_a_rendered_line_is_redacted_too(
-        self, built_package, uv_stub
-    ):
-        """The rendered line is a provider's prose as much as `models[*].error` is.
-
-        `just finished:` renders a failed slot's own error text, which is
-        whatever sentence the provider handed back — so a runnable
-        `uv run … multi_llm.py …` reaches the toast through the rendered line
-        by exactly the route it reaches `progress.models[*].error`. The line
-        rides *inside* the update for that reason: one redaction pass covers
-        both, rather than one that covers the object and misses the sentence
-        composed from it.
+        back, and ``just finished:`` renders the same one into ``lines``. So a
+        runnable ``uv run … multi_llm.py …`` can reach the relay by the route it
+        reaches ``child.result``, and one pass covers every field of it.
         """
         planted = (
             "uv run --project /skill -- python /skill/multi_llm.py "
@@ -4662,313 +4687,79 @@ class TestProgressRelay:
             "just finished: opencode:auto (0m30s, failed: the provider died; "
             f"resume it with `{planted}`)"
         )
-        running = _fanout("fan-out", 1, 0, 2, a="failed", b="running")
-        result, _, updates, toasts = uv_stub.relay(
-            built_package,
-            RELAY_ARGS,
-            [
-                RELAY_LAUNCH,
-                _poll(2, running, progress_lines=[line]),
-                _poll(0, state="done"),
-            ],
-            client_js=TOAST_CLIENT,
+        running = _fanout("fan-out", 1, 0, 2, a="running", b="failed")
+        running["models"]["b"]["error"] = (
+            f"the provider timed out; resume it with `{planted}` if you must"
         )
-
-        assert result["ok"] is True
-        shown = toasts[-1]["body"]["message"]
-        # Redacted in place: the provider's own sentence survives, the runnable
-        # span does not, and the line is still the line — not dropped, not JSON.
-        assert shown.startswith("just finished: opencode:auto (0m30s, failed:")
-        assert "the provider died" in shown
-        assert planted not in shown and "uv run" not in shown
-        assert "multi_llm.py" not in shown
-        assert "uv run" not in json.dumps(updates)
-
-    #: The schema default `duration` falls back to when the body omits it —
-    #: opencode's own number, not this suite's, and the one the relay was
-    #: silently taking. Every assertion below is written against it rather than
-    #: against the constants `index.mjs` chose, so a re-tuned hold does not
-    #: rewrite the row and a regression to "omit it" fails by name.
-    SCHEMA_DEFAULT_TOAST_MS = 5000
-
-    def test_the_toast_asks_to_outlive_the_gap_to_the_next_one(
-        self, built_package, uv_stub
-    ):
-        """The reported defect: a five-second flash every ninety seconds.
-
-        `tui.showToast`'s `duration` is optional and opencode's schema defaults
-        it to 5 000 ms, so a body carrying only `{message, variant}` asks for a
-        flash. Measured 2026-09-21 on a 363 s run: five toasts, four of them
-        ~90 s apart, a 5.5 % duty cycle inside a six-minute silence — and the
-        user saw one, the launch one, because it lands a second after they press
-        enter. The channel worked the whole time.
-
-        What is asserted is the *property*, not the constants: a toast asks to
-        stay up longer than the schema default, and past the first it asks for
-        the gap this process just watched. The launch seam has no gap to
-        measure, so it falls back to the largest hold — which is why the first
-        toast's request is longer than the ones behind it in a suite where the
-        stubbed polls return in milliseconds.
-        """
-        running = _fanout("fan-out", 0, 0, 2, a="running", b="queued")
-        result, _, _updates, toasts = uv_stub.relay(
-            built_package,
-            RELAY_ARGS,
-            [RELAY_LAUNCH, _poll(2, running), _poll(2, running),
+        result, _, updates = uv_stub.relay(
+            built_package, RELAY_ARGS,
+            [RELAY_LAUNCH, _poll(2, running, progress_lines=[line]),
              _poll(0, state="done")],
-            client_js=TOAST_CLIENT,
         )
+        assert result["ok"] is True and len(updates) == 2, updates
+        said = json.dumps(updates)
+        assert "uv run" not in said and "multi_llm.py" not in said
+        # Redacted in place, not dropped: each sentence is still there, and so
+        # is every other field of the object.
+        last = updates[-1]
+        assert "the provider timed out" in last["progress"]["models"]["b"]["error"]
+        assert last["lines"][0].startswith(
+            "just finished: opencode:auto (0m30s, failed: the provider died")
+        assert last["progress"]["step"] == "fan-out"
+        assert last["progress"]["models_total"] == 2
+        assert last["progress"]["models"]["a"]["state"] == "running"
+        assert last["polls"] == 1 and last["run_id"] == "RID-P"
 
-        assert result["ok"] is True
-        assert len(toasts) == 3, toasts
-        for toast in toasts:
-            body = toast["body"]
-            # The title is the tool's own registration key — identifiable
-            # among whatever else the host is showing, and not a word this
-            # plugin authors about the run.
-            assert body["title"] == "multi_llm", body
-            assert isinstance(body["duration"], (int, float)), body
-            assert body["duration"] > self.SCHEMA_DEFAULT_TOAST_MS, body
-        # No gap to measure at the launch seam, so it asks for the fallback
-        # hold; every poll behind it asks for the gap it watched, which in this
-        # suite is milliseconds.
-        assert toasts[0]["body"]["duration"] > toasts[1]["body"]["duration"]
-
-    def test_the_hold_is_the_measured_gap_not_a_configured_cadence(
-        self, built_package
-    ):
-        """`toastHoldMs` in isolation: three properties, no constants restated.
-
-        `--wait`'s duration is a fact Python owns — resolved from the project's
-        poll cadence, clamped to this host's foreground cap — and this file may
-        not hold it. The interval between two relays is something this process
-        *observes*, and after the first poll it is that duration by
-        construction, so the hold is derived rather than configured.
-        """
-        payload = node_json(
-            """
-            const memory = T.relayMemory()
-            const first = T.toastHoldMs(memory)
-            memory.lastRelayAt = Date.now() - 30_000
-            const short = T.toastHoldMs(memory)
-            memory.lastRelayAt = Date.now() - 90_000
-            const measured = T.toastHoldMs(memory)
-            memory.lastRelayAt = Date.now() - 60 * 60 * 1000
-            const capped = T.toastHoldMs(memory)
-            // A memory-less direct call must not throw or stamp anything.
-            const stateless = T.toastHoldMs(undefined)
-            emit({first, short, measured, capped, stateless,
-                  stamped: typeof memory.lastRelayAt})
-            """,
-            built_package,
+    def test_the_rendered_lines_travel_whole(self, built_package, uv_stub):
+        """``progress_lines`` rides in the update as the dispatcher composed it,
+        from a poll and from a launch that rendered its own alike. An update
+        replaces the one before it, so none leaves a repeated line out."""
+        launch = dict(RELAY_LAUNCH, stdout=[
+            *RELAY_LAUNCH["stdout"][:2],
+            "MULTI_LLM_RESULT: " + json.dumps({
+                "mode": "review-plan", "state": "done", "exit": 0,
+                "artifacts": [], "next": None, "progress_lines": [RELAY_ROSTER]})])
+        running = _fanout("fan-out", 1, 1, 2, a="done", b="running")
+        _, _, updates = uv_stub.relay(
+            built_package, RELAY_ARGS,
+            [launch, _poll(2, running, progress_lines=[RELAY_ROSTER]),
+             _poll(2, running, progress_lines=[RELAY_ROSTER, RELAY_JUST_FINISHED]),
+             _poll(2, running), _poll(0, state="done")],
         )
-        # Before any gap exists: long enough to survive one `--wait`, which
-        # Python clamps under this host's ~120 s foreground cap.
-        assert payload["first"] >= 90_000, payload
-        # After one: the gap it watched, plus a margin, and never less. Two
-        # different gaps, because one alone is satisfied by any constant that
-        # happens to sit in the window — a hold that ignored the measurement
-        # would pass a single-gap assertion and show a stale toast for minutes.
-        assert 30_000 < payload["short"] <= 30_000 + 60_000, payload
-        assert 90_000 < payload["measured"] <= 90_000 + 60_000, payload
-        assert payload["short"] < payload["measured"], payload
-        # And bounded, because nothing clears a toast when `execute` returns.
-        assert payload["capped"] < 60 * 60 * 1000, payload
-        assert payload["capped"] >= payload["measured"], payload
-        assert payload["stateless"] == payload["first"], payload
-        assert payload["stamped"] == "number", payload
+        assert [update["lines"] for update in updates] == [
+            [RELAY_ROSTER], [RELAY_ROSTER], [RELAY_ROSTER, RELAY_JUST_FINISHED], None]
 
+    @pytest.mark.parametrize("progress_js, counted", [
+        ("(update) => { updates.push(update) }", {"rejected": 0, "unavailable": 0}),
+        ("async (update) => { updates.push(update) }",
+         {"rejected": 0, "unavailable": 0}),
+        # A host that refuses every update, at once and later.
+        ("() => { throw new Error('no channel here') }",
+         {"rejected": 3, "delivered": 0, "unavailable": 0}),
+        ("async () => { throw new Error('no channel here') }",
+         {"rejected": 3, "delivered": 0, "unavailable": 0}),
+        # And one that carries no channel at all.
+        (None, {"unavailable": 3, "delivered": 0, "rejected": 0}),
+    ])
     def test_the_result_counts_what_the_relay_was_asked_to_do(
-        self, built_package, uv_stub
+        self, built_package, uv_stub, progress_js, counted
     ):
-        """The question a forensic pass could not answer, made answerable.
+        """A relay costs the run nothing, whatever the host does with it, and the
+        result tells "it fired" from "the host refused" from "there is none".
 
-        Two failures used to leave identical evidence — none: `showToast`
-        persists nothing in `opencode.db`, a rejected POST was swallowed by a
-        bare `.catch(() => {})`, and `warn` writes to a stderr `opencode.log`
-        does not capture. "It fired and you missed it" and "every POST failed"
-        looked the same from the outside. The counters are numbers on the
-        result, which is consistent with the rule that this file authors no
-        sentence about the run.
-
-        `attempted` is exact when the result is composed. `delivered` and
-        `rejected` settle asynchronously — nothing awaits the SDK call — so the
-        last relay of a call may still be in flight, which is why the rows below
-        read them as a floor rather than as a census.
+        ``attempted`` is exact when the result is composed. ``delivered``
+        settles asynchronously, so the last one may still be in flight.
         """
         running = _fanout("fan-out", 0, 0, 2, a="running", b="queued")
-        script = [RELAY_LAUNCH, _poll(2, running), _poll(2, running),
-                  _poll(0, state="done")]
-
-        # A host that displays them: three relays, none refused.
-        result, _, updates, toasts = uv_stub.relay(
-            built_package, RELAY_ARGS, script, client_js=TOAST_CLIENT,
-        )
-        assert result["ok"] is True
-        assert len(updates) == 3 and len(toasts) == 3
-        assert result["relays"]["attempted"] == 3, result["relays"]
-        assert result["relays"]["rejected"] == 0, result["relays"]
-        assert result["relays"]["unavailable"] == 0, result["relays"]
-
-        # A host whose route refuses: the rejection is counted rather than
-        # swallowed, which is the whole point of the change.
-        refusing = (
-            "{ tui: { showToast: async (options) => { toasts.push(options); "
-            "throw new Error('the TUI is gone') } } }"
-        )
-        result, _, _u, _t = uv_stub.relay(
-            built_package, RELAY_ARGS, script, client_js=refusing,
-        )
-        assert result["ok"] is True
-        assert result["relays"]["attempted"] == 3, result["relays"]
-        assert result["relays"]["rejected"] >= 1, result["relays"]
-        assert result["relays"]["delivered"] == 0, result["relays"]
-
-        # And a host with no route at all is the third diagnosis, told apart
-        # from both of the above.
-        result, _, _u, _t = uv_stub.relay(built_package, RELAY_ARGS, script)
-        assert result["ok"] is True
-        assert result["relays"]["attempted"] == 3, result["relays"]
-        assert result["relays"]["unavailable"] == 3, result["relays"]
-        assert result["relays"]["delivered"] == 0, result["relays"]
-        assert result["relays"]["rejected"] == 0, result["relays"]
-
-    def test_an_absent_toast_channel_says_so_once(self, built_package):
-        """"The channel was not there" and "it fired and you missed it" are
-        different diagnoses, and they used to leave identical evidence.
-
-        `showToast` persists nothing in `opencode.db`, and this file's `catch`
-        only fires when a channel *throws* — so a host carrying no
-        `client.tui.showToast` at all produced exactly what a displayed-and-
-        missed toast produces: nothing. It now warns, once per call rather than
-        once per poll, since a run that polls twenty times has one missing
-        channel and not twenty.
-
-        Read what this buys, honestly: `warn` is `console.error`, so the line
-        lands on whatever stderr the opencode process was started with. That is
-        visible to someone running the binary in a terminal and is **not**
-        captured in `opencode.log`, so the probe helps a maintainer reproducing
-        the condition and does not by itself answer it from a user's logs.
-        """
-        payload = node_json(
-            """
-            const said = []
-            const real = console.error
-            console.error = (...parts) => { said.push(parts.join(" ")) }
-            try {
-              const memory = T.relayMemory()
-              T.relayProgress({}, undefined, {progress: null}, memory)
-              T.relayProgress({}, undefined, {progress: null}, memory)
-              // A fresh call is a fresh run, so it says so again.
-              T.relayProgress({}, undefined, {progress: null}, T.relayMemory())
-              // And a host that HAS the channel says nothing at all.
-              const toasts = []
-              T.relayProgress({}, """ + TOAST_CLIENT + """, {progress: null},
-                              T.relayMemory())
-              emit({said, toasts})
-            } finally { console.error = real }
-            """,
-            built_package,
-        )
-        said = payload["said"]
-        assert len(said) == 2, said
-        assert all("showToast" in line for line in said), said
-        assert all(line.startswith("[multi-llm] ") for line in said), said
-        assert len(payload["toasts"]) == 1
-
-    def test_the_message_chooser_reads_no_line_s_content(self, built_package):
-        """`toastMessage` in isolation: selection by identity, nothing else.
-
-        Whatever the dispatcher supplies is shown; a non-string or empty entry
-        is skipped rather than rendered as `null`; several fresh lines go
-        together in the order they were supplied; and with nothing supplied the
-        object is serialized as it always was. No prefix, marker or word from
-        the Python side appears in the decision — which is what keeps this file
-        free of a vocabulary it would then own a second copy of.
-
-        The non-string check is a `typeof` and not a truthiness test, and the
-        `42` below is what makes the difference visible: a falsy non-string
-        (`null`, `0`, `""`) is skipped either way, while a **truthy** one is
-        joined into `message` and read by a user as a sentence the dispatcher
-        composed. Today's dispatcher only ever emits strings
-        (`cli_common.set_progress_lines` maps `str` over the list), so this is a
-        guard against the payload rather than against the current writer of it —
-        `update.lines` is JSON parsed off whatever process printed the marker.
-        """
-        payload = node_json(
-            f"""
-            const memory = T.relayMemory()
-            const update = {{
-              progress: null, run_id: "RID-P", polls: 1,
-              lines: [{json.dumps(RELAY_ROSTER)}, "", null, 0, 42, {{}},
-                      [{json.dumps(RELAY_ROSTER)}],
-                      {json.dumps(RELAY_JUST_FINISHED)}],
-            }}
-            const both = T.toastMessage(update, memory)
-            const again = T.toastMessage(update, memory)
-            const bare = T.toastMessage({{progress: null, lines: null}}, memory)
-            const stateless = T.toastMessage(update, undefined)
-            emit({{both, again, bare, stateless}})
-            """,
-            built_package,
-        )
-        assert payload["both"] == f"{RELAY_ROSTER}\n{RELAY_JUST_FINISHED}"
-        # Nothing but the two strings: no "42", no "[object Object]", and no
-        # array stringified into a line of its own.
-        assert "42" not in payload["both"] and "object" not in payload["both"]
-        # Both were shown, so a second identical poll has nothing fresh.
-        assert json.loads(payload["again"])["run_id"] == "RID-P"
-        assert json.loads(payload["bare"])["progress"] is None
-        # No memory, no deduplication: the right default for one direct call.
-        assert payload["stateless"] == payload["both"]
-
-    def test_neither_channel_costs_the_run_nothing(self, built_package, uv_stub):
-        """No callback and no client at all: the fan-out is unaffected (rule 4).
-
-        A relay is a nicety on top of a run that is already paid for. An older
-        host, or any caller that built the context itself, must lose the updates
-        and nothing else.
-        """
-        result, calls, updates, toasts = uv_stub.relay(
-            built_package,
-            RELAY_ARGS,
-            [RELAY_LAUNCH, _poll(2, _fanout("fan-out", 0, 0, 1, a="running")),
-             _poll(0, state="done")],
-            with_metadata=False,
+        result, calls, _ = uv_stub.relay(
+            built_package, RELAY_ARGS,
+            [RELAY_LAUNCH, _poll(2, running), _poll(2, running), _poll(0, state="done")],
+            progress_js=progress_js,
         )
         assert result["state"] == "done" and result["ok"] is True
-        assert updates == [] and toasts == []
-        assert len([c for c in calls if "instructions" not in _dispatcher_argv(c)]) == 3
-
-    def test_a_channel_that_throws_is_swallowed_and_the_other_still_fires(
-        self, built_package, uv_stub
-    ):
-        """A rejecting host costs a warning line, never the fan-out.
-
-        A ``metadata`` that *throws* must not take the toast down with it: the
-        two channels are independent, so the seam still reaches the TUI and
-        ``relayProgress`` still reports that something was relayed. With neither
-        channel there is nothing to relay, and that is the only ``false``.
-        """
-        running = _fanout("fan-out", 0, 0, 2, a="running", b="running")
-        payload = node_json(
-            f"""
-            const toasts = []
-            const client = {TOAST_CLIENT}
-            const ctx = {{ metadata: () => {{ throw new Error("no channel here") }} }}
-            const relayed = T.relayProgress(ctx, client, {json.dumps(
-                {"progress": running, "run_id": "RID-P", "log": None, "polls": 2}
-            )})
-            // And with neither channel: still false, still no throw.
-            const bare = T.relayProgress({{}}, undefined, {{progress: null}})
-            emit({{relayed, bare, toasts}})
-            """,
-            built_package,
-        )
-        assert payload["relayed"] is True
-        assert payload["bare"] is False
-        assert len(payload["toasts"]) == 1
-        assert json.loads(payload["toasts"][0]["body"]["message"])["run_id"] == "RID-P"
+        assert result["relays"]["attempted"] == 3, result["relays"]
+        assert {key: result["relays"][key] for key in counted} == counted
+        assert len([c for c in calls if "instructions" not in _dispatcher_argv(c)]) == 4
 
     def test_the_poll_argv_is_the_bare_wait_flag(self, built_package, uv_stub):
         """The poll argv, pinned — not left to a doc comment (resolution (b)).
@@ -4988,7 +4779,7 @@ class TestProgressRelay:
         element is read from the generated surface, so the spelling has exactly
         one owner.
         """
-        result, calls, _, _ = uv_stub.relay(
+        result, calls, _ = uv_stub.relay(
             built_package,
             RELAY_ARGS,
             [RELAY_LAUNCH, _poll(2, _fanout("fan-out", 0, 0, 1, a="running")),
@@ -5861,7 +5652,7 @@ class TestResumeCommand:
         """Fix round 28 (live run 12 #5): the hosts relayed the whole `error`
         line, whose "To go on (your call): … --human-task T005=skip …"
         restated the section's answers. With the section lifted, `error`,
-        `result.error`, the line the message quotes and the stop title are
+        `result.error` and the line the message quotes are
         the lookup's `error_beside_section`, while the error is the line the
         lookup read off the stop's record."""
         result = self._stop_with_section(
@@ -5874,18 +5665,6 @@ class TestResumeCommand:
         surface = json.loads((built_package / "dist" / "cli-surface.json").read_text(encoding="utf-8"))
         assert result["message"].endswith(
             surface["needs_human_message"]["resume_markdown"])
-        # The tool's own line, which shows without the model, says it too.
-        got = node_json(f"""
-        const hooks = await MultiLlmPlugin({{}})
-        const output = {{ title: "", output: {json.dumps(json.dumps(result))}, metadata: {{}} }}
-        await hooks["tool.execute.after"](
-          {{ tool: surface.tool_name, sessionID: "s", callID: "c", args: {{}} }},
-          output,
-        )
-        emit(output.title)
-        """, built_package)
-        assert "src/vendor/**" in got and "--human-task" not in got, got
-
     def test_an_error_the_record_does_not_describe_keeps_its_own_line(
         self, built_package, uv_stub,
     ):
@@ -6389,6 +6168,9 @@ class TestTheWayForwardLeadsTheResult:
                 state: "running", ok: true, run_id: "R", log: "/l", polls: 3,
                 next: { tool: "t", args: {} }, abort_command: { tool: "t", args: {} },
                 options: null, message: "m", instructions: "long" })),
+              Object.keys(T.wayForwardFirst({
+                state: "needs-human", ok: false, reason: "r", anchor: "/a", message: "m",
+                status_command: { tool: "t", args: {} }, user_next_step: null })),
             ])
             """,
             built_package,
@@ -6397,6 +6179,27 @@ class TestTheWayForwardLeadsTheResult:
                               "log", "abort_dispatched", "anchor", "instructions"]
         assert ordered[1] == ["ok", "state", "next", "abort_command", "message", "run_id",
                               "log", "polls", "options", "instructions"]
+        assert ordered[2] == ["ok", "state", "user_next_step", "status_command", "message",
+                              "reason", "anchor"]
+
+    @pytest.mark.parametrize("key", ["next", "abort_command", "status_command"])
+    def test_a_handed_back_call_survives_the_smallest_cut(self, built_package, key):
+        """The last form of a result too large for the host keeps the way forward."""
+        kept = node_json(
+            f"""
+            const call = {{ tool: surface.tool_name,
+              args: {{ mode: "status", plan: "p.md", question: "", extra_flags: [] }} }}
+            const bulk = Object.fromEntries(
+              Array.from({{ length: 9000 }}, (_, i) => [`k${{i}}`, "xxxxxxxx"]))
+            emit(T.boundResult(T.redactCommand(
+              {{ ok: false, state: "needs-human", {key}: call, message: "m", bulk }},
+              null, surface)))
+            """,
+            built_package,
+        )
+        assert "bulk" not in kept and "result_error" in kept
+        assert kept[key]["args"] == {
+            "mode": "status", "plan": "p.md", "question": "", "extra_flags": []}
 
     def test_no_command_leads_with_its_reason(self, built_package, uv_stub):
         result, _ = uv_stub.run(built_package, self.IMPLEMENT, [self.LAUNCH, self.BLOCKED],
@@ -7634,9 +7437,8 @@ class TestGeneratedDocs:
         # registry with no row here fails loudly instead of passing on another
         # host's sentence.
         not_yet_published = {
-            # A config entry naming an unpublished spec resolves to nothing,
-            # and on opencode that failure is silent.
-            "npm": "No published install has been verified yet",
+            # Every version on npm may be one this host refuses to load.
+            "npm": "No published install has been verified on opencode",
             # The ref the install names does not exist until the first publish.
             "codex-marketplace": "It is not yet published",
         }
@@ -7660,16 +7462,25 @@ class TestGeneratedDocs:
                 len(lines),
             )
             block = "\n".join(lines[starts[0]:end])
-            # The candidate `version` before the route is verified, the last
-            # registry-checked `public_version` after (TestThePublicPin).
+            # The last registry-checked `public_version` once the route is
+            # verified (TestThePublicPin). Before that npm's paragraph names a
+            # local directory and no version.
             spec = package["name"]
             pinned = caps.package_spec_version(host)
-            if pinned:
-                spec = f"{spec}@{pinned}"
-            assert spec in block, f"the pinned spec {spec!r} is not rendered"
+            if pinned and provenance != "verified":
+                assert f"{spec}@" not in block, (
+                    "a paragraph for an unverified route pins a version, which a "
+                    "reader would install"
+                )
+                assert f'"{package["config_key"]}": ["<checkout>/' in block
+            else:
+                if pinned:
+                    spec = f"{spec}@{pinned}"
+                assert spec in block, f"the pinned spec {spec!r} is not rendered"
             if provenance == "verified":
                 assert "recommended route" in block
                 assert "(not yet published)" not in block
+                assert "no release for this" not in block
             else:
                 assert registry in not_yet_published, (
                     f"no pre-publish sentence recorded for registry {registry!r}"
@@ -7680,18 +7491,13 @@ class TestGeneratedDocs:
                 )
                 assert "recommended route" not in block
 
-    def test_the_readme_is_in_its_pre_publish_state(self):
-        """Until a registry install is recorded, the docs must not recommend it.
+    def test_the_readme_recommends_the_package_only_once_verified(self):
+        """Until a registry install is recorded, the README must not recommend it.
 
-        A README recommending an `npm`-installable spec in the window before the
-        first publish is instructions for something that resolves to nothing —
-        and the failure is the silent one: plugin listed, exit 0, empty log.
-
-        Asserted **positively**, because "does not contain the word recommended"
-        is not a property: the flip would simply write an install line without
-        it. What the pre-publish state must actually say is that the route is not
-        published and that `install-host` is what to use, and those are the two
-        sentences Phase 5 replaces.
+        A version from npm that the host refuses to load is an install line that
+        does nothing: the entry stays listed and the exit code is 0. Asserted
+        positively: the README says that there is no release to use yet and
+        gives the `install-host` route, and it pins no version of the package.
         """
         from utils import host_capabilities as caps
 
@@ -7699,19 +7505,23 @@ class TestGeneratedDocs:
         for host_id in _hosts_with_a_package_block():
             package = caps.entry(host_id)["package"]
             if caps.entry(host_id)["provenance"]["package"] == "verified":
-                # Post-flip: the published spec is the install line, and
-                # install-host is demoted rather than deleted.
                 assert package["name"] in readme
                 continue
-            assert "not yet published" in readme, (
-                f"the README mentions no unpublished state for "
-                f"{package['name']}, whose provenance is still "
+            assert UNRELEASED in readme, (
+                f"the README does not say that {package['name']} has no usable "
+                "release, and its provenance is "
                 f"{caps.entry(host_id)['provenance']['package']!r}"
             )
             assert f"install-host {host_id}" in readme, (
-                "the README must still tell a reader to use the file route, "
-                "which is the only one that works today"
+                "the README must tell a reader to use the file route, the only "
+                "one that works today"
             )
+
+
+#: What README.md and the generated docs/hosts.md paragraph say while no version
+#: on npm works on the supported opencode.
+UNRELEASED = "has no release for OpenCode 2 yet"
+UNRELEASED_HEADING = "(no release for this opencode yet)"
 
 
 #: Where step 5 commits its registry-install record, and the canonical name it
@@ -7760,10 +7570,11 @@ def _pin_problems(host_id, host, *, readme=None, host_doc=None) -> list:
     """What is wrong with the install pins *readme* and *host_doc* spell for
     *host*'s package, as a list of sentences (empty when nothing is).
 
-    The version they must name is :func:`caps.package_spec_version`'s, which
-    also refuses a public pin that disagrees with the provenance row or is newer
-    than the candidate. Each page must name that version of the package and no
-    other: a second ``name@<v>`` anywhere on it is a line a user can copy. A page
+    At ``verified`` the version they must name is
+    :func:`caps.package_spec_version`'s, which also refuses a public pin that
+    disagrees with the provenance row or is newer than the candidate. Each page
+    must name that version of the package and no other: a second ``name@<v>`` anywhere on it is a line a user can copy. Before ``verified``
+    neither may name any version, and both say that there is no release. A page
     left out (``None``) is not checked, so a fixture render can grade the
     generated block alone.
     """
@@ -7771,36 +7582,34 @@ def _pin_problems(host_id, host, *, readme=None, host_doc=None) -> list:
     name = package["name"]
     provenance = host["provenance"]["package"]
     verified = provenance == "verified"
-    expected = caps.package_spec_version(host)
+    pinned = caps.package_spec_version(host)
+    expected = {pinned} if verified else set()
     problems = []
     for page, text in (("README.md", readme), ("docs/hosts.md", host_doc)):
         if text is None:
             continue
         found = _package_versions(text, name)
-        if found != {expected}:
+        if found != expected:
             spelled = ", ".join(f"{name}@{v}" for v in sorted(found)) or "no pin"
             problems.append(
                 f"{page} names {spelled}; at `{provenance}` it must name "
-                f"{name}@{expected} and no other version"
+                + (f"{name}@{pinned} and no other version" if verified else "no version")
             )
     if host_doc is not None:
-        unpublished = "(not yet published)" in _host_paragraph(
+        unpublished = UNRELEASED_HEADING in _host_paragraph(
             host_doc, host_id, package["registry"]
         )
         if verified and unpublished:
             problems.append(
                 f"docs/hosts.md's {host_id} paragraph is `verified` but still "
-                "says it is not yet published"
+                "says there is no release"
             )
         if not verified and not unpublished:
             problems.append(
-                f"docs/hosts.md's {host_id} paragraph pins {name}@{expected} "
-                "without the unpublished notice"
+                f"docs/hosts.md's {host_id} paragraph lacks the no-release notice"
             )
-    if readme is not None and not verified and "not yet published" not in readme:
-        problems.append(
-            f"README.md pins {name}@{expected} without the unpublished notice"
-        )
+    if readme is not None and not verified and UNRELEASED not in readme:
+        problems.append("README.md lacks the no-release notice")
     return problems
 
 
@@ -7914,7 +7723,7 @@ class TestThePublicPin:
         """The committed pages, in whichever state the committed row is.
 
         At ``documented``, ``README.md`` and the generated ``docs/hosts.md`` pin
-        the candidate under the unpublished notice. At ``verified`` both pin
+        no version and say that there is no release. At ``verified`` both pin
         ``public_version`` and no other version, even when ``version`` is newer,
         and a committed step-5 record backs that version.
         """
@@ -7956,13 +7765,12 @@ class TestThePublicPin:
         assert f"{name}@{ahead}" in _host_paragraph(page, "opencode", "npm")
         assert f"{name}@{public}" not in page
 
-        # Before the promotion the same paragraph names the candidate, and says
-        # it is not published.
+        # Before the promotion the same paragraph names no version at all.
         host, page = pin_render("documented", version=ahead, public_version=None)
         assert not _pin_problems("opencode", host, host_doc=page)
         paragraph = _host_paragraph(page, "opencode", "npm")
-        assert f"{name}@{ahead}" in paragraph
-        assert "(not yet published)" in paragraph
+        assert f"{name}@" not in paragraph
+        assert UNRELEASED_HEADING in paragraph
         assert "recommended route" not in paragraph
 
     def test_the_schema_pairs_the_public_pin_with_the_provenance_row(self):
@@ -8050,7 +7858,7 @@ class TestThePublicPin:
         verified["provenance"]["package"] = "verified"
         verified["package"].update(version=ahead, public_version=public)
         # The hand-written pin followed the candidate instead of the public pin.
-        stale = f'{{ "plugin": ["{name}@{ahead}"] }}'
+        stale = f'{{ "plugins": ["{name}@{ahead}"] }}'
         assert any(
             "README.md" in problem
             for problem in _pin_problems("opencode", verified, readme=stale)
@@ -8058,7 +7866,7 @@ class TestThePublicPin:
         both = f"{name}@{public} then {name}@{ahead}"
         assert _pin_problems("opencode", verified, readme=both)
         assert not _pin_problems(
-            "opencode", verified, readme=f'{{ "plugin": ["{name}@{public}"] }}'
+            "opencode", verified, readme=f'{{ "plugins": ["{name}@{public}"] }}'
         )
 
         # Pre-promotion, whatever state the committed row is in now.
@@ -8066,15 +7874,18 @@ class TestThePublicPin:
         documented["provenance"]["package"] = "documented"
         documented["package"].pop("public_version", None)
         documented["package"]["version"] = ahead
-        silent = f'{{ "plugin": ["{name}@{ahead}"] }}'
+        pinned = f'{{ "plugins": ["{name}@{ahead}"] }}'
         assert any(
-            "unpublished notice" in problem
-            for problem in _pin_problems("opencode", documented, readme=silent)
+            "no-release notice" in problem
+            for problem in _pin_problems("opencode", documented, readme="nothing")
         )
-        assert not _pin_problems(
-            "opencode", documented,
-            readme=f"> This route is not yet published.\n{silent}",
+        assert any(
+            "it must name no version" in problem
+            for problem in _pin_problems(
+                "opencode", documented, readme=f"{UNRELEASED}\n{pinned}"
+            )
         )
+        assert not _pin_problems("opencode", documented, readme=UNRELEASED)
 
     def test_the_record_check_needs_a_registry_record_naming_the_version(
         self, tmp_path
@@ -8133,7 +7944,45 @@ class TestThePublicPin:
 
 
 class TestCheckRouteDetection:
-    """D5, driven by a fabricated merged config plus a fake cache tree."""
+    """D5, driven by a fabricated merged config plus a fake cache tree.
+
+    The files, their order and the cache layout are opencode 2.6.7's, measured
+    offline: one marker command per config file, and an install from a localhost
+    registry.
+    """
+
+    #: A plugin for opencode 2, and one published for 1.x.
+    CURRENT = "export default { id: 'multi-llm', async setup(ctx) {} }\n"
+    OLD = "export const MultiLlm = async (input) => ({ tool: {} })\nexport default MultiLlm\n"
+
+    @classmethod
+    def _payload(cls, directory, source=None, *, version="0.2.0", name=None):
+        """An installed package at *directory*."""
+        name = name or caps.entry("opencode")["package"]["name"]
+        (directory / "dist").mkdir(parents=True)
+        (directory / "package.json").write_text(json.dumps({
+            "name": name, "version": version, "main": "./dist/index.mjs",
+            "exports": {".": "./dist/index.mjs"},
+        }), encoding="utf-8")
+        (directory / "dist" / "index.mjs").write_text(source or cls.CURRENT, encoding="utf-8")
+        return directory
+
+    @classmethod
+    def _cached(cls, home, spec, source=None, *, stamp="1797949615750", **kwargs):
+        """The npm copy of *spec* under *home*'s cache."""
+        name = caps.entry("opencode")["package"]["name"]
+        return cls._payload(
+            home / ".cache" / "opencode" / "npm" / spec / stamp / "node_modules" / name,
+            source, **kwargs,
+        )
+
+    @pytest.fixture(autouse=True)
+    def no_config_above(self, tmp_path, monkeypatch):
+        """The walk for a project config starts at the working directory and ends
+        at the filesystem root, so a test never starts it in this checkout."""
+        project = tmp_path / "cwd"
+        project.mkdir()
+        monkeypatch.chdir(project)
 
     @pytest.fixture(autouse=True)
     def ready(self, monkeypatch):
@@ -8166,10 +8015,7 @@ class TestCheckRouteDetection:
                     json.dumps({package["config_key"]: [spec]}), encoding="utf-8"
                 )
             if resolved:
-                (
-                    home / ".cache" / host_id / "packages" / spec
-                    / "node_modules" / package["name"]
-                ).mkdir(parents=True)
+                self._cached(home, spec)
             if shim:
                 host_install.install(
                     host_id, scope="global",
@@ -8204,8 +8050,7 @@ class TestCheckRouteDetection:
 
         Row 1's question is "is a route present and loadable?", not "is there a
         file?". Answered the old way, an npm user running ``--check`` would be
-        told to run ``install-host`` — creating the second, shadowed route this
-        detection exists to find.
+        told to run ``install-host``, whose command hides the package's.
         """
         home, spec = posture(declared=True, resolved=True, shim=False)
         result = self._check(home)
@@ -8218,7 +8063,7 @@ class TestCheckRouteDetection:
             assert result.row(number) is None, f"row {number} was emitted"
         assert result.row(5) is not None, "row 5 is route-independent"
         assert any("installed as a package" in note for note in result.notes)
-        # And never the install-host repair, which would create the duplicate.
+        # And never the install-host repair, whose command would hide this one.
         assert "install-host" not in json.dumps(
             [row.fix for row in result.rows if row.fix]
         )
@@ -8229,10 +8074,10 @@ class TestCheckRouteDetection:
         Measured: the spec directory is created *before* resolution is attempted
         and survives every failure as an empty directory — so a probe stopping
         one directory short would report a live route for a package that does not
-        exist on the registry. The failure is genuinely silent otherwise: a
-        DEBUG-level run against a 404 spec logs ten INFO lines and not one ERROR.
+        exist on the registry. The run itself exits 0.
         """
         home, spec = posture(declared=True, resolved=False, shim=False)
+        (home / ".cache" / "opencode" / "npm" / spec).mkdir(parents=True)
         result = self._check(home)
         row = result.row(host_install.ROW_PRESENT)
         assert not row.ok
@@ -8247,11 +8092,10 @@ class TestCheckRouteDetection:
         )
 
     def test_both_routes_present_names_both(self, posture):
-        """Rows 1-4 grade the file as today, and the note names the winner.
+        """Rows 1-4 grade the file, and the note says that the file wins.
 
-        Flat rather than hedged: `--check` does not probe for a winner, it states
-        the one the plugin guarantees. The plugin assigns unconditionally, so the
-        file shim becomes inert — and nothing in the host says so.
+        opencode 2 lets a command file replace a plugin's command of the same
+        name (measured on 2.6.7), and says nothing about it.
         """
         home, spec = posture(declared=True, resolved=True, shim=True)
         result = self._check(home)
@@ -8260,6 +8104,7 @@ class TestCheckRouteDetection:
             assert result.row(number) is not None, f"row {number} is missing"
         note = next(n for n in result.notes if "BOTH routes" in n)
         assert spec in note
+        assert "`/multi-llm` runs the file" in note
         assert "uninstall-host" in note, (
             "the note must name a command that exists: there is no "
             "`install-host --uninstall` flag"
@@ -8284,9 +8129,9 @@ class TestCheckRouteDetection:
         """Ungated by ``path`` — which is the gate easiest to get backwards.
 
         ``install-host --all`` is the command the docs prescribe after every
-        plugin update. Once a package route is live, ``--all`` silently recreates
-        the shadowed file shim on every host, and this note is the only thing
-        that says so at the moment it happens.
+        plugin update. Once a package route is live, ``--all`` writes the shim
+        that hides its command, and this note is the only thing that says so at
+        the moment it happens.
         """
         home, _ = posture(declared=True, resolved=True, shim=False)
         env = {"HOME": str(home), "USERPROFILE": str(home)}
@@ -8325,7 +8170,7 @@ class TestCheckRouteDetection:
         home = tmp_path / "other"
         (home / ".config" / "opencode" / "commands").mkdir(parents=True)
         (home / ".config" / "opencode" / "opencode.json").write_text(
-            json.dumps({"plugin": ["some-other-plugin@1.0.0"]}), encoding="utf-8"
+            json.dumps({"plugins": ["some-other-plugin@1.0.0"]}), encoding="utf-8"
         )
         env = {"HOME": str(home), "USERPROFILE": str(home)}
         assert host_install.package_route("opencode", env=env) is None
@@ -8347,7 +8192,9 @@ class TestCheckRouteDetection:
         env = {"HOME": str(home), "USERPROFILE": str(home)}
         route = host_install.package_route("opencode", env=env)
         assert route is not None
-        assert route.payload.parent.parent.name == f"{package['name']}@latest"
+        assert f"{package['name']}@latest" in route.payload.parts
+        installed = self._cached(home, f"{package['name']}@latest")
+        assert host_install.package_route("opencode", env=env).payload == installed
 
     def test_xdg_cache_home_is_honoured(self, tmp_path):
         """``$XDG_CACHE_HOME/<host>`` when set, else ``~/.cache/<host>``."""
@@ -8368,14 +8215,10 @@ class TestCheckRouteDetection:
         assert route is not None
         assert str(route.payload).startswith(str(cache / "opencode"))
 
-    # -- The config set is the one `Npm.install` is driven from (D5 step 1) ---
+    # -- The config files, in the order opencode reads them ------------------
     #
-    # `install_paths` names *command* directories, and three of OpenCode's config
-    # locations hold no commands at all: `$OPENCODE_CONFIG`, `$OPENCODE_CONFIG_DIR`
-    # and `~/.opencode`. A probe deriving its set from `install_paths` parents
-    # alone answers "no route" for a user who really has one — and that answer is
-    # not quiet: row 1 then fails with the `install-host` repair, telling them to
-    # write the duplicate file route the shadowing note exists to prevent.
+    # A probe that misses one answers "no route" for a user who has one, and row 1
+    # then fails with the `install-host` repair, whose command hides the package's.
 
     def _declaration(self, directory, *, name="opencode.json"):
         """A config file at *directory* declaring the real package spec."""
@@ -8390,7 +8233,7 @@ class TestCheckRouteDetection:
         return spec
 
     def test_opencode_config_env_names_the_file_that_is_read(self, tmp_path):
-        """`$OPENCODE_CONFIG` is read *instead of* the per-user config."""
+        """`$OPENCODE_CONFIG` is one more file, whatever its name."""
         home = tmp_path / "env-file"
         (home / ".config" / "opencode" / "commands").mkdir(parents=True)
         elsewhere = tmp_path / "somewhere"
@@ -8404,9 +8247,10 @@ class TestCheckRouteDetection:
         assert route.declared_in == elsewhere / "my-opencode.json"
 
     def test_opencode_config_dir_env_is_probed(self, tmp_path):
-        """`$OPENCODE_CONFIG_DIR` redirects the whole directory."""
+        """`$OPENCODE_CONFIG_DIR` replaces the global directory: what the default
+        one declares is not in force."""
         home = tmp_path / "env-dir"
-        (home / ".config" / "opencode" / "commands").mkdir(parents=True)
+        self._declaration(home / ".config" / "opencode")
         redirected = tmp_path / "redirected"
         spec = self._declaration(redirected)
         env = {
@@ -8417,15 +8261,17 @@ class TestCheckRouteDetection:
         assert route is not None and route.spec == spec
         assert route.declared_in == redirected / "opencode.json"
 
-    def test_the_per_user_dot_opencode_directory_is_probed(self, tmp_path):
-        """`~/.opencode` holds config and no commands, so nothing derives it."""
+    def test_a_dot_opencode_directory_counts_only_on_the_walk_up(self, tmp_path):
+        """`~/.opencode` is a project directory like any other: read for a project
+        under the home, and not for one elsewhere."""
         home = tmp_path / "dot-dir"
-        (home / ".config" / "opencode" / "commands").mkdir(parents=True)
-        spec = self._declaration(home / ".opencode")
+        (home / "code").mkdir(parents=True)
+        self._declaration(home / ".opencode")
         env = {"HOME": str(home), "USERPROFILE": str(home)}
-        route = host_install.package_route("opencode", env=env)
-        assert route is not None and route.spec == spec
-        assert route.declared_in == home / ".opencode" / "opencode.json"
+        inside = host_install.package_route("opencode", env=env, project_root=home / "code")
+        assert inside is not None
+        assert inside.declared_in == home / ".opencode" / "opencode.json"
+        assert host_install.package_route("opencode", env=env) is None
 
     def test_a_project_declaration_is_found_from_a_subdirectory(self, tmp_path):
         """The project `.opencode` belongs to the *tree*, not to one directory."""
@@ -8441,22 +8287,372 @@ class TestCheckRouteDetection:
         assert route is not None and route.spec == spec
         assert route.declared_in == project / ".opencode" / "opencode.json"
 
-    def test_the_upward_walk_stops_at_the_worktree_root(self, tmp_path):
-        """A declaration *above* the worktree belongs to another tree.
+    @pytest.mark.parametrize("name", ["opencode.json", "opencode.jsonc"])
+    def test_a_config_at_the_project_root_is_found(self, tmp_path, name):
+        """`opencode.json` beside the code, not only inside `.opencode/`."""
+        home = tmp_path / "root-home"
+        home.mkdir()
+        project = tmp_path / "root-tree"
+        spec = self._declaration(project, name=name)
+        env = {"HOME": str(home), "USERPROFILE": str(home)}
+        route = host_install.package_route("opencode", env=env, project_root=project)
+        assert route is not None and route.spec == spec
+        assert route.declared_in == project / name
 
-        The walk is bounded on purpose: answering with a config the project does
-        not belong to is the same class of false positive as globbing the cache.
-        """
+    def test_the_upward_walk_goes_past_the_worktree_root(self, tmp_path):
+        """opencode reads every directory up to the filesystem root, so a config
+        above the repository is in force there."""
         home = tmp_path / "stop-home"
-        (home / ".config" / "opencode" / "commands").mkdir(parents=True)
+        home.mkdir()
         outside = tmp_path / "outside"
         self._declaration(outside / ".opencode")
         project = outside / "tree"
         (project / ".git").mkdir(parents=True)
         env = {"HOME": str(home), "USERPROFILE": str(home)}
-        assert host_install.package_route(
-            "opencode", env=env, project_root=project
-        ) is None
+        route = host_install.package_route("opencode", env=env, project_root=project)
+        assert route is not None
+        assert route.declared_in == outside / ".opencode" / "opencode.json"
+
+    # -- The entries ----------------------------------------------------------
+
+    def _route(self, tmp_path, config, *, project=None):
+        """The route for a global config document (and a project one)."""
+        home = tmp_path / "entries"
+        (home / ".config" / "opencode").mkdir(parents=True, exist_ok=True)
+        (home / ".config" / "opencode" / "opencode.json").write_text(
+            json.dumps(config), encoding="utf-8")
+        root = tmp_path / "entries-project"
+        root.mkdir(exist_ok=True)
+        if project is not None:
+            (root / "opencode.json").write_text(json.dumps(project), encoding="utf-8")
+        env = {"HOME": str(home), "USERPROFILE": str(home)}
+        return host_install.package_route("opencode", env=env, project_root=root)
+
+    def test_both_keys_and_every_entry_shape_declare_the_package(self, tmp_path):
+        name = caps.entry("opencode")["package"]["name"]
+        spec = f"{name}@0.2.0"
+        for config in (
+            {"plugins": [spec]},
+            {"plugin": [spec]},
+            {"plugins": [{"package": spec, "options": {"a": 1}}]},
+            {"plugin": [[spec, {"a": 1}]]},
+            {"plugin": ["other"], "plugins": ["another", spec]},
+        ):
+            route = self._route(tmp_path, config)
+            assert route is not None and route.spec == spec, config
+        for config in ({"plugins": [[spec, {}]]}, {"plugins": spec}, {"plugins": [{}, 3, None]}):
+            assert self._route(tmp_path, config) is None, config
+
+    def test_the_newest_install_of_a_spec_is_the_payload(self, tmp_path):
+        """`opencode plugin update` installs beside the old copy."""
+        name = caps.entry("opencode")["package"]["name"]
+        home = tmp_path / "entries"
+        self._cached(home, f"{name}@latest", stamp="999", version="0.2.0")
+        newest = self._cached(home, f"{name}@latest", stamp="1000", version="0.3.0")
+        (home / ".cache" / "opencode" / "npm" / f"{name}@latest" / "2000").mkdir()
+        route = self._route(tmp_path, {"plugins": [name]})
+        assert (route.payload, route.version, route.resolved) == (newest, "0.3.0", True)
+
+    @pytest.mark.parametrize("form", ["absolute", "file-url", "relative", "home"])
+    def test_a_local_package_directory_is_a_package_route(self, tmp_path, form):
+        """A relative path resolves from the config file that names it."""
+        built = tmp_path / "a build"
+        if form == "relative":
+            built = tmp_path / "entries" / ".config" / "opencode" / "pkg"
+        elif form == "home":
+            built = tmp_path / "entries" / "pkg"
+        self._payload(built)
+        spec = {"absolute": str(built), "file-url": built.as_uri(),
+                "relative": "./pkg", "home": "~/pkg"}[form]
+        route = self._route(tmp_path, {"plugins": [spec]})
+        assert route is not None and route.resolved and not route.outdated
+        assert (route.spec, route.payload, route.version) == (spec, built, "0.2.0")
+
+    def test_a_local_directory_of_another_package_is_not_ours(self, tmp_path):
+        built = self._payload(tmp_path / "other-build", name="something-else")
+        assert self._route(tmp_path, {"plugins": [str(built), str(tmp_path / "absent")]}) is None
+
+    def test_a_package_in_a_plugins_directory_needs_no_entry(self, tmp_path):
+        """opencode loads it from its config directories, and does not look beside
+        a project-root config."""
+        project = tmp_path / "entries-project"
+        self._payload(project / "plugins" / "pkg")
+        assert self._route(tmp_path, {}, project={}) is None
+        found = self._payload(project / ".opencode" / "plugins" / "pkg")
+        route = self._route(tmp_path, {}, project={})
+        assert route is not None and route.payload == found
+
+    def test_a_minus_entry_switches_the_plugin_off(self, tmp_path):
+        name = caps.entry("opencode")["package"]["name"]
+        entry = f"{name}@0.2.0"
+        for config, project, enabled in (
+            ({"plugins": [entry, "-multi-llm"]}, None, False),
+            ({"plugins": [entry, "-*"]}, None, False),
+            ({"plugins": [entry]}, {"plugins": ["-multi-llm"]}, False),
+            ({"plugins": [entry, "-multi-llm", "multi-llm"]}, None, True),
+            ({"plugins": [entry, "-something.*"]}, None, True),
+            ({"plugins": [entry, f"-{name}"]}, None, True),
+        ):
+            route = self._route(tmp_path, config, project=project or {})
+            assert route.enabled is enabled, (config, project)
+
+    def test_a_switched_off_plugin_does_not_answer_row_1(self, tmp_path):
+        home = tmp_path / "off"
+        (home / ".config" / "opencode").mkdir(parents=True)
+        built = self._payload(tmp_path / "off-build")
+        (home / ".config" / "opencode" / "opencode.json").write_text(
+            json.dumps({"plugins": [str(built), "-multi-llm"]}), encoding="utf-8")
+        result = self._check(home)
+        row = result.row(host_install.ROW_PRESENT)
+        assert not row.ok and "install-host opencode" in row.fix
+        assert any("switches the plugin off" in note for note in result.notes)
+
+    def test_the_first_declaration_that_can_load_is_the_route(self, tmp_path):
+        """opencode refuses a second plugin with the same id, and one it cannot
+        load has none."""
+        name = caps.entry("opencode")["package"]["name"]
+        first = self._payload(tmp_path / "first")
+        second = self._payload(tmp_path / "second")
+        old = self._payload(tmp_path / "old", self.OLD)
+        route = self._route(
+            tmp_path, {"plugins": [str(first)]}, project={"plugins": [str(second)]})
+        assert route.payload == first
+        route = self._route(
+            tmp_path, {"plugins": [f"{name}@0.2.0", str(old)]}, project={"plugins": [str(second)]})
+        assert route.payload == second
+        assert self._route(
+            tmp_path, {"plugin": [str(second)], "plugins": [str(first)]}, project={}
+        ).payload == second, "`plugin` entries are processed before `plugins`"
+
+    def test_a_build_for_opencode_1_is_reported_as_not_loading(self, tmp_path):
+        """Every version published up to 0.1.17: installed, and no way in."""
+        name = caps.entry("opencode")["package"]["name"]
+        home = tmp_path / "v1"
+        (home / ".config" / "opencode").mkdir(parents=True)
+        spec = f"{name}@0.1.9"
+        (home / ".config" / "opencode" / "opencode.json").write_text(
+            json.dumps({"plugin": [spec]}), encoding="utf-8")
+        self._cached(home, spec, self.OLD, version="0.1.9")
+        result = self._check(home)
+        row = result.row(host_install.ROW_PRESENT)
+        assert not row.ok and spec in row.detail and "does not load" in row.detail
+        assert f"remove the '{spec}' entry" in row.fix and "install-host opencode" in row.fix
+        note = next(note for note in result.notes if spec in note)
+        assert "refuses to load" in note and "(0.1.9)" in note
+        assert "installed as a package" not in note
+
+    @pytest.mark.parametrize("installed", [False, True], ids=["directory", "npm"])
+    def test_a_package_without_its_entry_file_is_not_a_way_in(self, tmp_path, installed):
+        """A checkout's package directory before its build, or an npm copy that lost
+        the file. Not resolved, and not called a build for an older opencode: only
+        an entry file that was read decides that."""
+        name = caps.entry("opencode")["package"]["name"]
+        home = tmp_path / "entries"
+        spec = f"{name}@0.2.0"
+        if installed:
+            built = self._cached(home, spec)
+        else:
+            built = self._payload(tmp_path / "bare")
+            spec = str(built)
+        missing = built / "dist" / "index.mjs"
+        missing.unlink()
+        route = self._route(tmp_path, {"plugins": [spec]})
+        assert (route.resolved, route.outdated, route.missing_entry) == (False, False, missing)
+        result = self._check(home)
+        row = result.row(host_install.ROW_PRESENT)
+        assert not row.ok and str(missing) in row.detail and "older" not in row.detail
+        assert "install-host" not in row.fix
+        if installed:
+            copy = home / ".cache" / "opencode" / "npm" / spec
+            assert f"delete {copy}," in row.fix and "opencode-package" not in row.fix
+        else:
+            assert "make opencode-package" in row.fix and "delete" not in row.fix
+        note = next(note for note in result.notes if spec in note)
+        assert str(missing) in note and "is not installed" not in note
+
+    def test_a_complete_package_declared_later_beats_one_without_its_entry(self, tmp_path):
+        bare = self._payload(tmp_path / "bare")
+        (bare / "dist" / "index.mjs").unlink()
+        whole = self._payload(tmp_path / "whole")
+        route = self._route(tmp_path, {"plugins": [str(bare), str(whole)]})
+        assert route.payload == whole and route.missing_entry is None
+
+    # -- The two switches that are no file -------------------------------------
+
+    PROJECT_SWITCH = "OPENCODE_DISABLE_PROJECT_CONFIG"
+    INLINE = "OPENCODE_CONFIG_CONTENT"
+
+    def _env_route(self, tmp_path, project, **variables):
+        home = tmp_path / "switch-home"
+        env = {"HOME": str(home), "USERPROFILE": str(home), **variables}
+        return host_install.package_route("opencode", env=env, project_root=project)
+
+    @pytest.mark.parametrize("value, off", [
+        ("1", True), ("true", True), ("TRUE", True), ("True", True),
+        ("", False), ("0", False), ("false", False), ("yes", False), (" 1", False),
+    ])
+    def test_the_project_switch_hides_what_the_project_declares(self, tmp_path, value, off):
+        """The values are the ones opencode 2.6.7 takes (its own ``GET /api/config``
+        with each of them)."""
+        project = tmp_path / "repo" / "sub"
+        self._declaration(project)
+        self._declaration(project.parent / ".opencode")
+        route = self._env_route(tmp_path, project, **{self.PROJECT_SWITCH: value})
+        assert (route is None) is off
+
+    def test_the_project_switch_leaves_the_users_own_config(self, tmp_path):
+        spec = self._declaration(tmp_path / "switch-home" / ".config" / "opencode")
+        route = self._env_route(tmp_path, tmp_path, **{self.PROJECT_SWITCH: "1"})
+        assert route.spec == spec
+
+    def test_the_project_switch_hides_a_project_shim(self, tmp_path):
+        """opencode started with it does not load the project's commands either
+        (measured on 2.6.7), so such a shim is no way in and hides nothing."""
+        home, project = tmp_path / "shim-home", tmp_path / "shim-repo"
+        project.mkdir()
+        env = {"HOME": str(home), "USERPROFILE": str(home)}
+        host_install.install("opencode", scope="project", env=env, project_root=project)
+        shim = project / ".opencode" / "commands" / "multi-llm.md"
+        assert shim.is_file()
+
+        def check(**extra):
+            return host_install.check(
+                "opencode", env={**env, **extra}, project_root=project)
+
+        assert check().row(host_install.ROW_PRESENT).ok
+        off = check(**{self.PROJECT_SWITCH: "1"})
+        assert not off.row(host_install.ROW_PRESENT).ok and off.loaded is None
+        assert [copy.path for copy in off.copies] == [shim], "the file is still reported"
+        note = next(note for note in off.notes if self.PROJECT_SWITCH in note)
+        assert str(shim) in note
+        # With a package declared, the shim does not hide its command.
+        self._declaration(home / ".config" / "opencode")
+        self._cached(home, "{name}@{version}".format(**caps.entry("opencode")["package"]))
+        assert any("BOTH routes" in note for note in check().notes)
+        both = check(**{self.PROJECT_SWITCH: "1"})
+        assert both.row(host_install.ROW_PRESENT).ok
+        assert not any("BOTH routes" in note for note in both.notes)
+        # A global shim is read whatever the switch says.
+        host_install.install("opencode", scope="global", env=env)
+        assert check(**{self.PROJECT_SWITCH: "1"}).loaded.scope == "global"
+
+    @pytest.mark.parametrize("document", [
+        '{{"plugins": ["{spec}"]}}',
+        '{{"plugins": [{{"package": "{spec}", "options": {{}}}}]}}',
+        '{{"plugin": ["{spec}"]}}',
+        '{{ // a comment\n "plugins": ["{spec}",], }}',
+    ])
+    def test_the_inline_config_declares_a_package(self, tmp_path, document):
+        name = caps.entry("opencode")["package"]["name"]
+        spec = f"{name}@0.2.0"
+        payload = self._cached(tmp_path / "switch-home", spec)
+        inline = {self.INLINE: document.format(spec=spec)}
+        route = self._env_route(tmp_path, tmp_path, **inline)
+        assert (route.spec, route.payload, route.resolved) == (spec, payload, True)
+        # Named by its variable: there is no such file to open.
+        assert str(route.declared_in) == f"${self.INLINE}"
+        note = host_install.package_route_note("opencode", route, file_present=False)
+        assert note.startswith(f"installed as a package: ${self.INLINE} lists '{spec}'")
+        # The project switch does not reach it (measured on 2.6.7).
+        assert self._env_route(tmp_path, tmp_path, **inline, **{self.PROJECT_SWITCH: "1"})
+
+    def test_the_inline_config_is_read_after_every_file(self, tmp_path):
+        name = caps.entry("opencode")["package"]["name"]
+        self._cached(tmp_path / "switch-home", f"{name}@0.2.0")
+        self._cached(tmp_path / "switch-home", f"{name}@0.3.0")
+        project = tmp_path / "repo"
+        project.mkdir()
+
+        def route(files, inline):
+            (project / "opencode.json").write_text(
+                json.dumps({"plugins": files}), encoding="utf-8")
+            return self._env_route(
+                tmp_path, project, **{self.INLINE: json.dumps({"plugins": inline})})
+
+        assert route([f"{name}@0.2.0"], ["-multi-llm"]).enabled is False
+        assert route([f"{name}@0.2.0", "-multi-llm"], ["multi-llm"]).enabled is True
+        first = route([f"{name}@0.2.0"], [f"{name}@0.3.0"])
+        assert first.spec == f"{name}@0.2.0"
+        assert first.declared_in == project / "opencode.json"
+
+    def test_an_unreadable_inline_config_declares_nothing(self, tmp_path):
+        for text in ("{", "[]", "null", "  "):
+            assert self._env_route(tmp_path, tmp_path, **{self.INLINE: text}) is None, text
+
+    def test_a_relative_inline_spec_starts_from_the_working_directory(self, tmp_path):
+        """Not from the worktree root nor from a config directory (measured on
+        2.6.7 with the same directory in each of them)."""
+        project = tmp_path / "repo" / "sub"
+        self._payload(tmp_path / "repo" / "pkg")
+        inline = {self.INLINE: json.dumps({"plugins": ["./pkg"]})}
+        assert self._env_route(tmp_path, project, **inline) is None
+        here = self._payload(project / "pkg")
+        assert self._env_route(tmp_path, project, **inline).payload == here
+
+    def test_only_the_hosts_own_directory_is_searched_for_packages(self, tmp_path):
+        """A project inside some other dot directory: its ``plugins/`` is nobody's."""
+        above = tmp_path / ".worktrees"
+        self._payload(above / "plugins" / "pkg")
+        project = above / "repo"
+        project.mkdir()
+        assert self._env_route(tmp_path, project) is None
+
+    # -- Two states of the config files themselves -----------------------------
+
+    def test_an_ignored_config_json_is_named_and_never_renamed(self, tmp_path):
+        home = tmp_path / "old-config"
+        directory = home / ".config" / "opencode"
+        directory.mkdir(parents=True)
+        old = directory / "config.json"
+        old.write_text('{"model": "x/y"}', encoding="utf-8")
+        note = next(n for n in self._check(home).notes if "is ignored" in n)
+        assert str(old) in note and str(directory / "opencode.json") in note
+        assert old.is_file() and not (directory / "opencode.json").exists()
+        (directory / "opencode.jsonc").write_text("{}", encoding="utf-8")
+        assert not any("is ignored" in n for n in self._check(home).notes)
+
+    def test_the_ignored_config_follows_the_directory_in_force(self, tmp_path):
+        home, moved, xdg = tmp_path / "h", tmp_path / "moved", tmp_path / "xdg"
+        for directory in (moved, xdg / "opencode"):
+            directory.mkdir(parents=True)
+            (directory / "config.json").write_text("{}", encoding="utf-8")
+        env = {"HOME": str(home), "XDG_CONFIG_HOME": str(xdg)}
+        assert str(xdg) in host_install.ignored_config("opencode", env=env)
+        env["OPENCODE_CONFIG_DIR"] = str(moved)
+        assert str(moved) in host_install.ignored_config("opencode", env=env)
+
+    @pytest.mark.skipif(os.name == "nt", reason="the fake opencode is a shell script")
+    def test_doctor_and_init_name_the_ignored_config_too(self, tmp_path, monkeypatch, capsys):
+        import init_config
+        from utils import doctor, provider_registry
+
+        binaries = tmp_path / "bin"
+        binaries.mkdir()
+        fake = binaries / "opencode"
+        fake.write_text("#!/bin/sh\necho 'opencode v9.9.9'\n", encoding="utf-8")
+        fake.chmod(0o755)
+        old = tmp_path / "xdg" / "opencode" / "config.json"
+        old.parent.mkdir(parents=True)
+        old.write_text("{}", encoding="utf-8")
+        monkeypatch.setenv("PATH", str(binaries))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+        monkeypatch.delenv("OPENCODE_CONFIG_DIR", raising=False)
+        provider_registry._config = None
+        try:
+            warnings = doctor.collect(budget_s=5, fresh=True)["warnings"]
+            assert [w for w in warnings if w.startswith(f"opencode: {old} is ignored")], warnings
+            monkeypatch.setattr(init_config, "_available_providers", lambda cfg: ["opencode"])
+            assert init_config.main(["--dir", str(tmp_path / "cwd")]) == 0
+            assert f"NOTE: {old} is ignored" in capsys.readouterr().out
+        finally:
+            provider_registry._config = None
+
+    def test_a_redirected_config_directory_is_named(self, tmp_path):
+        """A global shim is not loaded by an opencode started with the variable."""
+        env = {"HOME": str(tmp_path), "OPENCODE_CONFIG_DIR": str(tmp_path / "dir")}
+        note = host_install.redirected_commands("opencode", env=env)
+        assert str(tmp_path / "dir" / "commands") in note and "--project" in note
+        assert host_install.redirected_commands("opencode", env={"HOME": str(tmp_path)}) == ""
 
     def test_a_declaration_in_an_env_config_keeps_row_1_off_install_host(
         self, tmp_path
@@ -8464,19 +8660,16 @@ class TestCheckRouteDetection:
         """The whole point: no `install-host` repair for a package user.
 
         Without the env sources in the probe set this row FAILed and told the
-        user to create the second, shadowed route.
+        user to install the shim that hides the package's command.
         """
-        from utils import host_capabilities as caps
-
-        package = caps.entry("opencode")["package"]
         home = tmp_path / "row-one"
-        (home / ".config" / "opencode" / "commands").mkdir(parents=True)
-        spec = self._declaration(home / ".opencode")
-        (
-            home / ".cache" / "opencode" / "packages" / spec
-            / "node_modules" / package["name"]
-        ).mkdir(parents=True)
-        result = self._check(home)
+        home.mkdir()
+        spec = self._declaration(tmp_path / "elsewhere", name="mine.json")
+        self._cached(home, spec)
+        result = host_install.check("opencode", env={
+            "HOME": str(home), "USERPROFILE": str(home),
+            "OPENCODE_CONFIG": str(tmp_path / "elsewhere" / "mine.json"),
+        })
         row = result.row(host_install.ROW_PRESENT)
         assert row.ok, row.detail
         assert not row.fix
@@ -9118,40 +9311,109 @@ class TestTheToolResultCarriesTheValidationCounts:
 
 
 # ===========================================================================
-# The session model
+# Permission
 # ===========================================================================
 
-#: The shape `client.session.messages` really answers with on SDK 1.18.x: one
-#: `{info, parts}` entry per message, `info.role` telling them apart, and the
-#: assistant entries carrying the `providerID`/`modelID` they were produced with.
-def _messages(*rows):
-    return {"data": [{"info": dict(row), "parts": []} for row in rows]}
+class TestPermission:
+    """OpenCode applies a ``deny`` rule itself, by not offering the tool, and
+    leaves an ``ask`` rule to the plugin (measured on 2.6.7)."""
+
+    def _call(self, package, uv_stub, assert_js):
+        log = uv_stub.log_path
+        script = log.parent / "permission.json"
+        script.write_text(json.dumps([_DONE]), encoding="utf-8")
+        log.write_text("", encoding="utf-8")
+        got = node_json(
+            f"""
+            const host = opencode()
+            const asked = host.ctx.permission.assert
+            host.ctx.permission.assert = async (input) => {{
+              await asked(input)
+              await ({assert_js})()
+            }}
+            const cleanup = await plugin.setup(host.ctx)
+            const r = await host.seen.tools[0].execute(
+              {{ mode: "init", plan: "", extra_flags: [] }}, toolContext({{ agent: "plan" }}))
+            cleanup()
+            emit({{ result: JSON.parse(r.content), asked: host.seen.asserted }})
+            """,
+            package,
+            env={**uv_stub.env, "STUB_LOG": str(log), "STUB_SCRIPT_FILE": str(script)},
+        )
+        return got["result"], got["asked"], log.read_text(encoding="utf-8")
+
+    def test_it_is_asked_once_for_the_calling_agent_and_session(
+        self, built_package, uv_stub
+    ):
+        result, asked, spawned = self._call(built_package, uv_stub, "async () => {}")
+        assert result["ok"] is True and spawned
+        assert asked == [{
+            "sessionID": "ses_1", "agent": "plan", "action": mode_table.TOOL_NAME,
+            "resources": ["*"], "save": ["*"],
+            "metadata": {"mode": "init", "plan": "", "question": "", "extra_flags": []},
+            "source": {"type": "tool", "messageID": "msg_1", "id": "call_1"},
+        }]
+
+    @pytest.mark.parametrize("said, reads", [
+        ("This run cannot ask the user.", "This run cannot ask the user."),
+        # `Permission.DeclinedError`, a plain "no", carries no message.
+        ("", "The user declined it."),
+    ])
+    def test_a_refusal_runs_nothing_and_says_so(
+        self, built_package, uv_stub, said, reads
+    ):
+        result, _, spawned = self._call(
+            built_package, uv_stub,
+            f"async () => {{ throw new Error({json.dumps(said)}) }}")
+        assert spawned == "", "a child was spawned"
+        assert result["ok"] is False and result["state"] == "needs-human"
+        assert "nothing was run" in result["message"] and reads in result["message"]
+
+    def test_a_call_that_cannot_ask_runs_nothing(self, built_package, uv_stub):
+        result = node_json(
+            f"""
+            emit(await plugin.execute({json.dumps(RELAY_ARGS)},
+              calling({json.dumps(str(uv_stub.log_path.parent))},
+                {{ authorize: undefined }}), surface))
+            """,
+            built_package, env=uv_stub.env,
+        )
+        assert result["ok"] is False and "nothing was run" in result["message"]
+        assert not uv_stub.log_path.exists()
 
 
-_ASSISTANT = {"role": "assistant", "providerID": "opencode",
-              "modelID": "nemotron-3-ultra-free"}
-_OLDER_ASSISTANT = {"role": "assistant", "providerID": "opencode",
-                    "modelID": "big-pickle"}
-_USER = {"role": "user"}
+# ===========================================================================
+# The session's directory and model
+# ===========================================================================
+
+#: `ctx.session.get`'s and `ctx.session.context`'s own shapes on 2.6.7.
+_MODEL = {"providerID": "opencode", "id": "nemotron-3-ultra-free"}
 
 
-def _client(js_body: str) -> str:
-    """A stub `client` whose `session.messages` runs *js_body*."""
-    return f"{{ session: {{ messages: async ({{ path }}) => {{ {js_body} }} }} }}"
+def _facts(package: Path, session, messages=(), *, location=None, budget=""):
+    """``sessionFacts`` for a session record and its messages, as JS or JSON."""
+    get = session if isinstance(session, str) else f"async () => ({json.dumps(session)})"
+    return node_json(
+        f"""
+        const host = opencode({{
+          location: {json.dumps(location or {})},
+          session: {{ get: {get}, context: async () => ({json.dumps(list(messages))}) }},
+        }})
+        emit(await T.sessionFacts(host.ctx, toolContext(), surface{budget}))
+        """,
+        package,
+    )
 
 
-class TestTheSessionModelIsObservedAndHandedToPython:
+class TestTheSessionIsObservedAndHandedToPython:
     """The plugin observes; the ladder decides (D3o).
 
     THE DEFECT. A `--review-plan --quick` run launched from a TUI session whose
     model was `opencode/nemotron-3-ultra-free` validated all sixteen of its
     batches on `opencode/big-pickle` — the host's credential-free *floor*, which
-    is what `resolve_subagent_runner` falls to when no layer has an opinion. The
-    `ToolContext` this plugin's `execute` receives carries `sessionID`,
-    `messageID`, `agent`, `directory`, `worktree` and `abort`, and no model at
-    all; the *factory* input carries the SDK `client`, and the session's newest
-    assistant message records what produced it. So the plugin reads it there and
-    exports it, and Python's ladder decides what it means.
+    is what `resolve_subagent_runner` falls to when no layer has an opinion. A
+    tool's context carries no model, so the plugin asks the session and exports
+    the answer, and Python's ladder decides what it means.
     """
 
     def test_the_surface_carries_the_env_name_from_its_python_owner(self):
@@ -9167,183 +9429,112 @@ class TestTheSessionModelIsObservedAndHandedToPython:
         body = _code_only(SRC_MJS.read_text(encoding="utf-8"))
         assert provider_registry.HOST_SESSION_MODEL_ENV not in body
 
-    def test_the_newest_assistant_message_supplies_the_model(self, built_package):
-        observed = node_json(
-            f"""
-            emit(await T.resolveSessionModel(
-              {_client(f"return {json.dumps(_messages(_USER, _OLDER_ASSISTANT, _USER, _ASSISTANT))}")},
-              {{sessionID: "ses_1"}},
-            ))
-            """,
-            built_package,
+    def test_the_efforts_are_the_adapters_own(self):
+        """A variant is passed on as `:<effort>` only when the adapter splits it
+        back off, so the list is generated from that adapter's own."""
+        from utils.providers import opencode as adapter
+        from utils.providers.reasoning import split_reasoning_effort
+
+        efforts = pkg_build.cli_surface()["dispatcher"]["session_model_efforts"]
+        assert set(efforts) == set(adapter.REASONING_EFFORTS)
+        assert "default" not in efforts
+        for effort in efforts:
+            assert split_reasoning_effort(f"p/m:{effort}", adapter.REASONING_EFFORTS) == (
+                "p/m", effort)
+        body = _code_only(SRC_MJS.read_text(encoding="utf-8"))
+        assert not [effort for effort in efforts if f'"{effort}"' in body]
+
+    def test_the_sessions_own_model_and_directory(self, built_package, tmp_path):
+        here = str(tmp_path / "repo" / "sub")
+        found = _facts(
+            built_package, {"model": _MODEL, "location": {"directory": here}},
+            [{"id": "msg_1", "type": "assistant",
+              "model": {"providerID": "x", "id": "y"}}],
+            location={"directory": here, "project": {"directory": str(tmp_path / "repo")}},
         )
-        assert observed == "opencode/nemotron-3-ultra-free"
+        assert found == {"anchor": str(tmp_path / "repo"),
+                         "model": "opencode/nemotron-3-ultra-free"}
 
-    def test_the_pickers_variant_rides_along_as_an_effort_suffix(self, built_package):
-        """A session opened with `--variant low` must dispatch at low, not default.
-
-        Measured 2026-09-16: a generate-tasks run launched from an opencode
-        session on `openrouter/~deepseek/deepseek-flash-latest` with
-        `--variant low` dispatched its subagent as
-        `opencode:openrouter/~deepseek/deepseek-flash-latest` — the model's
-        default effort — because `info.variant` sat unread beside the
-        `providerID`/`modelID` this function does read.
-        """
-        row = {"role": "assistant", "providerID": "openrouter",
-               "modelID": "~deepseek/deepseek-flash-latest", "variant": "low"}
-        observed = node_json(
-            f"""
-            emit(await T.resolveSessionModel(
-              {_client(f"return {json.dumps(_messages(_USER, row))}")},
-              {{sessionID: "ses_1"}},
-            ))
-            """,
-            built_package,
-        )
-        assert observed == "openrouter/~deepseek/deepseek-flash-latest:low"
-
-    @pytest.mark.parametrize(
-        "variant, label",
-        [
-            (None, "no variant key at all"),
-            ("", "an empty variant"),
-            ("   ", "whitespace only"),
-            (7, "a non-string variant"),
-            ("low:high", "a word carrying the suffix separator"),
-            ("open/router", "a word carrying the provider separator"),
-            ("two words", "a word carrying whitespace"),
-        ],
-    )
-    def test_a_variant_that_cannot_be_a_suffix_is_left_off(
-        self, built_package, variant, label
+    def test_a_session_on_the_default_model_is_read_off_the_calls_message(
+        self, built_package
     ):
-        """Shape, not vocabulary: which efforts a model takes is Python's call.
+        """``session.model`` is absent until something selects one (measured on
+        2.6.7), and the message this very call belongs to names what made it."""
+        messages = [
+            {"id": "msg_0", "type": "assistant", "model": {"providerID": "old", "id": "m"}},
+            {"id": "msg_u", "type": "user"},
+            {"id": "msg_1", "type": "assistant", "model": dict(_MODEL, variant="low")},
+        ]
+        assert _facts(built_package, {"location": {}}, messages)["model"] == (
+            "opencode/nemotron-3-ultra-free:low")
+        assert _facts(built_package, {"location": {}}, messages[:2])["model"] is None
 
-        A word carrying `:`, `/` or whitespace could not be split back off as an
-        `:effort` suffix, so gluing it on would corrupt the model id rather than
-        select an effort — and losing the model is worse than losing the effort.
-        """
-        row = {"role": "assistant", "providerID": "opencode",
-               "modelID": "nemotron-3-ultra-free"}
-        if variant is not None:
-            row["variant"] = variant
-        observed = node_json(
-            f"""
-            emit(await T.resolveSessionModel(
-              {_client(f"return {json.dumps(_messages(row))}")},
-              {{sessionID: "ses_1"}},
-            ))
-            """,
-            built_package,
-        )
-        assert observed == "opencode/nemotron-3-ultra-free", label
-
-    def test_an_array_without_the_data_wrapper_is_read_too(self, built_package):
-        """One shape check, not a version sniff."""
-        rows = _messages(_ASSISTANT)["data"]
-        observed = node_json(
-            f"""
-            emit(await T.resolveSessionModel(
-              {_client(f"return {json.dumps(rows)}")}, {{sessionID: "ses_1"}},
-            ))
-            """,
-            built_package,
-        )
-        assert observed == "opencode/nemotron-3-ultra-free"
-
-    @pytest.mark.parametrize(
-        "rows, label",
-        [
-            ([_USER], "no assistant message yet"),
-            ([{"role": "assistant", "providerID": "opencode"}], "no modelID"),
-            ([{"role": "assistant", "modelID": "x"}], "no providerID"),
-            ([], "an empty session"),
-        ],
-    )
-    def test_a_session_that_cannot_answer_yields_null(
-        self, built_package, rows, label
+    @pytest.mark.parametrize("variant, suffix", [
+        ("low", ":low"),
+        ("max", ":max"),
+        # OpenCode's word for no choice.
+        ("default", ""),
+        ("", ""),
+        (None, ""),
+        (7, ""),
+        # Words the adapter would leave on the model id.
+        ("thinking", ""),
+        ("low:high", ""),
+        ("open/router", ""),
+        ("two words", ""),
+    ])
+    def test_only_an_effort_the_adapter_splits_back_off_rides_along(
+        self, built_package, variant, suffix
     ):
+        model = {"providerID": "openrouter", "id": "~deepseek/deepseek-flash-latest",
+                 "variant": variant}
+        assert _facts(built_package, {"model": model})["model"] == (
+            "openrouter/~deepseek/deepseek-flash-latest" + suffix)
+
+    @pytest.mark.parametrize("session", [
+        {}, {"model": {"providerID": "opencode"}}, {"model": {"id": "x"}},
+        {"model": {"providerID": " ", "id": "x"}}, None,
+    ])
+    def test_a_session_that_cannot_answer_yields_null(self, built_package, session):
         """Null means "the host did not say", which Python reads as no rung."""
-        observed = node_json(
-            f"""
-            emit(await T.resolveSessionModel(
-              {_client(f"return {json.dumps({'data': [{'info': r, 'parts': []} for r in rows]})}")},
-              {{sessionID: "ses_1"}},
-            ) ?? "NULL")
-            """,
-            built_package,
-        )
-        assert observed == "NULL", label
+        assert _facts(built_package, session)["model"] is None
 
-    @pytest.mark.parametrize(
-        "client_expr, ctx, label",
-        [
-            ("undefined", '{sessionID: "ses_1"}', "no client at all (old host)"),
-            ("{}", '{sessionID: "ses_1"}', "a client with no session route"),
-            ('{session: {messages: async () => ({data: []})}}', "{}", "no sessionID"),
-        ],
-    )
-    def test_a_missing_channel_is_not_an_error(
-        self, built_package, client_expr, ctx, label
+    def test_a_failed_lookup_falls_back_to_the_instance_location(
+        self, built_package, tmp_path
     ):
-        """Rule 4: never throw. A degraded lookup is the pre-existing behaviour."""
-        observed = node_json(
-            f"""
-            emit(await T.resolveSessionModel({client_expr}, {ctx}) ?? "NULL")
-            """,
-            built_package,
-        )
-        assert observed == "NULL", label
+        here = str(tmp_path / "repo")
+        location = {"directory": here, "project": {"directory": here}}
+        for get in ("async () => { throw new Error('gone') }", "undefined"):
+            assert _facts(built_package, get, location=location) == {
+                "anchor": here, "model": None}
 
-    def test_a_rejecting_client_is_swallowed_and_warned(self, built_package):
-        result = run_node(
-            f"""
-            const {{ MultiLlmPlugin }} = await import({json.dumps(module_url(built_package))})
-            const T = MultiLlmPlugin.__testing
-            const v = await T.resolveSessionModel(
-              {_client('throw new Error("route is gone")')}, {{sessionID: "ses_1"}},
-            )
-            console.log("@@" + JSON.stringify(v ?? "NULL") + "@@")
-            """
-        )
-        assert result.returncode == 0, result.stderr
-        assert json.loads(re.search(r"@@(.*)@@", result.stdout, re.S).group(1)) == "NULL"
-        assert "[multi-llm]" in result.stderr
-
-    def test_a_hanging_client_costs_the_budget_and_no_more(self, built_package):
-        """The lookup is a nicety; three rungs sit under it.
-
-        A `Promise.race` against an unref'd timer rather than an `AbortSignal`,
-        because the budget has to hold against a client that ignores one — which
-        is exactly what this stub is.
-        """
+    def test_a_hanging_host_costs_the_budget_and_no_more(self, built_package, tmp_path):
+        """The budget holds against a host that ignores an ``AbortSignal``, and
+        what was answered before it ran out is kept."""
+        here = str(tmp_path)
         started = time.monotonic()
-        observed = node_json(
-            f"""
-            emit(await T.resolveSessionModel(
-              {_client("await new Promise(() => {})")}, {{sessionID: "ses_1"}}, 250,
-            ) ?? "NULL")
-            """,
-            built_package,
-        )
-        assert observed == "NULL"
+        assert _facts(
+            built_package, "() => new Promise(() => {})", budget=", 250",
+            location={"directory": here, "project": {"directory": here}},
+        ) == {"anchor": here, "model": None}
         # Generous: this bounds a runaway wait, not node's startup.
         assert time.monotonic() - started < 60
 
-    def test_the_factory_still_works_with_no_input_at_all(self, built_package):
-        """`async ({ client } = {})`: an older loader passes nothing (rule 4)."""
-        result = run_node(
-            f"""
-            const {{ MultiLlmPlugin }} = await import({json.dumps(module_url(built_package))})
-            const p = await MultiLlmPlugin()
-            console.log("@@" + JSON.stringify(Object.keys(p.tool ?? {{}})) + "@@")
-            """
-        )
-        assert result.returncode == 0, result.stderr
-        tools = json.loads(re.search(r"@@(.*)@@", result.stdout, re.S).group(1))
-        assert tools == ["multi_llm"]
+    @staticmethod
+    def _call(directory: Path, session: dict) -> str:
+        """JS: one ``init`` through the registered tool, for *session*."""
+        return f"""
+            const host = opencode()
+            host.ctx.session.get = async () => ({json.dumps(
+                {**session, "location": {"directory": str(directory)}})})
+            const cleanup = await plugin.setup(host.ctx)
+            const r = await host.seen.tools[0].execute(
+              {{mode: "init", plan: "", question: "", extra_flags: []}}, toolContext())
+            cleanup()
+            emit(JSON.parse(r.content))
+        """
 
-    def test_the_factory_hands_the_client_down_to_the_tool(
+    def test_the_model_reaches_the_child_and_the_result(
         self, built_package, tmp_path
     ):
         """End to end: the model reaches the child's environment and the result.
@@ -9365,17 +9556,11 @@ class TestTheSessionModelIsObservedAndHandedToPython:
         )
         outcome = node_json(
             f"""
-            const plugin = await MultiLlmPlugin({{
-              client: {_client(f"return {json.dumps(_messages(_ASSISTANT))}")},
-            }})
-            const r = await plugin.tool.multi_llm.execute(
-              {{mode: "init", plan: "", question: "", extra_flags: []}},
-              {{directory: {json.dumps(str(tmp_path))}, sessionID: "ses_1"}},
-            )
-            emit(JSON.parse(r))
+            {self._call(tmp_path, {"model": _MODEL})}
             """,
             built_package,
-            env={"MULTI_LLM_UV": str(stub), **launch_env},
+            env={"MULTI_LLM_UV": str(stub), **launch_env,
+                 provider_registry.HOST_SESSION_MODEL_ENV: "another/sessions-model"},
         )
         assert outcome["session_model"] == "opencode/nemotron-3-ultra-free"
         child_env = json.loads(env_log.read_text(encoding="utf-8"))
@@ -9386,7 +9571,8 @@ class TestTheSessionModelIsObservedAndHandedToPython:
     def test_a_session_with_no_model_leaves_the_variable_unset(
         self, built_package, tmp_path
     ):
-        """Unset, never empty: an empty value is a rung the ladder must ignore.
+        """Unset, never empty, and never the one the server was started with,
+        which is another session's.
 
         Python treats blank as "the host did not say", but only because this side
         never writes one — the two halves agree by construction rather than by a
@@ -9404,17 +9590,11 @@ class TestTheSessionModelIsObservedAndHandedToPython:
         )
         outcome = node_json(
             f"""
-            const plugin = await MultiLlmPlugin({{
-              client: {_client(f"return {json.dumps(_messages(_USER))}")},
-            }})
-            const r = await plugin.tool.multi_llm.execute(
-              {{mode: "init", plan: "", question: "", extra_flags: []}},
-              {{directory: {json.dumps(str(tmp_path))}, sessionID: "ses_1"}},
-            )
-            emit(JSON.parse(r))
+            {self._call(tmp_path, {})}
             """,
             built_package,
-            env={"MULTI_LLM_UV": str(stub), **launch_env},
+            env={"MULTI_LLM_UV": str(stub), **launch_env,
+                 provider_registry.HOST_SESSION_MODEL_ENV: "another/sessions-model"},
         )
         assert "session_model" not in outcome
         child_env = json.loads(env_log.read_text(encoding="utf-8"))
@@ -9550,15 +9730,18 @@ class TestTheRouteSignalReachesEveryChild:
         script.write_text(json.dumps([_poll(0, state="done")]), encoding="utf-8")
         result = run_node(
             f"""
-            const {{ MultiLlmPlugin }} = await import({json.dumps(module_url(package))})
-            const p = await MultiLlmPlugin()
-            const surface = MultiLlmPlugin.__testing.loadSurface()
-            const answer = await MultiLlmPlugin.execute(
-              {json.dumps(NEXT_STEP_ARGS)}, {{ directory: {json.dumps(str(tmp_path))} }},
+            const {{ default: plugin }} = await import({json.dumps(module_url(package))})
+            {HARNESS_JS}
+            const host = opencode()
+            const cleanup = await plugin.setup(host.ctx)
+            const surface = plugin.__testing.loadSurface()
+            const answer = await plugin.execute(
+              {json.dumps(NEXT_STEP_ARGS)}, calling({json.dumps(str(tmp_path))}),
               surface,
             )
+            cleanup()
             console.log("@@" + JSON.stringify({{
-              tools: Object.keys(p.tool ?? {{}}), surface, answer,
+              tools: host.seen.tools, surface, answer,
             }}) + "@@")
             """,
             env={**uv_stub.env, "STUB_LOG": str(log),

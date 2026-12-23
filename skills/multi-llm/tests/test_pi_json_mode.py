@@ -862,36 +862,17 @@ class TestOtherAdaptersThatEndATurnShort:
     no hard ``error_code``, sets ``incomplete`` too. Surveyed 2026-09-29: omp
     fails every non-``stop`` ending with a hard code, and muse's non-completed
     terminal is measured only at exit 1. cline's cut stream is pinned in
-    ``tests/test_cline_reducer.py``; opencode's denied turn is here."""
+    ``tests/test_cline_reducer.py``; opencode's rejected turn, which goes on, is
+    here."""
 
-    def _opencode(self, name):
+    def test_opencodes_turn_that_continued_past_a_rejected_ask_is_not(self):
+        """`run` answers an `ask` no, the model gets that and gives its answer."""
         from tests.opencode_fixtures import read
         from utils.providers.opencode import OpenCodeProvider
 
-        return OpenCodeProvider(), read(name), read(name, ".stderr.txt")
-
-    def test_opencodes_denied_turn_is_incomplete(self):
-        provider, stdout, stderr = self._opencode("denied_turn")
-        # The pin is live: the last message is narration the hook would hand
-        # the ask lane as its answer text.
-        assert provider.salvage_text(stdout).startswith("I'll read")
-        result = provider.parse_output(stdout, stderr)
-        assert result["success"] is False
-        assert result["incomplete"] is True
-        assert "error_code" not in result
-        # The ask lane's step 3 writes this error to `error_<model>.log` and the
-        # `## Failed Models` line: the adapter's denied-turn sentence, not the
-        # parser's verdict on the narration ("No valid JSON found in text").
-        assert result["error"] == provider.classify_structural(stdout, stderr, 0)[1]
-        assert "auto-rejected permission" in result["error"]
-        assert result["data"] is None
-
-    def test_opencodes_turn_that_continued_past_a_deny_is_not(self):
-        # `continue_loop_on_deny`: the same auto-reject, then a final answer and
-        # a `stop`.
-        provider, stdout, stderr = self._opencode("s41_cont_read")
+        stdout, stderr = read("rejected_turn"), read("rejected_turn", ".stderr.txt")
         assert "auto-rejecting" in stderr
-        assert "incomplete" not in provider.parse_output(stdout, stderr)
+        assert "incomplete" not in OpenCodeProvider().parse_output(stdout, stderr)
 
 
 def _exit_zero_labelled_rows():

@@ -54,8 +54,9 @@ from pathlib import Path
 try:
     import claude_package
     import opencode_package_gate
+    import opencode_session
 except ImportError:  # pragma: no cover - the host-side package import
-    from . import claude_package, opencode_package_gate
+    from . import claude_package, opencode_package_gate, opencode_session
 
 HERE = Path(__file__).resolve().parent
 SKILL_DIR = Path(os.environ.get("MLLM_SKILL_DIR", "/opt/mllm/skill"))
@@ -64,12 +65,9 @@ RIG_DIR = Path(os.environ.get("MLLM_RIG_DIR", "/opt/mllm/rig"))
 #: see what the HOST sees rather than what a dispatched provider sees.
 REAL_DIR = Path(os.environ.get("MLLM_REAL_DIR", "/opt/mllm/real"))
 #: The opencode PLUGIN package, unpacked into the image by the Dockerfile's §10b.
-#: Declaring THIS path in `opencode.json`'s `plugin[]` is the whole package route
-#: in the container, and it is a path rather than the registry spec for one
-#: reason: `opencode-multi-llm` is not published, so `opencode-multi-llm@0.1.0`
-#: has nothing to resolve against and `--network none` could not fetch it if it
-#: had. MEASURED 2026-09-19 (opencode 1.18.31) that a directory spec loads and a
-#: `.tgz` spec does not — see §10b for the four-form table.
+#: Declaring THIS path in `opencode.json`'s `plugins` is the whole package route
+#: offline. A directory rather than an npm spec, because `--network none` can
+#: fetch nothing. OpenCode loads package names and directories, never a `.tgz`.
 OPENCODE_PLUGIN_DIR = Path(
     os.environ.get("MLLM_OPENCODE_PLUGIN_DIR", "/opt/mllm/opencode-plugin"))
 OUT = Path("/work/out")
@@ -509,7 +507,7 @@ class Stub:
     """
 
     def __init__(self, port: int, log_path: Path, scenario: Path | None,
-                 facts: Path | None = None):
+                 facts: Path | None = None, hold: Path | None = None):
         self.port = port
         self.log_path = log_path
         self.scenario = scenario
@@ -518,6 +516,9 @@ class Stub:
         #: only, never the prompt — which is the one question a sha256 cannot
         #: answer. See `invocation_facts`.
         self.facts = facts
+        #: The stub's answer hold (`stub_server --hold`), or None. The file need
+        #: not exist yet: it is the switch.
+        self.hold = hold
         self.proc: subprocess.Popen | None = None
 
     def __enter__(self) -> "Stub":
@@ -527,6 +528,8 @@ class Stub:
             argv += ["--scenario", str(self.scenario)]
         if self.facts:
             argv += ["--facts", str(self.facts)]
+        if self.hold:
+            argv += ["--hold", str(self.hold)]
         self.proc = subprocess.Popen(argv)
         self._wait_healthy()
         log(f"stub ready on 127.0.0.1:{self.port}")
@@ -573,6 +576,34 @@ SEED_TOKENS = ("{{base_url}}", "{{base_url_root}}", "{{stub_session_key}}",
                "{{api_key_env}}", "{{model_name}}", "{{model_alias}}")
 
 
+def link_image_trees(host: str, home: Path) -> list[str]:
+    """The host's own `seed_links`: vendor files the image holds, linked into
+    `$HOME` exactly as `wrapper.py` links them for a dispatched provider.
+
+    OpenCode is the case. Its binary unpacks helper executables (the ripgrep its
+    `grep` and `glob` tools run) into `~/.cache/opencode/bin` on first use, and
+    `posture.yaml` mounts `$HOME` noexec: unpacked there they cannot run, and
+    every `grep` fails with "ripgrep execution failed". Dockerfile step 9 unpacks
+    them once under the read-only root, where they can.
+    """
+    row = _redirect_row(host)
+    linked = []
+    for rel, target in (row.get("seed_links") or {}).items():
+        link = home / rel
+        if link.is_symlink() or link.exists():
+            continue
+        if not Path(target).exists():
+            raise SystemExit(
+                f"entrypoint: {host} declares seed_links[{rel}] -> {target}, which "
+                f"does not exist in this image. Rebuild it (`make e2e-image`).")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target)
+        linked.append(rel)
+    if linked:
+        log(f"host home {home}: linked {', '.join(linked)} into the image")
+    return linked
+
+
 def seed_host_home(host: str, home: Path) -> list[str]:
     """Put the HOST's own ``$HOME`` in the posture a real machine is in, on the
     one host-lane tier that had no wiring step at all (`--creds none`).
@@ -588,12 +619,8 @@ def seed_host_home(host: str, home: Path) -> list[str]:
     discovery tier was the fourth path and it filled nothing, which is why it ran
     the host against a barer ``$HOME`` than any user will ever have.
 
-    What that costs is not hypothetical. `Dockerfile` step 9 bakes opencode's
-    cold-start tree — 3661 files, 59 MB of ``node_modules`` plus the models.dev
-    catalog — into ``home_seed/opencode/`` precisely because a first `opencode
-    run` otherwise npm-installs it, which `--network none` makes impossible rather
-    than slow. Under an unseeded ``$HOME`` the free tier never had one byte of it,
-    so nothing that needs that tree could ever have been measured here.
+    What that costs is not hypothetical: a seed is where a host finds whatever a
+    first start would otherwise need the network or a user for.
 
     **A templated file is SKIPPED, never copied.** The seeds are value-free by
     design: every credential and endpoint field is a ``{{token}}`` bound per exec
@@ -603,16 +630,15 @@ def seed_host_home(host: str, home: Path) -> list[str]:
     literal string ``{{base_url}}``, which is the same shadowing `wire_stub_host`
     already refuses by name.
 
-    **And it matches the tokens, never a bare ``{{``.** Measured in this image:
-    six files inside opencode's own ``node_modules`` carry ``{{``
-    (``effect/dist/Graph.js``, ``effect/src/Graph.ts``, two ``httpApiScalar``
-    bundles, ``zod/src/v4/core/errors.ts``), none of them a seed template. A
-    brace-shaped heuristic would drop them out of the very tree this function
-    exists to deliver, silently and only in the offline posture.
+    **And it matches the tokens, never a bare ``{{``.** A file may legitimately
+    carry ``{{`` (a bundled template, a JSX style), and a brace-shaped heuristic
+    would drop it out of the very tree this function exists to deliver, silently
+    and only in the offline posture.
 
     Returns the skipped paths, seed-relative and sorted, so the row's log names
     what it declined to place rather than leaving a gap to be inferred.
     """
+    link_image_trees(host, home)
     seed = RIG_DIR / "home_seed" / host
     if not seed.is_dir():
         log(f"host home {home}: nothing to seed — no {seed}")
@@ -861,7 +887,7 @@ def stage_host(host: str, home: Path, route: str = "file") -> int:
 
     **And it is not the same operation on both ROUTES either**, which is why the
     row's `route` reaches this far. A package row's staging is not a command at
-    all: it is the `plugin[]` declaration the caller has already written into the
+    all: it is the `plugins` declaration the caller has already written into the
     host's own config, resolved against the payload the image pre-extracted. So
     on that route this function installs nothing — see the guard below.
     """
@@ -869,11 +895,10 @@ def stage_host(host: str, home: Path, route: str = "file") -> int:
         # NOTHING TO STAGE, and staging anyway is the bug rather than a
         # belt-and-braces extra. `install-host <host> --global` writes the FILE
         # shim, so a package row carrying one has the two command sources 4b.11
-        # forbids: on opencode the plugin's `config` hook then overwrites the
-        # file entry wholesale and silently, and the row would grade a command it
-        # did not install while crediting the file route's evidence to the
-        # package route's — the precise false promotion `Row.route` exists to
-        # stop.
+        # forbids: on opencode the command FILE then hides the plugin's command,
+        # silently, and the row would grade a command it did not install while
+        # crediting the file route's evidence to the package route's — the
+        # precise false promotion `Row.route` exists to stop.
         log(f"route=package: no shim staged for {host} — the host's own config "
             f"declares the plugin and the host's installer resolves the payload")
         return 0
@@ -914,10 +939,8 @@ def discovery_step(host: str, home: Path) -> dict:
     enumerating the command by name. Phase 1 measured which hosts can be asked
     that without a model:
 
-    * ``opencode`` — yes. ``opencode debug config`` emits resolved configuration
-      as JSON, and an installed command appears under its ``command`` key.
-      (``opencode debug skill`` is the trap: it lists *skills*, our shim installs
-      as a *command*, and it returns exit 0 listing only a built-in.)
+    * ``opencode`` — yes. A private ``opencode serve`` lists its commands
+      (``GET /api/command``), an installed file shim among them by name.
     * ``codex``, ``claude-code`` — no such surface exists. Both were probed,
       including each one's ``doctor``. Discovery there needs a prompted turn,
       which needs a credential, so the free tier reports them
@@ -928,7 +951,7 @@ def discovery_step(host: str, home: Path) -> dict:
     step = matrix.get("list_step") or {}
     form = step.get("form")
 
-    if form != "debug-config":
+    if form != "command-list":
         return {"host": host, "discovery": "unavailable-without-credential",
                 "reason": step.get("note", "no credential-free listing surface"),
                 "listed": None}
@@ -943,17 +966,16 @@ def discovery_step(host: str, home: Path) -> dict:
     # wrapper it reported zero commands — a false "the shim landed somewhere this
     # host no longer scans", which is the one verdict this tier must never
     # fabricate. The host itself is launched by absolute path for the same reason.
-    completed = subprocess.run(
-        [str(REAL_DIR / "opencode"), "debug", "config"],
-        env=env, cwd=str(WORKSPACE),
-        capture_output=True, text=True, timeout=120)
     try:
-        config = json.loads(completed.stdout)
-    except ValueError:
-        return {"host": host, "discovery": "failed", "listed": None,
-                "reason": f"`opencode debug config` emitted no JSON "
-                          f"(exit {completed.returncode})"}
-    commands = list((config.get("command") or {}))
+        with opencode_session.PrivateServer(
+                REAL_DIR / "opencode", env=env, cwd=WORKSPACE, log_dir=OUT,
+                label="discovery-serve") as server:
+            # Command files load after the server starts to listen, so an empty
+            # list at once is not yet an answer; this waits for ours, bounded.
+            commands = sorted(str(c.get("name")) for c in
+                              opencode_session.commands(server, "multi-llm", timeout=20))
+    except opencode_session.SessionError as exc:
+        return {"host": host, "discovery": "failed", "listed": None, "reason": str(exc)}
     listed = "multi-llm" in commands
     return {
         "host": host,
@@ -1239,9 +1261,9 @@ def _declare_opencode_config_provider(base_url: str) -> None:
     reads it (`utils/providers/opencode.py`'s `_hermetic_config_content`).
 
     No credential here, matching `providers.yaml`'s own documentation of the
-    key ("credentials excluded ... they stay in auth.json"): the container's
-    stub takes none at all, so there is nothing to carry and nothing for
-    `wrapper.py`'s `carried_config_violation` to have to catch later.
+    key (credentials stay in opencode's own store): the container's stub takes
+    none at all, so there is nothing to carry and nothing for `wrapper.py`'s
+    `carried_config_violation` to have to catch later.
     """
     path = WORKSPACE / ".multi-llm" / "providers.yaml"
     text = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -1253,13 +1275,22 @@ def _declare_opencode_config_provider(base_url: str) -> None:
         + "  opencode:\n"
         + "    config_providers:\n"
         + "      stub:\n"
-        + '        npm: "@ai-sdk/openai-compatible"\n'
+        + '        package: "@opencode/ai/providers/openai-compatible"\n'
         + '        name: "Stub"\n'
-        + "        options:\n"
+        + "        settings:\n"
         + f"          baseURL: {json.dumps(base_url)}\n"
         + "        models:\n"
         + '          stub-model: {"name": "Stub Model"}\n',
         encoding="utf-8")
+
+
+#: What a host row's agent may do without being asked. Ordered rules, the last
+#: match wins. No client answers a prompt here, so an `ask` would be a refusal.
+OPENCODE_TOOL_PERMISSIONS = [
+    {"action": "shell", "resource": "*", "effect": "allow"},
+    {"action": "edit", "resource": "*", "effect": "allow"},
+    {"action": "webfetch", "resource": "*", "effect": "deny"},
+]
 
 
 def wire_stub_host(host: str, home: Path, base_url: str,
@@ -1269,8 +1300,8 @@ def wire_stub_host(host: str, home: Path, base_url: str,
     The credentialed twin of this is `wire_credentials`, and the differences are
     the point: there is no key here, the base URL is loopback, and the row runs
     under `--network none`, so the host has no endpoint to reach except ours.
-    Everything else — the trust entry, the permission gates, opencode's baked
-    cold-start tree — is the same wiring for the same reasons, and is shared with
+    Everything else — the trust entry, the permission gates, opencode's linked
+    helper executables — is the same wiring for the same reasons, and is shared with
     that function rather than re-derived.
     """
     home.mkdir(parents=True, exist_ok=True)
@@ -1317,22 +1348,22 @@ def wire_stub_host(host: str, home: Path, base_url: str,
         overlay.update((seeded or {}).get("overlay") or {})
 
     elif host == "opencode":
-        # The image's baked cold-start tree, for the same reason the credentialed
-        # row copies it: without it the first launch npm-installs ~63 MB, which
-        # `--network none` makes impossible rather than slow.
+        link_image_trees(host, home)
         if seed.is_dir():
             shutil.copytree(seed, home, dirs_exist_ok=True)
         config_dir = home / ".config" / "opencode"
         config_dir.mkdir(parents=True, exist_ok=True)
         (config_dir / "opencode.json").write_text(json.dumps({
             "$schema": "https://opencode.ai/config.json",
-            "provider": {"stub": {
-                "npm": "@ai-sdk/openai-compatible",
+            "providers": {"stub": {
                 "name": "Stub",
-                "options": {"baseURL": base_url, "apiKey": STUB_PLACEHOLDER_KEY},
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": base_url, "apiKey": STUB_PLACEHOLDER_KEY},
                 "models": {"stub-model": {"name": "Stub Model"}},
             }},
-            "permission": {"bash": "allow", "edit": "allow", "webfetch": "deny"},
+            # The TUI takes no `--model`; this is the only place its model comes from.
+            "model": "stub/stub-model",
+            "permissions": OPENCODE_TOOL_PERMISSIONS,
         }, indent=2), encoding="utf-8")
         # The block above is what opencode's OWN interactive session reads for
         # its top-level chat model — it is NOT what the plugin's own hermetic
@@ -1598,6 +1629,17 @@ def drive_documented_invocation(host: str, entry: dict, home: Path,
     log(f"documented-invocation: {host} -> resolved={resolved} "
         f"({stop_reason}; facts {sorted(facts)})")
     return record
+
+
+def _redirect_row(cli: str) -> dict:
+    """The CLI's `redirect.yaml` row, or `{}` where the file is not installed."""
+    path = RIG_DIR / "redirect.yaml"
+    if not path.is_file():
+        return {}
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return next((row for row in data.get("clis") or [] if row.get("cli") == cli), {})
 
 
 def _host_matrix() -> dict:
@@ -1878,18 +1920,17 @@ def wire_credentials(host: str, home: Path, key: str, slug: str,
             wrap_profile_with_read_probe(home)
 
     elif host == "opencode":
-        # The baked cold-start tree (node_modules + the models.dev catalog) comes
-        # from the image's own warm-up, folded into home_seed/opencode. Without it
-        # the first `opencode run` npm-installs ~63 MB and fetches ~3.6 MB of
-        # catalog before it answers anything.
+        link_image_trees(host, home)
         if seed.is_dir():
             shutil.copytree(seed, home, dirs_exist_ok=True)
         # ...but NOT its stub provider block: that file carries the provider
         # lane's `{{base_url}}` template and would shadow the host wiring.
         _write_opencode_config(home, slug, route)
-        # The stored credential — the form `providers.yaml:116` documents
-        # (`opencode auth login --provider openrouter --method api`), written
-        # straight into the tmpfs $HOME and never into the repo.
+        # The stored credential. OpenCode 2 keeps credentials in its database and
+        # imports this file into it when it creates that database (measured on
+        # 2.6.7: a file added beside an existing one is not read), so it has to
+        # be there before the first start. Written straight into the tmpfs $HOME
+        # and never into the repo.
         auth = home / ".local" / "share" / "opencode" / "auth.json"
         auth.parent.mkdir(parents=True, exist_ok=True)
         auth.write_text(
@@ -2005,7 +2046,7 @@ def _opencode_package_spec() -> str | None:
     # built since §10b landed. The registry spec below stays as the fallback for
     # a rig driving an image that predates that layer (or a future published
     # package), so this function still answers the question its name asks -- what
-    # do we put in `plugin[]`? -- rather than two different questions by build.
+    # do we put in `plugins`? -- rather than two different questions by build.
     if (OPENCODE_PLUGIN_DIR / "package.json").is_file():
         return str(OPENCODE_PLUGIN_DIR)
     if str(SKILL_DIR) not in sys.path:
@@ -2031,10 +2072,10 @@ def _write_opencode_config(home: Path, slug: str,
 
     **The plugin write is gated on the row, and the gating is the load-bearing
     part.** This function serves *every* opencode row, so an unconditional
-    ``plugin[]`` would reach the file-shim rows this work measures against:
+    ``plugins`` would reach the file-shim rows this work measures against:
     changing their provenance, invalidating the improvisation reading taken
     beside them, and handing those rows **two command sources at once** (the
-    shim's file and the plugin's injected command). So the switch is the row's
+    shim's file and the plugin's command, and the file wins). So the switch is the row's
     own ``route`` field, and a guard pins that every other row's rendered config
     stays byte-identical to what it was.
 
@@ -2051,15 +2092,13 @@ def _write_opencode_config(home: Path, slug: str,
     """
     config_dir = home / ".config" / "opencode"
     config_dir.mkdir(parents=True, exist_ok=True)
-    external: dict[str, str] = {
-        f"{SKILL_DIR}/**": "allow",
-        f"{SKILL_DIR}/*": "allow",
-    }
+    # The last matching rule wins, so the grants FOLLOW the deny.
+    external = [f"{SKILL_DIR}/*"]
     document: dict = {
         "$schema": "https://opencode.ai/config.json",
         # The model is declared under the built-in `openrouter` provider so a
-        # slug the models.dev catalog does not name still resolves.
-        "provider": {"openrouter": {"models": {slug: {"name": slug}}}},
+        # slug the bundled catalog does not name still resolves.
+        "providers": {"openrouter": {"models": {slug: {"name": slug}}}},
     }
 
     if route == "package":
@@ -2069,47 +2108,33 @@ def _write_opencode_config(home: Path, slug: str,
                 "entrypoint: the plugin row needs opencode's package: block in "
                 "hosts/capabilities.yaml, and it is absent or not an npm route."
             )
-        document["plugin"] = [spec]
+        document["plugins"] = [spec]
         # The package payload is read from WHEREVER THE SPEC POINTS, never from
         # /opt/mllm/skill, and `external_directory` has to match the path opencode
-        # actually reads — not the path the bytes came from. Without these entries
-        # the payload matches only `"*": "deny"` and every read is auto-rejected,
-        # producing the documented signature (`! permission requested:
-        # external_directory … auto-rejecting`) and then a run that ends at exit 0
-        # with no dispatch. A row that "passes" because the gate silently
-        # swallowed the read is the worst outcome available, which is why
-        # restaging the payload does not fix this on its own.
+        # actually reads — not the path the bytes came from. Without these
+        # entries every read of the payload is denied, and a row that "passes"
+        # because the gate silently swallowed the read is the worst outcome
+        # available.
         #
         # BOTH roots are granted, because the spec decides which one is live: a
         # local directory spec (this image, §10b) is read in place, while a
         # registry spec is extracted under $HOME/.cache/opencode first. Granting
-        # the one that is not in use costs nothing — it names a path no read will
-        # reach — and granting only the wrong one is the silent-rejection failure
-        # above.
+        # the one that is not in use costs nothing.
         if spec.startswith("/"):
-            external[f"{spec}/**"] = "allow"
-            external[f"{spec}/*"] = "allow"
-        cache = home / ".cache" / "opencode"
-        external[f"{cache}/**"] = "allow"
-        external[f"{cache}/*"] = "allow"
+            external.append(f"{spec}/*")
+        external.append(f"{home / '.cache' / 'opencode'}/*")
 
-    document["permission"] = {
-            "bash": "allow", "edit": "allow", "webfetch": "deny",
-            # THE SKILL DIR IS AN "EXTERNAL DIRECTORY" TO THIS HOST, and that is
-            # a separate gate from `bash`. MEASURED 2026-08-14: the review-plan
-            # row ran `uv run --project /opt/mllm/skill …` happily (bash: allow)
-            # and was then auto-rejected the moment it tried to READ a file under
-            # the same tree —
-            #   ! permission requested: external_directory
-            #     (/opt/mllm/skill/references/*); auto-rejecting
-            # — and the run simply ended there, exit 0, no dispatch. The
-            # instruction core legitimately tells an agent to read
-            # `references/resume-detection.md`, so any mode that resumes hits
-            # this; `ask` does not, which is why the cheapest row missed it.
-            # `"*": "deny"` stays last and stays: the allow entries are
-            # additive, never a widening of the default.
-            "external_directory": {**external, "*": "deny"},
-    }
+    # THE SKILL DIR IS AN "EXTERNAL DIRECTORY" TO THIS HOST, and that is a
+    # separate gate from `shell`: `uv run --project /opt/mllm/skill …` runs, and a
+    # `read` of a file under the same tree is checked against
+    # `external_directory`. The instruction core legitimately tells an agent to
+    # read `references/…`, so the deny carries its exceptions.
+    document["permissions"] = [
+        *OPENCODE_TOOL_PERMISSIONS,
+        {"action": "external_directory", "resource": "*", "effect": "deny"},
+        *({"action": "external_directory", "resource": path, "effect": "allow"}
+          for path in external),
+    ]
     (config_dir / "opencode.json").write_text(
         json.dumps(document, indent=2), encoding="utf-8"
     )
@@ -4876,6 +4901,7 @@ def wire_fallback_credentials(host: str, home: Path, slug: str,
             wrap_profile_with_read_probe(home)
 
     elif host == "opencode":
+        link_image_trees(host, home)
         if seed.is_dir():
             shutil.copytree(seed, home, dirs_exist_ok=True)
         _write_opencode_config(home, slug, route)
@@ -5088,6 +5114,17 @@ def build_host_argv(entry: dict, row: dict, creds: str = "openrouter") -> list[s
     if not out:
         raise SystemExit("entrypoint: the matrix carries no invoke_argv for this host")
     return out
+
+
+def host_program(argv: list[str]) -> list[str]:
+    """`argv` with its program resolved: a CLI to the genuine binary, by absolute
+    path; a rig script (`opencode_session.py`, the one client that can run a
+    slash command headless) to the rig's own copy under this interpreter."""
+    program = argv[0]
+    path = (RIG_DIR if program.endswith(".py") else REAL_DIR) / program
+    if not path.exists():
+        raise SystemExit(f"entrypoint: no real host binary at {path}")
+    return [*([sys.executable] if program.endswith(".py") else []), str(path), *argv[1:]]
 
 
 def render_prompt(entry: dict, row: dict) -> str:
@@ -5552,10 +5589,7 @@ def run_host(host: str, entry: dict, row: dict, home: Path, overlay: dict,
     serves.
     """
     argv = build_host_argv(entry, row, creds)
-    binary = argv[0]
-    argv[0] = str(REAL_DIR / binary)
-    if not Path(argv[0]).exists():
-        raise SystemExit(f"entrypoint: no real host binary at {argv[0]}")
+    rendered, argv = argv, host_program(argv)
 
     env = dict(os.environ)
     env["HOME"] = str(home)
@@ -5574,7 +5608,7 @@ def run_host(host: str, entry: dict, row: dict, home: Path, overlay: dict,
     wall = int(row.get("wall_clock_s") or bound.get("wall_clock_s") or
                (bound.get("value") if bound.get("kind") == "wall-clock" else 0) or 900)
 
-    log(f"host launch: {' '.join(shlex.quote(a) for a in [binary, *argv[1:]])}")
+    log(f"host launch: {' '.join(shlex.quote(a) for a in rendered)}")
     log(f"host wall-clock bound: {wall}s")
 
     # Redaction at WRITE time, on a stream nobody audited: the host's own
@@ -5631,7 +5665,7 @@ def run_host(host: str, entry: dict, row: dict, home: Path, overlay: dict,
     record = {
         "host": host,
         "row": row.get("id"),
-        "argv": [binary, *argv[1:]],
+        "argv": rendered,
         "cwd": str(WORKSPACE),
         "credential_mode": creds,
         "exit": code,
@@ -5719,13 +5753,13 @@ def _typed_prompt(host: str, entry: dict, command: str) -> tuple[str, str]:
 
     * codex and claude-code take a prompt, so the command IS the prompt — the
       exact line a user pastes into the composer.
-    * opencode's headless form is `opencode run --command multi-llm -- <args>`
-      (capabilities.yaml's verified `headless_invocation`): a bare
-      `opencode run -- "/multi-llm …"` sends the line as literal text and never
-      expands the command (measured on the documented-invocation row). So the
-      command's own `/multi-llm ` prefix is what `--command multi-llm` names,
-      and the rest is the argument string, byte for byte. A printed command
-      without that prefix cannot be typed on this surface, and says so.
+    * opencode's headless form runs the command through its API
+      (`opencode_session.py --command multi-llm -- <args>`): `opencode run
+      "/multi-llm …"` sends the line as literal text and never expands the
+      command. So the command's own `/multi-llm ` prefix is what `--command
+      multi-llm` names, and the rest is the argument string, byte for byte. A
+      printed command without that prefix cannot be typed on this surface, and
+      says so.
     """
     if host == "opencode":
         prefix = "/multi-llm "
@@ -5733,7 +5767,7 @@ def _typed_prompt(host: str, entry: dict, command: str) -> tuple[str, str]:
             raise ValueError(
                 f"the printed command {command!r} does not start with "
                 f"{prefix!r}, the command name `--command multi-llm` types")
-        return command[len(prefix):], "headless: opencode run --command multi-llm -- <args>"
+        return command[len(prefix):], "headless: opencode_session.py --command multi-llm -- <args>"
     return command, "headless: the command as the whole prompt"
 
 
@@ -5791,8 +5825,7 @@ def run_typed_followup(host: str, entry: dict, row: dict, home: Path,
     typed_row = dict(row, args=typed, wall_clock_s=wall,
                      prompt_template=(None if host == "opencode" else "{args}"))
     argv = build_host_argv(entry, typed_row, creds)
-    binary = argv[0]
-    argv[0] = str(REAL_DIR / binary)
+    rendered, argv = argv, host_program(argv)
 
     receipts.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
@@ -5877,7 +5910,7 @@ def run_typed_followup(host: str, entry: dict, row: dict, home: Path,
         "printed_command": command,
         "typed": typed,
         "surface": surface,
-        "argv": [binary, *argv[1:]],
+        "argv": rendered,
         "exit": proc.returncode,
         "timed_out": timed_out,
         "stop_reason": stop_reason,
@@ -6321,7 +6354,7 @@ def main(argv=None) -> int:
                              "the two routes must not credit each other's "
                              "evidence, so it is what keys capability promotion, "
                              "and it also decides whether the rendered host "
-                             "config carries a `plugin[]` entry at all.")
+                             "config carries a `plugins` entry at all.")
     parser.add_argument("--documented-invocation", action="store_true",
                         help="host lane, --creds none: install the shim, start a "
                              "FRESH session with the host's own model pointed at "
@@ -6407,7 +6440,7 @@ def main(argv=None) -> int:
         if args.route != "file":
             # The probe is FILE-route by construction, and refusing is the only
             # honest disposition. `wire_stub_host` rewrites the host's own config
-            # to point at the loopback stub, taking any `plugin[]` declaration
+            # to point at the loopback stub, taking any `plugins` declaration
             # with it, so a package row here would either type the published
             # string at a host with no command at all — a fabricated "the
             # documented spelling does not reach the dispatcher" — or, if the
@@ -6446,7 +6479,7 @@ def main(argv=None) -> int:
 
     with Stub(args.stub_port, OUT / "stub.jsonl",
               Path(args.scenario) if args.scenario else None,
-              facts=facts_path):
+              facts=facts_path, hold=OUT / "stub-hold"):
         # NOTE: the seed templates are deliberately left UNSUBSTITUTED here.
         # `{{base_url}}` and `{{stub_session_key}}` are filled by the wrapper, per
         # `exec`, because the exec id that keys the stub's turn counter is minted
@@ -6629,8 +6662,8 @@ def main(argv=None) -> int:
                         # `_write_opencode_config` only through `wire_credentials`
                         # / `wire_fallback_credentials`, and neither of them runs
                         # here — so the offline, model-free container row of
-                        # 4b.12, which is exactly this tier, got no `plugin[]`
-                        # entry and no cache `allow` entries. That is H1's silent
+                        # 4b.12, which is exactly this tier, got no `plugins`
+                        # entry and no cache grant. That is H1's silent
                         # drop reproduced by the very row that exists to catch it:
                         # the image pre-extracts the package, the host never loads
                         # it, and the run ends at exit 0 with nothing in the logs.
@@ -6781,8 +6814,8 @@ def main(argv=None) -> int:
                         and args.host == "opencode" and args.probe):
                     # Row 8's package-gate scenarios. The wiring step above
                     # wrote the package declaration; the leg points the host's
-                    # model at its own scripted stub and drives a real
-                    # `opencode run` through the installed plugin. 0 unless the
+                    # model at its own scripted stub and drives a real opencode
+                    # session through the installed plugin. 0 unless the
                     # leg could not be driven at all — the verdict is
                     # test_container_opencode_package_gate.py's.
                     return opencode_package_gate.run(
@@ -6791,7 +6824,8 @@ def main(argv=None) -> int:
                             real_dir=REAL_DIR, plugin_dir=OPENCODE_PLUGIN_DIR,
                             plan=plan, stub_cls=Stub, log=log,
                             census=_workspace_census,
-                            plan_output_dir=plan_output_dir))
+                            plan_output_dir=plan_output_dir,
+                            hold_file=OUT / "stub-hold"))
 
                 if (args.creds == "none" and args.route == "package"
                         and args.host == "codex"):

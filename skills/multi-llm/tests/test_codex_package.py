@@ -354,6 +354,8 @@ DYNAMIC_READ_SITES = {
         "the uv override's name, read from dist/cli-surface.json",
     "packaging/codex/mcp_server.py::Server.export_session_model":
         "the session-model variable's name, read from dist/cli-surface.json",
+    "skills/multi-llm/utils/host_routes/npm.py::project_disabled":
+        "the host's own project-config switches, built from its id",
     "skills/multi-llm/utils/host_routes/npm.py::_config_files":
         "the host's `<HOST>_CONFIG` and `<HOST>_CONFIG_DIR`, built from its id",
     "skills/multi-llm/utils/providers/child_env.py::_skill_environment_on_path":
@@ -361,8 +363,6 @@ DYNAMIC_READ_SITES = {
     "skills/multi-llm/utils/providers/child_env.py::build_child_env":
         "a runner's removals, the skill's own environment names and the PATH "
         "spellings, computed per dispatch",
-    "skills/multi-llm/utils/providers/opencode.py::_api_key_resolves.<lambda>":
-        "a `{env:NAME}` reference in the user's opencode config",
     "skills/multi-llm/utils/providers/opencode.py::OpenCodeProvider.describe_unlisted_model":
         "the provider's own removal list (get_remove_env)",
 }
@@ -952,7 +952,6 @@ _ALLOWED_ABSOLUTE = {
     f"{PAYLOAD}/utils/providers/child_env.py": {"/dev/tty"},
     f"{PAYLOAD}/utils/providers/failure_classifier.py": {"/usr/bin/bwrap"},
     # (5) the container image's paths, in provider docstrings.
-    f"{PAYLOAD}/hosts/capabilities.yaml": {"/opt/mllm/opencode-plugin"},
     f"{PAYLOAD}/utils/providers/aider.py": {"/opt/mllm/real/aider", "C:\\Users"},
     f"{PAYLOAD}/utils/providers/claude_code.py": {"/opt/mllm/real/claude"},
     f"{PAYLOAD}/utils/providers/cline.py": {"/opt/mllm/real/cline"},
@@ -969,9 +968,9 @@ _ALLOWED_ABSOLUTE = {
     f"{PAYLOAD}/utils/providers/gemini.py": {"/tmp/mllm-inv", "/tmp/mllm-inv/gemini-"},
     f"{PAYLOAD}/utils/providers/kilocode.py": {"/tmp/mllm-inv"},
     f"{PAYLOAD}/utils/provider_registry.py": {"/home/me/repo/.git"},
-    # (7) opencode's managed config directory per platform, the last local
-    # layer the T8.3 key read walks (`opencode._managed_config_dir`).
-    f"{PAYLOAD}/utils/providers/opencode.py": {"/etc/opencode", "/Library/Application"},
+    # (7) opencode's managed config directory, named in a comment as the one layer
+    # that outranks the hermetic content.
+    f"{PAYLOAD}/utils/providers/opencode.py": {"/etc/opencode"},
 }
 
 

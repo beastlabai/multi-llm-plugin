@@ -10,12 +10,12 @@
     "packaging/opencode/build.py": 1,
     "packaging/opencode/probe.py": 2,
     "packaging/opencode/release_gate.py": 3,
-    "packaging/opencode/src/index.mjs": 28,
+    "packaging/opencode/src/index.mjs": 22,
     "skills/multi-llm/apply_code_fixes_orchestrator.py": 16,
     "skills/multi-llm/apply_commit_fixes_orchestrator.py": 2,
     "skills/multi-llm/apply_task_suggestions_orchestrator.py": 1,
     "skills/multi-llm/generate_tasks_orchestrator.py": 6,
-    "skills/multi-llm/hosts/capabilities.yaml": 11,
+    "skills/multi-llm/hosts/capabilities.yaml": 7,
     "skills/multi-llm/improve_commits_orchestrator.py": 2,
     "skills/multi-llm/init_config.py": 4,
     "skills/multi-llm/instructions/improve-commits.md": 1,
@@ -24,7 +24,7 @@
     "skills/multi-llm/review_tasks_orchestrator.py": 2,
     "skills/multi-llm/utils/apply_report.py": 22,
     "skills/multi-llm/utils/apply_selection_helpers.py": 2,
-    "skills/multi-llm/utils/attempt_classifier.py": 10,
+    "skills/multi-llm/utils/attempt_classifier.py": 9,
     "skills/multi-llm/utils/batch_ledger.py": 7,
     "skills/multi-llm/utils/batch_prompt.py": 20,
     "skills/multi-llm/utils/batch_prompt_builder.py": 8,
@@ -126,6 +126,6 @@
     "skills/multi-llm/utils/write_resume.py": 12,
     "skills/multi-llm/utils/write_sweep.py": 8,
     "skills/multi-llm/utils/write_verdict.py": 1,
-    "skills/multi-llm/utils/write_verify.py": 10
+    "skills/multi-llm/utils/write_verify.py": 9
   }
 }

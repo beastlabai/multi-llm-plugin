@@ -174,8 +174,8 @@ class FakeHost:
                                   PACKAGE_DIR / "registry_stub.py").integrity_of(served.read_bytes())
 
     def steps(self) -> "rc.Steps":
-        return rc.Steps(run=self.run, debug_paths=self.debug_paths, debug_config=self.debug_config,
-                        tool_call=self.tool_call, clock=lambda: 0.0, sleep=lambda _s: None)
+        return rc.Steps(run=self.run, debug_paths=self.debug_paths, plugin_state=self.plugin_state,
+                        command=self.command, tool_call=self.tool_call, clock=lambda: 0.0, sleep=lambda _s: None)
 
     def run(self, argv, *, cwd, env, budget_s, stdout, stderr):
         argv = [str(a) for a in argv]
@@ -208,10 +208,11 @@ class FakeHost:
         return {"bounded": {}, "paths": self._paths(env)}
 
     def location(self, env, spec=SPEC):
-        return Path(self._paths(env)["cache"]) / "packages" / spec / "node_modules" / NAME
+        return Path(self._paths(env)["cache"]) / "npm" / spec / "1797949423106" / "node_modules" / NAME
 
-    def debug_config(self, binary, env, cwd, diag, label):
-        spec = json.loads((Path(cwd) / "opencode.json").read_text())["plugin"][0]
+    def plugin_state(self, binary, env, cwd, spec, diag, label):
+        """OpenCode's start: install what the project's config names, load it."""
+        assert json.loads((Path(cwd) / "opencode.json").read_text())["plugins"] == [spec]
         location = self.location(env, spec)
         if not location.exists():
             root = location.parent.parent
@@ -228,9 +229,18 @@ class FakeHost:
             (root / "node_modules" / ".package-lock.json").write_text("{}")
             if self.tamper:
                 self.tamper(location)
-        config = {"command": {"multi-llm": {"template": probe.expected_template(location, "{SKILL_DIR}")}},
-                  "plugin": [spec], "plugin_origins": [{"spec": spec}]}
-        return probe.DebugConfig(bounded=None, config=config, error=None)
+        return probe.PluginState(spec, plugins=(
+            {"id": "multi-llm", "source": "package", "target": spec, "version": VERSION,
+             "status": "active"},), config={"documents": [], "plugin_specs": [spec], "command_names": []})
+
+    def command(self, binary, env, project, spec, location, diag, label):
+        assert Path(location) == self.location(env, spec)
+        state = self.plugin_state(binary, env, project, spec, diag, label)
+        return {"listed": True, "registered": True, "matches_payload": True,
+                "arguments_verbatim": True, "instructions_match": True, "token_left": False,
+                "placeholder_left": False, "skill_paths": [], "skill_paths_inside": True,
+                "plugin_specs": [spec], "plugin_state": list(state.plugins),
+                "plugin_is_payload": False, "shadowed_by_config": False, "error": None}
 
     def tool_call(self, binary, env, project, spec, tool, arguments, mode, call_id, diag, label):
         if not self.calls_allowed:
@@ -682,12 +692,47 @@ class TestAMismatchFailsBeforeTheFirstToolCall:
                 return {"bounded": {}, "paths": {"cache": str(elsewhere / "opencode")}}
 
             def location(self, env, spec=SPEC):
-                return elsewhere / "opencode" / "packages" / spec / "node_modules" / NAME
+                return elsewhere / "opencode" / "npm" / spec / "1" / "node_modules" / NAME
 
         host = Elsewhere(tarball, calls_allowed=False)
         result = self._run(tmp_path, candidate, host)
         assert any("outside the probe's root" in p for p in
                    result["criteria"][rc.TREE]["evidence"]["problems"])
+        assert host.tool_calls == []
+
+    @pytest.mark.parametrize("change, said", [
+        ({"matches_payload": False, "instructions_match": False}, "not the payload's own"),
+        ({"registered": False}, "registered no /multi-llm"),
+        ({"plugin_specs": [SPEC, "@acme/other"]}, "not exactly"),
+        ({"token_left": True}, "unresolved skill-dir token"),
+    ])
+    @pytest.mark.parametrize("label, criterion", [("command", rc.COMMAND),
+                                                  ("command-restart", rc.RESTART)])
+    def test_the_command_must_be_the_installed_payloads(self, tmp_path, candidate_and_tarball,
+                                                        change, said, label, criterion):
+        candidate, tarball = candidate_and_tarball
+
+        class WrongCommand(FakeHost):
+            def command(self, *args):
+                return {**super().command(*args), **(change if args[-1] == label else {})}
+
+        result = self._run(tmp_path, candidate, WrongCommand(tarball))
+        assert result["criteria"][criterion]["pass"] is False
+        assert any(said in p for p in result["criteria"][criterion]["evidence"]["problems"])
+
+    def test_a_plugin_opencode_did_not_load_is_not_an_install(self, tmp_path, candidate_and_tarball):
+        """2.x installs a payload it cannot load (``engines`` is not enforced),
+        so the files being there is not enough."""
+        candidate, tarball = candidate_and_tarball
+
+        class Refused(FakeHost):
+            def plugin_state(self, *args):
+                super().plugin_state(*args)
+                return probe.PluginState(SPEC, error=f"opencode did not load {SPEC}")
+
+        host = Refused(tarball, calls_allowed=False)
+        result = self._run(tmp_path, candidate, host)
+        assert any("did not load" in p for p in result["criteria"][rc.TREE]["evidence"]["problems"])
         assert host.tool_calls == []
 
     @pytest.mark.parametrize("script", [None, "different.py", "/elsewhere/multi_llm.py"])
@@ -966,10 +1011,10 @@ class TestTheContainersPinnedInstall:
         candidate, _ = candidate_and_tarball
         facts = tmp_path / "facts.json"
         facts.write_text(json.dumps(rc._facts(_context(tmp_path, candidate, environment="container"))))
-        chosen = f"{rc.PIN_PREFIX}/node_modules/opencode-linux-x64/bin/opencode"
+        chosen = f"{rc.PIN_PREFIX}/node_modules/@opencode/cli-linux-x64/bin/opencode"
         seen = []
         monkeypatch.setattr(rc, "verify_pin", lambda prefix, ctx: {
-            "binary": chosen, "platform_package": "node_modules/opencode-linux-x64",
+            "binary": chosen, "platform_package": "node_modules/@opencode/cli-linux-x64",
             "chosen_from": ["opencode-linux-x64"], "sha256": "0" * 64})
 
         def criteria(ctx, steps=None):
@@ -1048,7 +1093,7 @@ class TestTheUpgrade:
         evidence = upgrade["evidence"]
         assert evidence["before"]["version"] == "0.1.0"
         before = Path(evidence["before"]["location"]).as_posix()
-        assert before.endswith(f"packages/{self.PREVIOUS}/node_modules/{NAME}")
+        assert f"/npm/{self.PREVIOUS}/" in before and before.endswith(f"/node_modules/{NAME}")
         assert evidence["after"]["version"] == VERSION
         assert evidence["after"]["digest"] == candidate["digest"]
         assert Path(evidence["ran_from"]) == Path(evidence["after"]["location"]) / "skills" / "multi-llm"
@@ -1156,8 +1201,8 @@ class TestTheNetworkProof:
     def test_failed_network_attempts_are_recorded(self):
         log = "\n".join([
             'timestamp=1 level=INFO message=loading path=/x',
-            'timestamp=2 level=WARN message="background dependency install failed" '
-            'error="FetchError: request to http://127.0.0.1:1/@opencode-ai%2fplugin failed, '
+            'timestamp=2 level=WARN run=1f1fe74c message="failed to load plugin" '
+            'cause="FetchError: request to http://127.0.0.1:1/opencode-multi-llm failed, '
             'reason: connect ECONNREFUSED 127.0.0.1:1"',
             'timestamp=3 level=ERROR message="upgrade check failed" error=EAI_AGAIN',
             'timestamp=4 level=WARN message="slow tool"'])
@@ -1205,15 +1250,15 @@ class TestTheReaders:
         def package(where, version):
             where.mkdir(parents=True)
             (where / "package.json").write_text(json.dumps({"name": NAME, "version": version}))
-        package(tmp_path / f"packages/{SPEC}/node_modules/{NAME}", VERSION)
-        package(tmp_path / f"packages/{NAME}@0.1.0/node_modules/{NAME}", "0.1.0")
+        package(tmp_path / f"npm/{SPEC}/17/node_modules/{NAME}", VERSION)
+        package(tmp_path / f"npm/{NAME}@0.1.0/18/node_modules/{NAME}", "0.1.0")
         package(tmp_path / f"stray/{NAME}", VERSION)  # not in a node_modules
-        package(tmp_path / f"packages/{SPEC}/node_modules/{NAME}/skills/multi-llm/.venv/"
+        package(tmp_path / f"npm/{SPEC}/17/node_modules/{NAME}/skills/multi-llm/.venv/"
                            f"node_modules/{NAME}", VERSION)  # runtime state is never descended into
         assert rc.find_installed([tmp_path], NAME, VERSION) == [
-            tmp_path / f"packages/{SPEC}/node_modules/{NAME}"]
-        assert rc.install_root_of(tmp_path / f"packages/{SPEC}/node_modules/{NAME}") == \
-            tmp_path / f"packages/{SPEC}"
+            tmp_path / f"npm/{SPEC}/17/node_modules/{NAME}"]
+        assert rc.install_root_of(tmp_path / f"npm/{SPEC}/17/node_modules/{NAME}") == \
+            tmp_path / f"npm/{SPEC}/17"
 
     def test_the_skill_dir_token_is_the_builds(self):
         assert rc.SKILL_DIR_PLACEHOLDER == build.SKILL_DIR_PLACEHOLDER

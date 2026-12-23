@@ -193,7 +193,7 @@ _CAPTURED: Dict[str, Tuple[str, str]] = {
     "codex": ("codex:gpt-5", "codex/gpt5_sol_single_message.jsonl"),
     # opencode has no success row: its capture-rig reply is the prose
     # `FINAL ANSWER`, which is what gets swapped.
-    "opencode": ("opencode:openrouter/stub", f"opencode/capture/{_OPENCODE_PIN}/s41_cont_read.jsonl"),
+    "opencode": ("opencode:openrouter/stub", f"opencode/capture/{_OPENCODE_PIN}/rejected_turn.jsonl"),
     "copilot": ("copilot:gpt-5", "copilot/success.jsonl"),
     "muse": ("muse:stub-model", "muse/success.stdout.txt"),
     "dsh": ("dsh:deepseek/deepseek-v4.1-flash-1017", "dsh/success.stdout.txt"),

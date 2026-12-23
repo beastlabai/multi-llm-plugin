@@ -141,7 +141,8 @@ def _codex_items(stdout: str) -> list[dict]:
 
 
 def _opencode_events(stdout: str) -> list[dict]:
-    """`text` and `tool_use` events of an `opencode run --format json` stream."""
+    """`text` and `tool_use` events of an OpenCode session (`opencode_session.py`
+    prints the ones `opencode run --format json` does)."""
     return [event for event in _json_lines(stdout)
             if event.get("type") in ("text", "tool_use")
             and isinstance(event.get("part"), dict)]
@@ -248,7 +249,7 @@ def tool_calls(host: str, stdout: str) -> list[dict]:
             name = str(part.get("tool") or "")
             if name == TOOL_NAME:
                 kind, mode = "tool", arguments.get("mode")
-            elif name == "bash":
+            elif name == "shell":
                 kind, mode = "shell", _shell_mode(str(arguments.get("command") or ""))
             else:
                 kind, mode = "other", None

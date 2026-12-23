@@ -1,0 +1,1572 @@
+{
+  "opencode_version": "2.6.7",
+  "argv": [
+    "opencode",
+    "api",
+    "--standalone",
+    "GET",
+    "/api/config"
+  ],
+  "captured": "2026-12-22, config_layers_capture.py: host, scratch HOME, XDG and TMPDIR per case under a cleared env, a private server, stdin /dev/null, egress closed by a dead HTTP(S)_PROXY, no model call; every key a sk-canary-not-a-key-<n> canary; each layer reduced to its providers, permissions, policies and agents; scratch paths rewritten to /rig",
+  "cases": {
+    "custom_inline_key": {
+      "setup": "1.x custom `stub` (npm + baseURL) with an inline key",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "stub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-1"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "stub": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-1",
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "custom_keyless": {
+      "setup": "1.x custom `keyless`, no key",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "keyless": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "keyless": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "custom_native": {
+      "setup": "2.x custom `native` (package + settings.baseURL) with an inline key",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "providers": {
+            "native": {
+              "package": "aisdk:@ai-sdk/openai-compatible",
+              "settings": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-2"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "native": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "baseURL": "http://127.0.0.1:9/v1",
+                  "apiKey": "sk-canary-not-a-key-2"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "custom_envkey_unset": {
+      "setup": "custom `envkey`, key `{env:MY_TEST_KEY}`, variable unset",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "envkey": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "{env:MY_TEST_KEY}"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "envkey": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "apiKey": "",
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "custom_envkey_set": {
+      "setup": "custom `envkey`, key `{env:MY_TEST_KEY}`, variable set",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "envkey": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "{env:MY_TEST_KEY}"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {
+        "MY_TEST_KEY": "sk-canary-not-a-key-3"
+      },
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "envkey": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-3",
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "builtin_override_keyed": {
+      "setup": "built-in `openrouter`, 1.x spelling, with a key",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "apiKey": "sk-canary-not-a-key-4"
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-4"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "builtin_override_native": {
+      "setup": "built-in `openrouter`, 2.x spelling, with a key",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "providers": {
+            "openrouter": {
+              "settings": {
+                "apiKey": "sk-canary-not-a-key-5"
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-5"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "builtin_override_keyless": {
+      "setup": "built-in `openrouter`, options without a key",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "timeout": 30000
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "timeout": 30000
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "builtin_override_envkey_unset": {
+      "setup": "built-in `openrouter`, key `{env:MY_TEST_KEY}`, variable unset",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "apiKey": "{env:MY_TEST_KEY}"
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": ""
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "builtin_override_envkey_set": {
+      "setup": "built-in `openrouter`, key `{env:MY_TEST_KEY}`, variable set",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "apiKey": "{env:MY_TEST_KEY}"
+              }
+            }
+          }
+        }
+      },
+      "env": {
+        "MY_TEST_KEY": "sk-canary-not-a-key-6"
+      },
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-6"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "builtin_override_empty_key": {
+      "setup": "built-in `openrouter`, key an empty string",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "apiKey": ""
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": ""
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "builtin_override_filekey": {
+      "setup": "built-in `openrouter`, key `{file:openrouter.key}`, a file beside the config",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "apiKey": "{file:openrouter.key}"
+              }
+            }
+          }
+        },
+        "openrouter.key": "sk-canary-not-a-key-7\n"
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-7"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "builtin_override_filekey_missing": {
+      "setup": "built-in `openrouter`, key `{file:missing.key}`, no such file",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "apiKey": "{file:missing.key}"
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": ""
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "nothing_declared": {
+      "setup": "no config anywhere",
+      "env": {},
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "jsonc_commented": {
+      "setup": "global opencode.jsonc with comments and trailing commas declaring `stub`",
+      "global_files": {
+        "opencode.jsonc": "{\n  // a comment\n  \"provider\": {\"stub\": {\"npm\": \"@ai-sdk/openai-compatible\",\n    \"options\": {\"baseURL\": \"http://127.0.0.1:9/v1\", \"apiKey\": \"sk-canary-not-a-key-8\",},\n    \"models\": {\"m\": {},},},},\n}\n"
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.jsonc",
+          "info": {
+            "providers": {
+              "stub": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-8",
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "global_config_json": {
+      "setup": "global config.json declaring `stub`: 2.x does not read it",
+      "global_files": {
+        "config.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "stub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-9"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "project_layer": {
+      "setup": "project ./opencode.json only, declaring `stub`",
+      "project_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "stub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-10"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "path": "/rig/home/ws/opencode.json",
+          "info": {
+            "providers": {
+              "stub": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-10",
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "project_layer_disabled": {
+      "setup": "the same, with OPENCODE_DISABLE_PROJECT_CONFIG=1",
+      "project_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "stub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-11"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1"
+      },
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "opencode_config_file": {
+      "setup": "OPENCODE_CONFIG naming a file that declares `stub`",
+      "global_files": {
+        "explicit.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "stub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-12"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {
+        "OPENCODE_CONFIG": "/rig/home/.config/opencode/explicit.json"
+      },
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/explicit.json",
+          "info": {
+            "providers": {
+              "stub": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-12",
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "home_opencode_layer": {
+      "setup": "~/.opencode/opencode.json declaring `stub`: a project below HOME walks up to it",
+      "home_files": {
+        ".opencode/opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "stub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-17"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "path": "/rig/home/.opencode/opencode.json",
+          "info": {
+            "providers": {
+              "stub": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-17",
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.opencode"
+        }
+      ]
+    },
+    "layered_key": {
+      "setup": "a global key for `openrouter`, blanked by the project's own",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "apiKey": "sk-canary-not-a-key-13"
+              }
+            }
+          }
+        }
+      },
+      "project_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "openrouter": {
+              "options": {
+                "apiKey": ""
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": "sk-canary-not-a-key-13"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "path": "/rig/home/ws/opencode.json",
+          "info": {
+            "providers": {
+              "openrouter": {
+                "settings": {
+                  "apiKey": ""
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "rules_v1": {
+      "setup": "1.x rules at the top level and under two agents, not in alphabetical order",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "permission": {
+            "external_directory": {
+              "/zz/*": "allow",
+              "*": "ask",
+              "/shared/*": "allow",
+              "/shared/private/*": "deny"
+            },
+            "bash": "allow"
+          },
+          "agent": {
+            "plan": {
+              "permission": {
+                "external_directory": {
+                  "/aa/*": "ask"
+                }
+              }
+            },
+            "build": {
+              "permission": {
+                "external_directory": "deny"
+              }
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "permissions": [
+              {
+                "action": "external_directory",
+                "resource": "/zz/*",
+                "effect": "allow"
+              },
+              {
+                "action": "external_directory",
+                "resource": "*",
+                "effect": "ask"
+              },
+              {
+                "action": "external_directory",
+                "resource": "/shared/*",
+                "effect": "allow"
+              },
+              {
+                "action": "external_directory",
+                "resource": "/shared/private/*",
+                "effect": "deny"
+              },
+              {
+                "action": "shell",
+                "resource": "*",
+                "effect": "allow"
+              }
+            ],
+            "agents": {
+              "plan": {
+                "permissions": [
+                  {
+                    "action": "external_directory",
+                    "resource": "/aa/*",
+                    "effect": "ask"
+                  }
+                ]
+              },
+              "build": {
+                "permissions": [
+                  {
+                    "action": "external_directory",
+                    "resource": "*",
+                    "effect": "deny"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "rules_v2": {
+      "setup": "the 2.x spelling, with a wildcard action and two malformed rules",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "permissions": [
+            {
+              "action": "external_directory",
+              "resource": "/zz/*",
+              "effect": "allow"
+            },
+            {
+              "action": "*",
+              "resource": "*",
+              "effect": "deny"
+            },
+            {
+              "action": "external_directory",
+              "resource": "/shared/*",
+              "effect": "allow"
+            },
+            {
+              "action": "edit",
+              "resource": "*",
+              "effect": "allow"
+            },
+            {
+              "action": "external_directory"
+            },
+            "not a rule"
+          ],
+          "agents": {
+            "plan": {
+              "permissions": [
+                {
+                  "action": "external_*",
+                  "resource": "/aa/*",
+                  "effect": "ask"
+                }
+              ]
+            },
+            "general": {
+              "permissions": [
+                {
+                  "action": "external_directory",
+                  "resource": "/other/*",
+                  "effect": "allow"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "permissions": [
+              {
+                "action": "external_directory",
+                "resource": "/zz/*",
+                "effect": "allow"
+              },
+              {
+                "action": "*",
+                "resource": "*",
+                "effect": "deny"
+              },
+              {
+                "action": "external_directory",
+                "resource": "/shared/*",
+                "effect": "allow"
+              },
+              {
+                "action": "edit",
+                "resource": "*",
+                "effect": "allow"
+              }
+            ],
+            "agents": {
+              "plan": {
+                "permissions": [
+                  {
+                    "action": "external_*",
+                    "resource": "/aa/*",
+                    "effect": "ask"
+                  }
+                ]
+              },
+              "general": {
+                "permissions": [
+                  {
+                    "action": "external_directory",
+                    "resource": "/other/*",
+                    "effect": "allow"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "rules_two_layers": {
+      "setup": "a global deny, then the project's allow",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "permissions": [
+            {
+              "action": "external_directory",
+              "resource": "*",
+              "effect": "deny"
+            }
+          ]
+        }
+      },
+      "project_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "permissions": [
+            {
+              "action": "external_directory",
+              "resource": "/proj/*",
+              "effect": "allow"
+            }
+          ]
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "permissions": [
+              {
+                "action": "external_directory",
+                "resource": "*",
+                "effect": "deny"
+              }
+            ]
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "path": "/rig/home/ws/opencode.json",
+          "info": {
+            "permissions": [
+              {
+                "action": "external_directory",
+                "resource": "/proj/*",
+                "effect": "allow"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "rules_home": {
+      "setup": "directories under the home, in both spellings opencode expands",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "permissions": [
+            {
+              "action": "external_directory",
+              "resource": "~/one/*",
+              "effect": "allow"
+            },
+            {
+              "action": "external_directory",
+              "resource": "$HOME/two/*",
+              "effect": "allow"
+            }
+          ]
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "permissions": [
+              {
+                "action": "external_directory",
+                "resource": "~/one/*",
+                "effect": "allow"
+              },
+              {
+                "action": "external_directory",
+                "resource": "$HOME/two/*",
+                "effect": "allow"
+              }
+            ]
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        }
+      ]
+    },
+    "policies_both_spellings": {
+      "setup": "a global tool.use allow, a project one under the older `experimental.policies`, and policies that are not about tools",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "policies": [
+            {
+              "action": "tool.use",
+              "resource": "edit:*",
+              "effect": "allow"
+            },
+            {
+              "action": "provider.use",
+              "resource": "*",
+              "effect": "allow"
+            }
+          ]
+        }
+      },
+      "project_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "experimental": {
+            "policies": [
+              {
+                "action": "tool.use",
+                "resource": "external_dir*",
+                "effect": "allow"
+              }
+            ]
+          }
+        }
+      },
+      "env": {},
+      "layers": [
+        {
+          "type": "document",
+          "path": "/rig/home/.config/opencode/opencode.json",
+          "info": {
+            "policies": [
+              {
+                "action": "tool.use",
+                "resource": "edit:*",
+                "effect": "allow"
+              },
+              {
+                "action": "provider.use",
+                "resource": "*",
+                "effect": "allow"
+              }
+            ]
+          }
+        },
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "path": "/rig/home/ws/opencode.json",
+          "info": {
+            "policies": [
+              {
+                "action": "tool.use",
+                "resource": "external_dir*",
+                "effect": "allow"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "hermetic_config_content": {
+      "setup": "the hermetic env: the user's global, project and ~/.opencode layers are present and must vanish; what is left is OPENCODE_CONFIG_CONTENT (a config_providers block and the policies)",
+      "global_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "userstub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-14"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "project_files": {
+        "opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "projectstub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-15"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "env": {
+        "XDG_CONFIG_HOME": "/rig/hermetic-config",
+        "OPENCODE_TEST_HOME": "/rig/hermetic-config",
+        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+        "OPENCODE_CONFIG_CONTENT": "{\"$schema\": \"https://opencode.ai/config.json\", \"provider\": {\"stub\": {\"npm\": \"@ai-sdk/openai-compatible\", \"options\": {\"baseURL\": \"http://127.0.0.1:9/v1\"}, \"models\": {\"m\": {}}}}, \"policies\": [{\"action\": \"tool.use\", \"resource\": \"external_directory:*\", \"effect\": \"deny\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:/ours/*\", \"effect\": \"allow\"}, {\"action\": \"tool.use\", \"resource\": \"edit:*\", \"effect\": \"deny\"}]}"
+      },
+      "hermetic": true,
+      "home_files": {
+        ".opencode/opencode.json": {
+          "$schema": "https://opencode.ai/config.json",
+          "provider": {
+            "homestub": {
+              "npm": "@ai-sdk/openai-compatible",
+              "options": {
+                "baseURL": "http://127.0.0.1:9/v1",
+                "apiKey": "sk-canary-not-a-key-16"
+              },
+              "models": {
+                "m": {}
+              }
+            }
+          }
+        }
+      },
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/hermetic-config/opencode"
+        },
+        {
+          "type": "document",
+          "info": {
+            "providers": {
+              "stub": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "baseURL": "http://127.0.0.1:9/v1"
+                },
+                "models": {
+                  "m": {}
+                }
+              }
+            },
+            "policies": [
+              {
+                "action": "tool.use",
+                "resource": "external_directory:*",
+                "effect": "deny"
+              },
+              {
+                "action": "tool.use",
+                "resource": "external_directory:/ours/*",
+                "effect": "allow"
+              },
+              {
+                "action": "tool.use",
+                "resource": "edit:*",
+                "effect": "deny"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "merge_empty": {
+      "setup": "nothing inherited",
+      "env": {
+        "OPENCODE_CONFIG_CONTENT": "{\"$schema\": \"https://opencode.ai/config.json\", \"policies\": [{\"action\": \"tool.use\", \"resource\": \"external_directory:*\", \"effect\": \"deny\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:/ours/*\", \"effect\": \"allow\"}]}"
+      },
+      "inherited": null,
+      "merged": {
+        "$schema": "https://opencode.ai/config.json",
+        "policies": [
+          {
+            "action": "tool.use",
+            "resource": "external_directory:*",
+            "effect": "deny"
+          },
+          {
+            "action": "tool.use",
+            "resource": "external_directory:/ours/*",
+            "effect": "allow"
+          }
+        ]
+      },
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "info": {
+            "policies": [
+              {
+                "action": "tool.use",
+                "resource": "external_directory:*",
+                "effect": "deny"
+              },
+              {
+                "action": "tool.use",
+                "resource": "external_directory:/ours/*",
+                "effect": "allow"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "merge_v2": {
+      "setup": "a 2.x document as JSONC, with policies of its own",
+      "env": {
+        "OPENCODE_CONFIG_CONTENT": "{\"$schema\": \"https://opencode.ai/config.json\", \"permissions\": [{\"action\": \"external_directory\", \"resource\": \"*\", \"effect\": \"allow\"}], \"policies\": [{\"action\": \"tool.use\", \"resource\": \"*\", \"effect\": \"allow\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:*\", \"effect\": \"deny\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:/ours/*\", \"effect\": \"allow\"}], \"providers\": {\"native\": {\"package\": \"aisdk:@ai-sdk/openai-compatible\", \"settings\": {\"baseURL\": \"http://127.0.0.1:9/v1\", \"apiKey\": \"sk-canary-not-a-key-18\"}}}}"
+      },
+      "inherited": "{\n  // mine\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"permissions\": [{\"action\": \"external_directory\", \"resource\": \"*\", \"effect\": \"allow\"}],\n  \"policies\": [{\"action\": \"tool.use\", \"resource\": \"*\", \"effect\": \"allow\"},],\n  /* a key */ \"providers\": {\"native\": {\"package\": \"aisdk:@ai-sdk/openai-compatible\", \"settings\": {\"baseURL\": \"http://127.0.0.1:9/v1\", \"apiKey\": \"sk-canary-not-a-key-18\"}}},\n}\n",
+      "merged": {
+        "$schema": "https://opencode.ai/config.json",
+        "permissions": [
+          {
+            "action": "external_directory",
+            "resource": "*",
+            "effect": "allow"
+          }
+        ],
+        "policies": [
+          {
+            "action": "tool.use",
+            "resource": "*",
+            "effect": "allow"
+          },
+          {
+            "action": "tool.use",
+            "resource": "external_directory:*",
+            "effect": "deny"
+          },
+          {
+            "action": "tool.use",
+            "resource": "external_directory:/ours/*",
+            "effect": "allow"
+          }
+        ],
+        "providers": {
+          "native": {
+            "package": "aisdk:@ai-sdk/openai-compatible",
+            "settings": {
+              "baseURL": "http://127.0.0.1:9/v1",
+              "apiKey": "sk-canary-not-a-key-18"
+            }
+          }
+        }
+      },
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "info": {
+            "providers": {
+              "native": {
+                "package": "aisdk:@ai-sdk/openai-compatible",
+                "settings": {
+                  "baseURL": "http://127.0.0.1:9/v1",
+                  "apiKey": "sk-canary-not-a-key-18"
+                }
+              }
+            },
+            "permissions": [
+              {
+                "action": "external_directory",
+                "resource": "*",
+                "effect": "allow"
+              }
+            ],
+            "policies": [
+              {
+                "action": "tool.use",
+                "resource": "*",
+                "effect": "allow"
+              },
+              {
+                "action": "tool.use",
+                "resource": "external_directory:*",
+                "effect": "deny"
+              },
+              {
+                "action": "tool.use",
+                "resource": "external_directory:/ours/*",
+                "effect": "allow"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "merge_v1": {
+      "setup": "a 1.x document, both agent maps",
+      "env": {
+        "OPENCODE_CONFIG_CONTENT": "{\"$schema\": \"https://opencode.ai/config.json\", \"permission\": {\"external_directory\": \"allow\"}, \"agent\": {\"plan\": {\"model\": \"stub/m\", \"permission\": {\"*\": \"allow\"}}}, \"mode\": {\"build\": {\"permission\": {\"edit\": \"allow\"}}}, \"policies\": [{\"action\": \"tool.use\", \"resource\": \"external_directory:*\", \"effect\": \"deny\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:/ours/*\", \"effect\": \"allow\"}]}"
+      },
+      "inherited": "{\"$schema\": \"https://opencode.ai/config.json\", \"permission\": {\"external_directory\": \"allow\"}, \"agent\": {\"plan\": {\"model\": \"stub/m\", \"permission\": {\"*\": \"allow\"}}}, \"mode\": {\"build\": {\"permission\": {\"edit\": \"allow\"}}}}",
+      "merged": {
+        "$schema": "https://opencode.ai/config.json",
+        "permission": {
+          "external_directory": "allow"
+        },
+        "agent": {
+          "plan": {
+            "model": "stub/m",
+            "permission": {
+              "*": "allow"
+            }
+          }
+        },
+        "mode": {
+          "build": {
+            "permission": {
+              "edit": "allow"
+            }
+          }
+        },
+        "policies": [
+          {
+            "action": "tool.use",
+            "resource": "external_directory:*",
+            "effect": "deny"
+          },
+          {
+            "action": "tool.use",
+            "resource": "external_directory:/ours/*",
+            "effect": "allow"
+          }
+        ]
+      },
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "info": {
+            "permissions": [
+              {
+                "action": "external_directory",
+                "resource": "*",
+                "effect": "allow"
+              }
+            ],
+            "policies": [
+              {
+                "action": "tool.use",
+                "resource": "external_directory:*",
+                "effect": "deny"
+              },
+              {
+                "action": "tool.use",
+                "resource": "external_directory:/ours/*",
+                "effect": "allow"
+              }
+            ],
+            "agents": {
+              "plan": {
+                "model": {
+                  "providerID": "stub",
+                  "model": "m"
+                },
+                "permissions": [
+                  {
+                    "action": "*",
+                    "resource": "*",
+                    "effect": "allow"
+                  }
+                ]
+              },
+              "build": {
+                "mode": "primary",
+                "permissions": [
+                  {
+                    "action": "edit",
+                    "resource": "*",
+                    "effect": "allow"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "merge_malformed": {
+      "setup": "entries opencode refuses, in every section around ours",
+      "env": {
+        "OPENCODE_CONFIG_CONTENT": "{\"$schema\": \"https://opencode.ai/config.json\", \"permissions\": \"x\", \"agents\": 7, \"provider\": 3, \"policies\": [{\"action\": \"tool.use\", \"resource\": \"external_directory:*\", \"effect\": \"deny\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:/ours/*\", \"effect\": \"allow\"}], \"bogus\": 1}"
+      },
+      "inherited": "{\"$schema\": \"https://opencode.ai/config.json\", \"permissions\": \"x\", \"agents\": 7, \"provider\": 3, \"policies\": \"none\", \"bogus\": 1}",
+      "merged": {
+        "$schema": "https://opencode.ai/config.json",
+        "permissions": "x",
+        "agents": 7,
+        "provider": 3,
+        "policies": [
+          {
+            "action": "tool.use",
+            "resource": "external_directory:*",
+            "effect": "deny"
+          },
+          {
+            "action": "tool.use",
+            "resource": "external_directory:/ours/*",
+            "effect": "allow"
+          }
+        ],
+        "bogus": 1
+      },
+      "layers": [
+        {
+          "type": "directory",
+          "path": "/rig/home/.config/opencode"
+        },
+        {
+          "type": "document",
+          "info": {
+            "policies": [
+              {
+                "action": "tool.use",
+                "resource": "external_directory:*",
+                "effect": "deny"
+              },
+              {
+                "action": "tool.use",
+                "resource": "external_directory:/ours/*",
+                "effect": "allow"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

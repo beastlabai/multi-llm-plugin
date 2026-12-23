@@ -10,7 +10,7 @@ The diversity works on two axes: not only do you get different **LLM models** (O
 
 `multi-llm` fans **plan reviews, task generation, implementation, code reviews and commit reviews** out to several CLI-based LLMs in parallel - or asks every model the same free-text question about a plan - then validates and consolidates their suggestions and hands the host structured instructions to apply the results. The orchestrators never modify your code directly - they produce JSON that the host executes through its own tools, so every change stays reviewable. Your host session's model does the validating, so adding cheap reviewers is close to risk-free: it keeps their good catches and drops the rest ([cost, speed and choosing models](#4-cost-speed-and-choosing-models)).
 
-It installs as a **Claude Code plugin**, and the same workflow runs inside **Codex** and **OpenCode** too: on Codex as a Codex plugin, on OpenCode as the [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm) npm package. For either host, `install-host` is an alternative that writes a native entry point (a small command file) instead. See [Installation](#1-installation) and [docs/hosts.md](docs/hosts.md).
+It installs as a **Claude Code plugin**, and the same workflow runs inside **Codex** and **OpenCode** too: on Codex as a Codex plugin, on OpenCode as a `/multi-llm` command that `install-host` writes. `install-host` works for Codex too. See [Installation](#1-installation) and [docs/hosts.md](docs/hosts.md).
 
 ---
 
@@ -120,28 +120,26 @@ Updating, uninstalling, platform support and troubleshooting are in [docs/hosts.
 
 ### 1.3 OpenCode
 
-Installs from npm as [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm): a `/multi-llm` command plus a `multi_llm` tool. Needs opencode 1.19.6 or newer and `uv` on `PATH`. Linux is verified; macOS and Windows are untested on this route.
+Needs opencode 2.6.7 or newer and `uv` on `PATH`. OpenCode 1.x is no longer supported: [move to OpenCode 2](docs/hosts.md#moving-from-opencode-1x) first (`opencode upgrade --major`).
 
-1. **Add the package** to the `plugin` list in `~/.config/opencode/opencode.json` (create the file if you have none), keeping the exact version (OpenCode never updates an unpinned entry):
-
-   ```json
-   { "plugin": ["opencode-multi-llm@0.1.9"] }
-   ```
-
-2. **Restart OpenCode** while online, then check that it loaded - on this route a failure is silent:
+1. **Install the `/multi-llm` command** from a checkout. It writes one file, `~/.config/opencode/commands/multi-llm.md`, and an open session picks it up by itself:
 
    ```bash
-   opencode debug config | jq '.command["multi-llm"] != null'   # true = loaded
+   git clone https://github.com/beastlabai/multi-llm-plugin
+   SKILL="$PWD/multi-llm-plugin/skills/multi-llm"
+   uv run --frozen --no-dev --project "$SKILL" -- python "$SKILL/multi_llm.py" install-host opencode
    ```
 
-3. **Run `--init` once per repository,** then use it:
+2. **Run `--init` once per repository,** then use it:
 
    ```text
    /multi-llm --init
    /multi-llm plans/my-feature.md
    ```
 
-To update, change the pin and restart. Moving from the `install-host opencode` file route, uninstalling and troubleshooting are in [docs/hosts.md](docs/hosts.md#opencode-npm-route).
+Keep the checkout: the command runs from it, and `git pull` updates it. After moving it, or when a pull changes the command file, run `install-host opencode` again.
+
+**The npm package** [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm) has no release for OpenCode 2 yet that has passed the check of a public install. 0.1.17 and older are plugins for 1.x, and OpenCode 2 does not load them; the first version for OpenCode 2 is 0.1.18. [docs/hosts.md](docs/hosts.md#opencode-npm-route) has the local-build route, and the same page covers [running OpenCode from a script](docs/hosts.md#opencode-in-scripts) and uninstalling.
 
 ### 1.4 Configure providers
 

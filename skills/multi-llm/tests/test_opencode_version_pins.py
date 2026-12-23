@@ -2,8 +2,8 @@
 
 The policy (2026-10-02): the newest opencode release is the adapter's
 ``min_version`` **and** ``verified_version``, and that one version is also the
-package's ``engines.opencode`` floor, its ``@opencode-ai/plugin`` SDK
-devDependency and README, the container's ``opencode-ai``
+package's ``engines.opencode`` floor, its ``@opencode/plugin`` SDK
+devDependency and README, the container's ``@opencode/cli``
 pin (``package.json``, ``package-lock.json``, ``cli-versions.lock``), the mock
 CLI's ``--version`` and the name of every committed opencode capture.
 ``make opencode-bump VERSION=<x.y.z>`` (``packaging/opencode/bump.py``) moves
@@ -66,9 +66,6 @@ class TestEveryPinNamesOneRelease:
 
     def test_the_floor_is_the_capture_release(self):
         assert OpenCodeProvider.min_version == OpenCodeProvider.verified_version
-        assert OpenCodeProvider.CONTINUE_LOOP_ON_DENY_RANGE == (
-            OpenCodeProvider.min_version, OpenCodeProvider.verified_version,
-        )
 
     def test_the_reader_reads_the_class_the_runtime_imports(self):
         """The bump's text reader and the imported class are one fact."""
@@ -86,10 +83,10 @@ class TestEveryPinNamesOneRelease:
         assert (oc_pin.CAPTURE / "summary.tsv").is_file()
         recorded = json.loads(oc_pin.capture("run_review", ".config.json").read_text("utf-8"))
         assert recorded["opencode_version"] == pin
-        for path in (oc_pin.AUTH_LIST, oc_pin.DEBUG_CONFIG):
+        for path in (oc_pin.AUTH_LIST, oc_pin.CONFIG_LAYERS):
             assert json.loads(path.read_text("utf-8"))["opencode_version"] == pin, path.name
         probes = sorted(p.name for p in oc_pin.ROOT.glob("*.json"))
-        assert probes == sorted([oc_pin.AUTH_LIST.name, oc_pin.DEBUG_CONFIG.name])
+        assert probes == sorted([oc_pin.AUTH_LIST.name, oc_pin.CONFIG_LAYERS.name])
 
 
 class TestNoDocumentKeepsTheOldFloorPolicy:
@@ -116,26 +113,6 @@ class TestNoDocumentKeepsTheOldFloorPolicy:
         assert not stale, "\n".join(stale)
 
 
-class TestARecaptureNeedsNoTestEdit:
-    """A bump re-captures every stream; a test that spells catalog-derived
-    text out of one turns the next release's catalog change into a red test
-    that is not a parser change."""
-
-    def test_no_test_spells_the_catalogs_suggestion_list(self):
-        """`opencode/sonnet`'s "Did you mean" list comes from the bundled model
-        catalog, and its members and order moved between 1.18.32 and 1.18.34."""
-        stderr = oc_pin.read("invalid_model", ".stderr.txt")
-        suggestion = re.search(r"Did you mean: ([^?\"]+)\?", stderr).group(1)
-        spelled = [
-            path.name for path in Path(__file__).parent.glob("test_*.py")
-            if suggestion in path.read_text(encoding="utf-8")
-        ]
-        assert not spelled, (
-            f"{spelled} spell {suggestion!r}; read it with "
-            "`opencode_fixtures.did_you_mean(stderr)` instead"
-        )
-
-
 class TestTheRuntimeVerdictAroundThePin:
     PIN = OpenCodeProvider.verified_version
 
@@ -160,7 +137,7 @@ class TestTheRuntimeVerdictAroundThePin:
         assert verdict.state == VERSION_TOO_LOW
         assert verdict.refuses
         assert f"opencode {older} is older than the minimum" in verdict.detail
-        assert f"Upgrade opencode to >= {self.PIN} (run: opencode upgrade {self.PIN})." in (
+        assert f"Upgrade opencode to >= {self.PIN} (run: opencode upgrade {self.PIN}, or from 1.x: opencode upgrade --major)." in (
             verdict.detail
         )
 
@@ -168,7 +145,7 @@ class TestTheRuntimeVerdictAroundThePin:
         provider = OpenCodeProvider()
         monkeypatch.setattr(provider, "is_available", lambda: True)
         report = provider.describe_availability(version=self._bumped(-1))
-        assert f"opencode upgrade {self.PIN}" in report.detail
+        assert f"opencode upgrade {self.PIN}, or from 1.x: opencode upgrade --major" in report.detail
 
 
 def _scratch_repo(tmp_path: Path) -> Path:
@@ -287,9 +264,9 @@ class TestTheBumpMovesEveryPin:
         )
 
     def test_the_lock_resolution_refuses_a_foreign_move(self):
-        assert bump._own_package("node_modules/opencode-ai")
-        assert bump._own_package("node_modules/opencode-linux-x64")
-        assert not bump._own_package("node_modules/@opencode-ai/sdk")
+        assert bump._own_package("node_modules/@opencode/cli")
+        assert bump._own_package("node_modules/@opencode/cli-linux-x64-musl")
+        assert not bump._own_package("node_modules/@opencode/plugin")
         assert not bump._own_package("node_modules/cline")
 
 

@@ -2225,9 +2225,15 @@ class TestTheReadmeStatesEveryInstallableHostsFacts:
         for host_id in INSTALLABLE:
             entry = caps.entry(host_id)
             filename = os.path.basename(entry["shim"]["installed"])
+            # The headless form names the file to read, not where it is written.
+            headless = (entry.get("headless_invocation") or "").partition("<args>")[0]
+            prose = "\n".join(
+                line for line in section.splitlines()
+                if not headless or headless not in line
+            )
             for later in entry["install_paths"]["global"][1:]:
                 for spelling in path_spellings(f"{later}/{filename}"):
-                    for line in section.splitlines():
+                    for line in prose.splitlines():
                         if spelling not in line:
                             continue
                         assert "fall" in line.lower(), (
@@ -2295,8 +2301,8 @@ class TestTheReadmeStatesEveryInstallableHostsFacts:
                     "host-install page never names it"
                 )
 
-    # Row 6: runner slug and headless separator ← the data, where declared.
-    def test_the_runner_slugs_and_the_headless_separator_come_from_the_data(self):
+    # Row 6: runner slug and headless form ← the data, where declared.
+    def test_the_runner_slugs_and_the_headless_form_come_from_the_data(self):
         section = self.host_doc()
         for host_id in INSTALLABLE:
             entry = caps.entry(host_id)
@@ -2309,6 +2315,5 @@ class TestTheReadmeStatesEveryInstallableHostsFacts:
             if headless:
                 assert headless in section, (
                     f"{host_id} declares a headless_invocation ({headless}) "
-                    "because the obvious headless form fails confusingly rather "
-                    "than loudly; the host-install page has to carry it verbatim"
+                    "because the obvious headless form fails quietly; the host-install page has to carry it verbatim"
                 )

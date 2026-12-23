@@ -47,6 +47,7 @@ from utils import (  # noqa: E402
     next_phase, positionals, provider_registry, subagent_executor, subagent_tasks,
     unattended,
 )
+from utils.providers import opencode as opencode_provider  # noqa: E402
 
 #: The token a generated artifact carries in place of an absolute skill dir.
 #: The host resolves it at startup from wherever the package landed, which is
@@ -108,7 +109,12 @@ RUN_ID_OPTION = "--run-id"
 #: keys its blocks and its pinned range are read from. The worked examples
 #: gained a range-shaped one. A server built for v5 has none of this and would
 #: drop the range (it skipped a kind it did not know), hence the bump.
-SURFACE_SCHEMA_VERSION = 7
+#:
+#: 8: ``stop_title`` left the surface: OpenCode 2 gives a plugin no way to set
+#: the title of a tool call, and nothing else read it. ``uv`` gained
+#: ``missing_server_note`` and ``dispatcher`` ``session_model_efforts``, each
+#: ``None`` on a host it does not apply to.
+SURFACE_SCHEMA_VERSION = 8
 
 
 def _aliases_for(name: str) -> List[str]:
@@ -338,6 +344,20 @@ _PLAN_SIGIL_CLAUSE: Dict[str, str] = {
 _DESCRIPTION_NOTE: Dict[str, str] = {
     "codex": mode_table.TOOL_WRITE_CAPABLE_NOTE,
 }
+
+
+#: Host-keyed addition to the uv-missing message (``uv.missing_server_note``).
+_UV_SERVER_NOTE: Dict[str, str] = {
+    "opencode": mode_table.UV_MISSING_SERVER_NOTE,
+}
+
+
+def _session_model_efforts(host_id: str) -> Optional[List[str]]:
+    """The host adapter's efforts, weakest first, or ``None`` (schema v8)."""
+    if host_id != "opencode":
+        return None
+    ladder = opencode_provider.EFFORT_LADDER
+    return [rung for rung in ladder.rungs if rung in opencode_provider.REASONING_EFFORTS]
 
 
 #: The codex plugin's ``.mcp.json`` source, which owns the tool-call budget
@@ -820,10 +840,6 @@ def cli_surface(host_id: str) -> Dict[str, Any]:
         # `resume_command`. Additive within v5: a server whose surface lacks it
         # still sets the null and omits the sentence.
         "no_command_reason": mode_table.NO_COMMAND_REASON,
-        # The OpenCode tool part's title at a stop (``tool.execute.after``),
-        # which ``opencode run`` prints without the model. Additive within v5:
-        # a plugin whose surface lacks it sets no title.
-        "stop_title": dict(mode_table.STOP_TITLE),
         "modes": rows,
         "positional_kinds": {
             "plan": mode_table.POS_PLAN,
@@ -852,6 +868,9 @@ def cli_surface(host_id: str) -> Dict[str, Any]:
             "missing_message_file": unattended.UV_MISSING_FILE.replace(
                 os.sep, "/"
             ),
+            # Schema v8: what a host whose tool runs in a long-lived server adds
+            # to that message (`{path}`, `{env}`), or None.
+            "missing_server_note": _UV_SERVER_NOTE.get(host_id),
         },
         "dispatcher": {
             "script": "multi_llm.py",
@@ -948,8 +967,8 @@ def cli_surface(host_id: str) -> Dict[str, Any]:
             "host_option": "--host",
             "run_id_option": RUN_ID_OPTION,
             # The variable the plugin sets to the model the host session is
-            # itself running on, read back off the OpenCode session's newest
-            # assistant message, or codex's per-call turn metadata `model`.
+            # itself running on, read off the OpenCode session's own record,
+            # or codex's per-call turn metadata `model`.
             # Python owns the name (`provider_registry`), because
             # `resolve_subagent_runner` is the only thing that reads it: the
             # plugin's job is to *observe* the session model and the ladder's is
@@ -957,6 +976,11 @@ def cli_surface(host_id: str) -> Dict[str, Any]:
             # host's credential-free floor while the picker two inches above the
             # prompt says something else.
             "session_model_env": provider_registry.HOST_SESSION_MODEL_ENV,
+            # Schema v8: the model variants the plugin may append to that value
+            # as `:<effort>`, the ones the host's own adapter splits back off.
+            # Any other suffix would be read as part of the model id. None on a
+            # host whose server reports no variant.
+            "session_model_efforts": _session_model_efforts(host_id),
             # The route signal (schema v5): a server sets `env[name] = value`
             # on every child it spawns, the polls included, so the dispatcher
             # spells a finished phase's `user_next_step` command the way this

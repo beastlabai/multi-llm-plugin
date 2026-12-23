@@ -41,6 +41,7 @@ from utils import subagent_executor as executor  # noqa: E402
 from utils import dispatch_spawn, runner_preflight, task_batch, task_dispatch  # noqa: E402
 from utils import task_file_runner  # noqa: E402
 from utils import runner_selection, sandbox_walk, task_result  # noqa: E402
+from tests import opencode_fixtures as _oc_pin  # noqa: E402
 from tests.conftest import stand_in  # noqa: E402
 from tests.harness.native_invoker import simulate_native_invoker  # noqa: E402
 from tests.support.own_session import SETSID  # noqa: E402
@@ -630,10 +631,7 @@ class TestFailureLadder:
             textwrap.dedent(
                 f"""\
                 #!/bin/sh
-                case "$1" in --version|-V) echo "opencode 9.9.9"; exit 0;; esac
-                # The adapter's `run --help` capability probe is not the dispatch
-                # under test: answer it, or it spends its own 5 s timeout first.
-                case "$*" in *--help*) echo "usage: opencode run"; exit 0;; esac
+                case "$1" in --version|-V) echo "opencode v9.9.9"; exit 0;; esac
                 # A tool child that inherits stdout and outlives its parent.
                 sh -c 'echo $$ > "{marker}"; sleep 30' &
                 sleep 30
@@ -3077,11 +3075,10 @@ class TestStructuralModelSpecRefusal:
 
     Exactly one predicate clears it for opencode, and the evidence is opencode's
     own resolver rather than our inference: `opencode run --help` documents
-    `--model` as "model to use in the format of provider/model", and a bare token
-    is split into provider `<token>` with an empty model half —
-    `ProviderModelNotFoundError: Model not found: stub-model/.` on **opencode
-    1.18.18**, raised before any HTTP call. An empty model half is not a name any
-    catalog, release or server can supply.
+    `--model` as "Model to use in the format provider/model#variant", and a bare
+    token is refused before any HTTP call (the capture rig's `bare_model` case:
+    `Invalid model reference: justatoken`). A missing provider half is not a name
+    any catalog, release or server can supply.
 
     All three cases are offline, so none of this needs a container run to stay
     honest. If a later opencode release resolves bare tokens against a default
@@ -3090,7 +3087,7 @@ class TestStructuralModelSpecRefusal:
 
     #: The version the refusal was observed on. Named here because a structural
     #: claim about a CLI is only falsifiable against a version.
-    OBSERVED_ON = "1.18.18"
+    OBSERVED_ON = _oc_pin.PIN
 
     def test_a_bare_opencode_model_is_refused_before_dispatch(
         self, tmp_path, runner_env
@@ -3822,31 +3819,13 @@ class TestProviderCapabilityDeclarations:
 # D4 — `invalid_model` is rung 1, fatal, refused at the probe, and repairable
 # ---------------------------------------------------------------------------
 
-from tests import opencode_fixtures as _oc_pin  # noqa: E402
-
-_OPENCODE_FIXTURES = _oc_pin.ROOT
-
-#: The two streams `opencode run --model opencode/sonnet` writes on the pin
-#: (`--print-logs --log-level ERROR`, the rig's `invalid_model` case): a wrapper
-#: error event on stdout with an `err_…` ref and no cause, and the
-#: `ProviderModelNotFoundError` with its "Did you mean" list on stderr — the
-#: shape of the incident's `failed/validation-batch-0.attempt1.json` (D5).
+#: What `opencode run --model opencode/sonnet` writes on the pin (the rig's
+#: `invalid_model` case): one `error` event on stdout that names the reference,
+#: and the private server's `level=ERROR` line on stderr.
 _INVALID_MODEL_STDOUT = _oc_pin.read("invalid_model")
 _INVALID_MODEL_STDERR = _oc_pin.read("invalid_model", ".stderr.txt")
-#: The suggestion list the pinned catalog prints for `opencode/sonnet`, read
-#: from the capture: the catalog decides it, so a bump must not need an edit.
-_DID_YOU_MEAN = _oc_pin.did_you_mean(_INVALID_MODEL_STDERR)
+_UNAVAILABLE = "Model unavailable: opencode/sonnet"
 _REJECTED_SPEC = "opencode:opencode/sonnet"
-
-#: The same wrapper on stdout, but a stderr whose `error=` is a genuine server
-#: fault — no `INVALID_MODEL_MARKERS` hit, so `_classify_failed_run` returns
-#: `None` and the adapter's composed text is what the exit-3 line prints.
-_SERVER_FAULT_STDERR = (
-    'timestamp=2026-09-10T15:12:34.751Z level=ERROR run=f2d52142 message=failed '
-    'ref=err_9e0ff23e error="Error: upstream returned HTTP 502 Bad Gateway" '
-    'cause="Error: upstream returned HTTP 502 Bad Gateway\n'
-    '    at <anonymous> (/$bunfs/root/chunk-2ybdzszf.js:439:94278)"\n'
-)
 
 
 def test_fx_step_budget_is_terminal_in_dispatch(tmp_path, runner_env, monkeypatch):
@@ -3882,7 +3861,7 @@ def _install_opencode_capture(
     invocation — the nested-exec probe and the dispatch alike — drains stdin,
     writes the two captured streams and exits ``exit_code``. A shell script
     rather than a mock knob, so the bytes the real ``OpencodeProvider`` parses
-    are exactly the bytes the incident recorded. Returns the script's file.
+    are exactly the bytes the rig recorded. Returns the script's file.
     """
     out = bin_dir / "opencode-capture.stdout"
     err = bin_dir / "opencode-capture.stderr"
@@ -3894,8 +3873,8 @@ def _install_opencode_capture(
             f"""\
             #!/bin/sh
             case "$1" in
-              --version|-V) echo "opencode {_oc_pin.PIN}"; exit 0;;
-              auth) printf 'Credentials\\n  anthropic  oauth\\n'; exit 0;;
+              --version|-V) echo "opencode v{_oc_pin.PIN}"; exit 0;;
+              auth) echo '[{{"id": "anthropic", "connections": [{{"type": "credential"}}]}}]'; exit 0;;
             esac
             cat >/dev/null
             cat "{out}"
@@ -3909,9 +3888,9 @@ def _install_opencode_capture(
 class TestInvalidModelIsFatal:
     """D4: a rejected model id is a property of the spec, and the code says so.
 
-    Every row here uses the real ``OpencodeProvider`` over the incident's own
+    Every row here uses the real ``OpencodeProvider`` over the pin's own captured
     streams — its ``parse_output`` composes ``OpenCode reported an error: …``
-    from D5's rewritten ``describe_failure`` — so what is pinned is the
+    from ``describe_failure`` — so what is pinned is the
     *interaction*: the classifier's verdict replaces the adapter's text on the
     exit-3 line whole, never concatenated, never deduplicated.
     """
@@ -3953,7 +3932,7 @@ class TestInvalidModelIsFatal:
             "the runner rejected the model id 'opencode:opencode/sonnet' (the fix "
             "is a config edit, never a retry). Stream tail: '"
         )
-        assert _DID_YOU_MEAN in reason
+        assert _UNAVAILABLE in reason
 
     # -- step 3: the probe row ----------------------------------------------
 
@@ -3994,9 +3973,8 @@ class TestInvalidModelIsFatal:
         assert rejected.exit_code == 3
         assert rejected.key == "driver.subagent_runner"
         assert rejected.spec == _REJECTED_SPEC
-        assert "Model not found: opencode/sonnet" in rejected.message
-        assert "Did you mean" in rejected.message
-        assert "Did you mean" in rejected.detail
+        assert _UNAVAILABLE in rejected.message
+        assert _UNAVAILABLE in rejected.detail
         assert "(`opencode models`)" in rejected.message
         assert "update the plugin's host default" in rejected.message
         assert "Nothing was dispatched." in rejected.message
@@ -4050,7 +4028,7 @@ class TestInvalidModelIsFatal:
         # repair): this test's runner comes from the env-pointed config.
         assert f"Runner: driver.subagent_runner (env) = '{_REJECTED_SPEC}'" in err
         assert "Runner said:" in err
-        assert _DID_YOU_MEAN in err
+        assert _UNAVAILABLE in err
         assert "Options" in err
         assert "Repair first:" in err
         assert f"re-invoke with `{retry}`" in err
@@ -4076,12 +4054,10 @@ class TestInvalidModelIsFatal:
 
         With the probe out of the way (the default host declares every leg
         allowed, so none runs) the task dispatches, opencode's `parse_output`
-        composes D5's text, and `_classify_failed_run` then REBINDS the same
-        `error` local to step 2's verdict. The line therefore carries the
-        provider's "Did you mean" sentence exactly as many times as the raw
-        stderr does (no de-duplication) and none of the adapter's composition
-        (no concatenation): neither `OpenCode reported an error:` nor
-        `UnknownError:` may appear.
+        composes its own text, and `_classify_failed_run` then REBINDS the same
+        `error` local to step 2's verdict. The line therefore carries opencode's
+        own sentence, and none of the adapter's composition (no concatenation):
+        `OpenCode reported an error:` may not appear.
         """
         runner_env.use(_REJECTED_SPEC, subagent_retries=2)
         _install_opencode_capture(
@@ -4104,10 +4080,8 @@ class TestInvalidModelIsFatal:
             f"Stream tail: '"
         )
         assert line.startswith(prefix), line
-        needle = "Model not found: opencode/sonnet"
-        assert line.count(needle) == _INVALID_MODEL_STDERR.count(needle) >= 1
+        assert _UNAVAILABLE in line
         assert "OpenCode reported an error:" not in line
-        assert "UnknownError:" not in line
         assert line == (
             f"  - validation-batch-0: invalid_model (rung 1, 1 attempt(s), runner "
             f"{_REJECTED_SPEC}) {outcome.reason}"
@@ -4121,18 +4095,20 @@ class TestInvalidModelIsFatal:
         assert capture["rung"] == 1
         assert capture["error"] == outcome.reason
         # Only the raw streams still hold the original bytes.
-        assert 'error="ProviderModelNotFoundError: Model not found' in capture["stderr_tail"]
-        assert "UnknownError" in capture["stdout_tail"]
+        assert "SessionRunnerModel.ModelUnavailableError" in capture["stderr_tail"]
+        assert '"type":"provider.no-route"' in capture["stdout_tail"]
         assert report.counts() == {executor.STATUS_INVALID_MODEL: 1}
 
-    def test_a_genuine_server_fault_keeps_the_composed_adapter_text(
+    def test_an_unclassified_failure_keeps_the_composed_adapter_text(
         self, tmp_path, runner_env
     ):
         """The complement: the classifier returning `None` is the only condition
-        under which the adapter's (D5-composed) text is the printed reason."""
+        under which the adapter's composed text is the printed reason. The rig's
+        `cut_stream`: opencode gave up on a stream with no finish reason."""
         runner_env.use(_REJECTED_SPEC, subagent_retries=1)
         _install_opencode_capture(
-            runner_env.bin_dir, _INVALID_MODEL_STDOUT, _SERVER_FAULT_STDERR
+            runner_env.bin_dir, _oc_pin.read("cut_stream"),
+            _oc_pin.read("cut_stream", ".stderr.txt"),
         )
         report = executor.run_tasks(
             self._tasks(tmp_path, 1), phase_dir=str(tmp_path), kind="validation",
@@ -4144,11 +4120,9 @@ class TestInvalidModelIsFatal:
         (line,) = report.failure_summary()
         assert line == (
             f"  - validation-batch-0: unparseable_result (rung 5, 2 attempt(s), "
-            f"runner {_REJECTED_SPEC}) OpenCode reported an error: UnknownError: "
-            f"Unexpected server error. Check server logs for details. "
-            f"(Error: upstream returned HTTP 502 Bad Gateway)"
+            f"runner {_REJECTED_SPEC}) OpenCode reported an error: "
+            f"provider.invalid-output: OpenAI Chat stream ended without finish_reason"
         )
-        assert "Model not found" not in line
         assert executor.STATUS_INVALID_MODEL not in report.counts()
 
     # -- step 1: what "fails the whole batch" means ----------------------------
@@ -4931,17 +4905,11 @@ class TestCredentialFreeModels:
     """D3 step 2: a declared credential-free model passes the auth leg; a
     credential-requiring one on the same CLI in the same process still refuses."""
 
-    #: The real `opencode auth list` envelope from a logged-out install.
-    _ZERO_CREDENTIALS = (
-        "┌  Credentials ~/data/opencode/auth.json\n"
-        "│\n"
-        "└  0 credentials\n"
-    )
-
     def _probe(self, monkeypatch):
+        run = _oc_pin.auth_list("empty")  # a logged-out install: `[]`, exit 0
         completed = subprocess.CompletedProcess(
-            args=["opencode", "auth", "list"], returncode=0,
-            stdout=self._ZERO_CREDENTIALS, stderr="",
+            args=["opencode", "auth", "list"], returncode=run["exit"],
+            stdout=run["stdout"], stderr=run["stderr"],
         )
         monkeypatch.setattr(runner_preflight, "_run_probe", stand_in(lambda argv: completed))
 
@@ -4988,22 +4956,14 @@ class TestCredentialFreeModels:
     def test_the_refusal_quotes_the_stream_the_verdict_came_from(
         self, monkeypatch
     ):
-        """opencode (1.18.32 on) prints a bare colour reset on stderr on every run.
-
-        The refusal used to quote ``stderr or stdout``, i.e. ``'\\x1b[0m\\n'``,
-        which read as "the probe printed nothing" and sent the container-lane
-        diagnosis after a parser break that did not exist. A stderr with nothing
-        but escapes in it defers to stdout; a stderr that says something is
-        still preferred, as before.
+        """A stderr with nothing but terminal escapes in it (opencode 1.x printed a
+        bare colour reset there on every run) defers to stdout; quoting it would
+        read as "the probe printed nothing". A stderr that says something is
+        preferred.
         """
-        import json as _json
-
-        fixture = _json.loads(
-            _oc_pin.AUTH_LIST.read_text(encoding="utf-8")
-        )["cases"]["empty"]
         completed = subprocess.CompletedProcess(
-            args=["opencode", "auth", "list"], returncode=fixture["exit"],
-            stdout=fixture["stdout"], stderr=fixture["stderr"],
+            args=["opencode", "auth", "list"], returncode=0,
+            stdout=_oc_pin.auth_list("empty")["stdout"], stderr="\x1b[0m\n",
         )
         monkeypatch.setattr(runner_preflight, "_run_probe", stand_in(lambda argv: completed))
         executor.reset_auth_cache()
@@ -5014,7 +4974,8 @@ class TestCredentialFreeModels:
                 profile="agent-readonly",
             )
         assert excinfo.value.reason_code == "not_authenticated"
-        assert "0 credentials" in str(excinfo.value)
+        assert executor._probe_verdict_stream(completed) == completed.stdout
+        assert "'[]" in str(excinfo.value)
 
         loud = subprocess.CompletedProcess(
             args=["x"], returncode=1, stdout="out", stderr="\x1b[31mnot logged in\x1b[0m",
@@ -5026,8 +4987,7 @@ class TestCredentialFreeModels:
         """A clean probe on a credential-free model still reads `ok`."""
         completed = subprocess.CompletedProcess(
             args=["opencode", "auth", "list"], returncode=0,
-            stdout="┌  Credentials\n│\n●  OpenRouter api\n│\n└  1 credentials\n",
-            stderr="",
+            stdout=_oc_pin.auth_list("stored")["stdout"], stderr="",
         )
         monkeypatch.setattr(runner_preflight, "_run_probe", stand_in(lambda argv: completed))
         executor.reset_auth_cache()
@@ -6690,21 +6650,18 @@ class TestFailureCaptureRotation:
 
 # ---------------------------------------------------------------------------
 # T2.5 — a forwarded verdict quotes the text that decided it
-# T4.3 — opencode's denied turn is recorded `runner_error` with its reason
-# (plans/opencode-validator-false-rate-limit-and-denied-turn.md)
+# T4.3 — a verdict an adapter reads off the stream's shape
+# (`classify_structural`) is recorded `runner_error` with its reason
 # ---------------------------------------------------------------------------
 
-_DENIED_STDOUT = _oc_pin.read("denied_turn")
-_DENIED_STDERR = _oc_pin.read("denied_turn", ".stderr.txt")
-_DENIED_SENTENCE = (
-    "opencode ended the turn after an auto-rejected permission "
-    "(external_directory /etc/*); no final answer"
-)
+#: Exit 0, a tool output quoting plan text about rate limits, an
+#: `auto-rejecting` stderr line, and prose where a validator's JSON should be.
+_DENIED_STDOUT = _oc_pin.read("rejected_turn")
+_DENIED_STDERR = _oc_pin.read("rejected_turn", ".stderr.txt")
+_DENIED_SENTENCE = "the CLI ended the turn after a rejected permission; no final answer"
 _OC_429_EVENT = json.dumps({
     "type": "error", "timestamp": 1, "sessionID": "ses_0",
-    "error": {"name": "APIError", "data": {
-        "message": "Rate limit exceeded", "statusCode": 429,
-    }},
+    "error": {"type": "provider.rate-limit", "message": "Rate limit exceeded", "status": 429},
 }, separators=(",", ":"))
 
 
@@ -6726,7 +6683,7 @@ class TestTheVerdictQuotesWhatMatched:
         assert verdict is not None
         status, reason = verdict
         assert status == executor.STATUS_RATE_LIMITED
-        assert "Rate limit exceeded" in reason and "statusCode" in reason
+        assert "Rate limit exceeded" in reason and "provider.rate-limit" in reason
         # Plan text quoted by a tool_use never reaches the quote: the reduction
         # dropped it, and the stderr line did not decide the verdict.
         assert "rate_limit_hit" not in reason
@@ -6793,15 +6750,14 @@ class TestTheVerdictQuotesWhatMatched:
 
 
 class TestHostSinksNeverSeeTheReadonlyChildsConfigContent:
-    """T4.7: `agent-readonly` under `hermetic: off` merges its rows over the
+    """T4.7: `agent-readonly` under `hermetic: off` adds its policies to the
     inherited `OPENCODE_CONFIG_CONTENT`, which may hold an inline `apiKey`.
     The child receives it; no host sink (`failed/*.attemptN.json`,
     `subagent_batch_report.json`, `.status.json`, the run's stdout/stderr that
     `orchestrator-run.log` is under `--detach`) records it."""
 
     SENTINEL = "sk-canary-not-a-key-t47ro"
-    MARKERS = ("OPENCODE_CONFIG_CONTENT", SENTINEL, "doom_loop",
-               "*.env.example", "continue_loop_on_deny")
+    MARKERS = ("OPENCODE_CONFIG_CONTENT", SENTINEL, "tool-output")
 
     def test_the_read_lane(self, tmp_path, runner_env, monkeypatch, capsys):
         path = runner_env.use("opencode:opencode/big-pickle", subagent_retries=1)
@@ -6837,7 +6793,10 @@ class TestHostSinksNeverSeeTheReadonlyChildsConfigContent:
         )
         document = json.loads(child["OPENCODE_CONFIG_CONTENT"])
         assert document["provider"]["mine"]["options"]["apiKey"] == self.SENTINEL
-        assert document["agent"]["plan"]["permission"]["doom_loop"] == "deny"
+        assert document["policies"][0] == {
+            "action": "tool.use", "resource": "external_directory:*", "effect": "deny"}
+        assert document["policies"][-1] == {
+            "action": "tool.use", "resource": "edit:*", "effect": "deny"}
         assert "XDG_CONFIG_HOME" not in child or "multi-llm-opencode-" not in child[
             "XDG_CONFIG_HOME"]
 
@@ -6852,11 +6811,19 @@ class TestHostSinksNeverSeeTheReadonlyChildsConfigContent:
                 assert marker not in text, f"{marker!r} recorded in {name}"
 
 
-class TestOpenCodeDeniedTurnIsRecorded:
-    """T4.3: the executor forwards the structural verdict and its sentence."""
+class TestAStructuralVerdictIsRecorded:
+    """T4.3: the executor forwards the structural verdict and its sentence. The
+    opencode adapter is lent one here; it declares none of its own."""
 
     class _Capture(TestTheVerdictQuotesWhatMatched._Capture):
         pass
+
+    @pytest.fixture(autouse=True)
+    def _structural(self, monkeypatch):
+        monkeypatch.setitem(
+            vars(registry.get_provider("opencode")), "classify_structural",
+            lambda stdout, stderr, exit_code=0: (executor.STATUS_RUNNER_ERROR, _DENIED_SENTENCE),
+        )
 
     def test_classify_failed_run_forwards_runner_error_with_the_sentence(self):
         verdict = executor._classify_failed_run(

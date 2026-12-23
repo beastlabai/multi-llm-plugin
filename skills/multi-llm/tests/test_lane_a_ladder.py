@@ -1157,16 +1157,13 @@ def test_a_deadline_kill_is_a_timeout_whatever_the_row_streamed(
     assert _lane_a_dispatches(monkeypatch, result, provider_name) == lane_b
 
 
-#: The reason opencode's stdout watch gives (``opencode.LoopWatch``), in short.
-_LOOP_STOP = (
-    'opencode looped: 20 steps in a row ended with finish reason "unknown" and '
-    "printed no text or tool call"
-)
+#: The reason an adapter's stdout watch gives (``LLMProvider.stream_watch``).
+_LOOP_STOP = "the CLI looped: 20 steps in a row printed no text or tool call"
 
 
 @pytest.mark.parametrize("stopped", [True, False], ids=["loop-stop", "ordinary-runner-error"])
 def test_a_loop_stop_is_never_sent_again_on_either_lane(monkeypatch, tmp_path, stopped):
-    """A run the stdout watch stopped had already re-sent its failing request
+    """A run the stdout watch stopped had already repeated its failing step
     20 times: ``runner_error``, and no identical re-dispatch on either lane
     (docs/development/providers.md#a-cli-that-loops). An ordinary
     ``runner_error`` keeps its transport retry on both."""
@@ -1175,8 +1172,7 @@ def test_a_loop_stop_is_never_sent_again_on_either_lane(monkeypatch, tmp_path, s
     from utils.retry_ladder import STATUS_RUNNER_ERROR
     from utils.review_orchestrator_base import attempt_ladder_status
 
-    head = (_FIXTURES / "opencode" / "loop" / "truncated.head.stdout.txt").read_text(
-        encoding="utf-8")
+    head = '{"type":"step_start"}\n' * 20
     if stopped:
         _, result = _replay(monkeypatch, tmp_path, "opencode", head, "", None,
                             kill=True, stream_stop=_LOOP_STOP)

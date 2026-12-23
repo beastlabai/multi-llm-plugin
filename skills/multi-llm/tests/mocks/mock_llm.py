@@ -1143,9 +1143,9 @@ def format_opencode_output(content: str) -> str:
                 "type": "step-finish",
                 # The real StepFinishPart carries `reason`, `cost` and a
                 # `tokens: {input, output, reasoning, cache: {read, write}}`
-                # object (verified against the part schema in the 1.18.x
-                # binary's embedded bundle). The D3j extractor sums these across
-                # steps, so a mock without them could not exercise it.
+                # object (tests/fixtures/opencode/capture/). The D3j extractor
+                # sums these across steps, so a mock without them could not
+                # exercise it.
                 "reason": "stop",
                 "cost": 0.0042,
                 "tokens": {
@@ -1453,9 +1453,14 @@ def parse_provider_args(provider: str) -> tuple[argparse.Namespace, str]:
         # The rest of what OpenCodeProvider.build_command actually emits. The
         # mock must accept the real argv or the e2e path silently degrades to
         # an argparse exit-2 that looks like a provider failure.
+        # `--variant`, `--pure` and an uppercase level are refused here as 2.x
+        # refuses them; an effort arrives inside `--model` (`provider/model#high`).
+        run_parser.add_argument("--standalone", action="store_true")
         run_parser.add_argument("--print-logs", dest="print_logs", action="store_true")
-        run_parser.add_argument("--log-level", dest="log_level", default=None)
-        run_parser.add_argument("--variant", default=None)
+        run_parser.add_argument(
+            "--log-level", dest="log_level", default=None,
+            choices=["all", "trace", "debug", "info", "warn", "warning", "error", "fatal", "none"],
+        )
         # The `agent-readonly` profile passes `--agent plan` (D3e). Accepting it
         # here is what keeps the read-only dispatch from degrading into an
         # argparse exit-2 that looks like a provider failure.
@@ -1662,7 +1667,7 @@ def parse_provider_args(provider: str) -> tuple[argparse.Namespace, str]:
 #: mock run passes the D3m minimum-version gate the way a supported CLI does.
 VERSION_STRINGS = {
     "codex": "codex-cli 0.163.0",
-    "opencode": "1.19.6",
+    "opencode": "opencode v2.6.7",
     # Moved 2.1.224 -> 2.1.232 with the adapter, 2026-08-20, and to 2.1.293 on
     # 2026-10-08: the shipped claude-code fixtures were captured at 2.1.293 and
     # the image installs it (cli-versions.lock). This entry and
@@ -1704,7 +1709,7 @@ def print_version(provider: str) -> None:
 #: ``test_fake_lane_roster.py``'s part 5 asserts the absence in both directions.
 AUTH_PROBE_ARGS = {
     "codex": ("login", "status"),
-    "opencode": ("auth", "list"),
+    "opencode": ("auth", "list", "--standalone", "--format", "json"),
     # M13 (§5.2): cursor-agent's probe is `status --format json`, not `about`.
     # `about` round-trips the network for its `userEmail`/`subscriptionTier`, so
     # it cannot tell offline-logged-in from logged-out; `status` reads the local
@@ -1719,7 +1724,10 @@ AUTH_PROBE_ARGS = {
 #: prose "Logged in" would be answered `None` (unknown) by the real classifier.
 AUTH_OK_STRINGS = {
     "codex": "Logged in using ChatGPT",
-    "opencode": "Credentials\n  anthropic  oauth",
+    "opencode": json.dumps([{
+        "id": "anthropic", "name": "Anthropic",
+        "connections": [{"type": "credential", "id": "cred_mock", "label": "API key", "method": "key"}],
+    }]),
     "cursor-agent": '{"isAuthenticated": true, "message": "Logged in"}',
 }
 
@@ -2148,6 +2156,14 @@ def main() -> int:
     # the call log.
     if is_auth_probe(sys.argv[1:]):
         return print_auth_status(provider)
+
+    # opencode's config route, which the adapter reads for the user's own rules
+    # and starts a first server with. No layer declares anything here.
+    if provider == "opencode" and sys.argv[1:] == [
+        "api", "--standalone", "GET", "/api/config",
+    ]:
+        print("[]")
+        return 0
 
     # codex's model-free sandbox self-test (D6 step 3): `codex sandbox -c
     # 'sandbox_mode="…"' -- <cmd>` runs <cmd> under the same bubblewrap policy

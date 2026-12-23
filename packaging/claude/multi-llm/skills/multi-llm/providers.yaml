@@ -123,7 +123,7 @@ providers:
 
   opencode:
     default_timeout: 1200
-    # First opencode version to refuse, e.g. "2.0.0"; "" = no ceiling. Write the
+    # First opencode version to refuse, e.g. "3.0.0"; "" = no ceiling. Write the
     # breakage it guards in a comment beside it (#version-ceilings).
     max_version_exclusive: ""
     # on | auto | off: run with an empty config home so your opencode.json cannot
@@ -138,8 +138,9 @@ providers:
     #       models:
     #         my-model: {}
     #
-    # ":effort" -> run --variant <name>; names are model-specific. Catalog:
-    # `opencode models`; Zen (`opencode/*`) ids retire server-side.
+    # ":effort" -> run --model <model>#<effort>; a name the model does not offer
+    # fails that reviewer. Catalog: `opencode models`; Zen (`opencode/*`) ids
+    # retire server-side.
     models:
       - opencode/big-pickle
       - opencode/nemotron-3.5-super-vl-free
@@ -147,7 +148,7 @@ providers:
       - openai/gpt-6.2-sol
       - openai/gpt-6.3-astra
       # Needs stored OpenRouter auth (`opencode auth login`). Leave it without
-      # ":effort": a --variant hung the earlier V4 Flash, and this one is unprobed.
+      # ":effort": one hung the earlier V4 Flash, and this one is unprobed.
       - openrouter/deepseek/deepseek-v4.1-flash-1214
 
   codex:

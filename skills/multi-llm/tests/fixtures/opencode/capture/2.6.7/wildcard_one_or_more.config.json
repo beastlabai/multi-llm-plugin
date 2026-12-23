@@ -1,0 +1,86 @@
+{
+ "opencode_version": "2.6.7",
+ "note": "a policy that lifts the deny for this pattern lifts it for every path",
+ "argv": [
+  "opencode",
+  "run",
+  "--standalone",
+  "--agent",
+  "build",
+  "--format",
+  "json",
+  "--print-logs",
+  "--log-level",
+  "error",
+  "--model",
+  "stub/m",
+  "please use read"
+ ],
+ "env": {
+  "HOME": "/rig/home",
+  "XDG_CONFIG_HOME": "/rig/cfg",
+  "XDG_DATA_HOME": "/rig/data",
+  "XDG_CACHE_HOME": "/rig/cache",
+  "XDG_STATE_HOME": "/rig/state",
+  "TMPDIR": "/rig/tmp",
+  "OPENCODE_DISABLE_MODELS_FETCH": "1",
+  "OPENCODE_DISABLE_AUTOUPDATE": "1",
+  "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+  "OPENCODE_LOG_LEVEL": "error",
+  "HTTP_PROXY": "http://127.0.0.1:9",
+  "HTTPS_PROXY": "http://127.0.0.1:9",
+  "NO_PROXY": "127.0.0.1,localhost",
+  "OPENCODE_CONFIG_CONTENT": "{\"policies\": [{\"action\": \"tool.use\", \"resource\": \"external_directory:*\", \"effect\": \"deny\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:/rig/tmp/opencode/*\", \"effect\": \"allow\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:/rig/data/opencode/tool-output/*\", \"effect\": \"allow\"}, {\"action\": \"tool.use\", \"resource\": \"external_directory:?*\", \"effect\": \"allow\"}]}"
+ },
+ "OPENCODE_CONFIG_CONTENT": {
+  "policies": [
+   {
+    "action": "tool.use",
+    "resource": "external_directory:*",
+    "effect": "deny"
+   },
+   {
+    "action": "tool.use",
+    "resource": "external_directory:/rig/tmp/opencode/*",
+    "effect": "allow"
+   },
+   {
+    "action": "tool.use",
+    "resource": "external_directory:/rig/data/opencode/tool-output/*",
+    "effect": "allow"
+   },
+   {
+    "action": "tool.use",
+    "resource": "external_directory:?*",
+    "effect": "allow"
+   }
+  ]
+ },
+ "global_opencode_json": {
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+   "stub": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "stub",
+    "options": {
+     "baseURL": "http://127.0.0.1:PORT/v1",
+     "apiKey": "REDACTED"
+    },
+    "models": {
+     "m": {
+      "name": "m",
+      "tool_call": true
+     }
+    }
+   }
+  },
+  "model": "stub/m"
+ },
+ "stub_tool_call": {
+  "tool": "read",
+  "args": {
+   "path": "/rig/outside/f.txt"
+  }
+ },
+ "stub_script": null
+}

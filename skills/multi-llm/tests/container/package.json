@@ -12,8 +12,8 @@
     "@kilocode/cli": "7.8.40",
     "@moonshot-ai/kimi-code": "2.10.0",
     "@openai/codex": "0.177.4",
+    "@opencode/cli": "2.6.7",
     "@qwen-code/qwen-code": "0.30.1",
-    "cline": "3.0.76",
-    "opencode-ai": "1.19.6"
+    "cline": "3.0.76"
   }
 }

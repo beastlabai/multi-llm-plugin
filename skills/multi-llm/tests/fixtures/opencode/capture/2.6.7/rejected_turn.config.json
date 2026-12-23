@@ -1,0 +1,82 @@
+{
+ "opencode_version": "2.6.7",
+ "note": "plan text about rate limits in a completed read, then a rejected ask: the turn goes on to its answer (1.x ended it there)",
+ "argv": [
+  "opencode",
+  "run",
+  "--standalone",
+  "--agent",
+  "plan",
+  "--format",
+  "json",
+  "--print-logs",
+  "--log-level",
+  "error",
+  "--model",
+  "stub/m",
+  "Validate the plan's claims against the repository."
+ ],
+ "env": {
+  "HOME": "/rig/home",
+  "XDG_CONFIG_HOME": "/rig/cfg",
+  "XDG_DATA_HOME": "/rig/data",
+  "XDG_CACHE_HOME": "/rig/cache",
+  "XDG_STATE_HOME": "/rig/state",
+  "TMPDIR": "/rig/tmp",
+  "OPENCODE_DISABLE_MODELS_FETCH": "1",
+  "OPENCODE_DISABLE_AUTOUPDATE": "1",
+  "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+  "OPENCODE_LOG_LEVEL": "error",
+  "HTTP_PROXY": "http://127.0.0.1:9",
+  "HTTPS_PROXY": "http://127.0.0.1:9",
+  "NO_PROXY": "127.0.0.1,localhost"
+ },
+ "OPENCODE_CONFIG_CONTENT": null,
+ "global_opencode_json": {
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+   "stub": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "stub",
+    "options": {
+     "baseURL": "http://127.0.0.1:PORT/v1",
+     "apiKey": "REDACTED"
+    },
+    "models": {
+     "m": {
+      "name": "m",
+      "tool_call": true
+     }
+    }
+   }
+  },
+  "model": "stub/m"
+ },
+ "stub_tool_call": null,
+ "stub_script": {
+  "turns": [
+   {
+    "text": "I'll read the plan sections and check the rate limit claims.",
+    "calls": [
+     {
+      "tool": "read",
+      "args": {
+       "path": "/rig/work/docs/plan.md"
+      }
+     }
+    ]
+   },
+   {
+    "text": "I'll read the environment file the plan names.",
+    "calls": [
+     {
+      "tool": "read",
+      "args": {
+       "path": "/rig/work/.env"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

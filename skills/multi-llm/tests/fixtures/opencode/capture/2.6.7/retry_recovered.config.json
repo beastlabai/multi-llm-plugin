@@ -1,0 +1,71 @@
+{
+ "opencode_version": "2.6.7",
+ "note": "one HTTP 429, then an answer",
+ "argv": [
+  "opencode",
+  "run",
+  "--standalone",
+  "--agent",
+  "plan",
+  "--format",
+  "json",
+  "--print-logs",
+  "--log-level",
+  "error",
+  "--model",
+  "stub/m",
+  "Reply with the single word OK."
+ ],
+ "env": {
+  "HOME": "/rig/home",
+  "XDG_CONFIG_HOME": "/rig/cfg",
+  "XDG_DATA_HOME": "/rig/data",
+  "XDG_CACHE_HOME": "/rig/cache",
+  "XDG_STATE_HOME": "/rig/state",
+  "TMPDIR": "/rig/tmp",
+  "OPENCODE_DISABLE_MODELS_FETCH": "1",
+  "OPENCODE_DISABLE_AUTOUPDATE": "1",
+  "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+  "OPENCODE_LOG_LEVEL": "error",
+  "HTTP_PROXY": "http://127.0.0.1:9",
+  "HTTPS_PROXY": "http://127.0.0.1:9",
+  "NO_PROXY": "127.0.0.1,localhost"
+ },
+ "OPENCODE_CONFIG_CONTENT": null,
+ "global_opencode_json": {
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+   "stub": {
+    "npm": "@ai-sdk/openai-compatible",
+    "name": "stub",
+    "options": {
+     "baseURL": "http://127.0.0.1:PORT/v1",
+     "apiKey": "REDACTED"
+    },
+    "models": {
+     "m": {
+      "name": "m",
+      "tool_call": true
+     }
+    }
+   }
+  },
+  "model": "stub/m"
+ },
+ "stub_tool_call": null,
+ "stub_script": {
+  "fail": {
+   "status": 429,
+   "body": {
+    "error": {
+     "message": "Rate limit reached for stub-model on requests per min. Please try again later.",
+     "type": "stub_error",
+     "param": null,
+     "code": "rate_limit_exceeded"
+    }
+   },
+   "times": 1
+  },
+  "final": "OK"
+ }
+}

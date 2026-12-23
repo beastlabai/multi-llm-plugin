@@ -36,6 +36,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -71,7 +72,7 @@ BUILTIN_TOOL = {"type": "function", "name": "exec_command",
                 "parameters": {"type": "object", "properties": {}}}
 
 
-def _launch_stub(tmp: Path, name: str, scenario: Path | None):
+def _launch_stub(tmp: Path, name: str, scenario: Path | None, *extra: str):
     """Start the stub on an OS-picked port; return ``(proc, port, log)``.
 
     ``--port 0 --port-file``: the stub binds first and then publishes the port it
@@ -85,6 +86,7 @@ def _launch_stub(tmp: Path, name: str, scenario: Path | None):
             "--port-file", str(port_file), "--log", str(log)]
     if scenario is not None:
         argv += ["--scenario", str(scenario)]
+    argv += extra
     env = os.environ.copy()
     # The stub reaches for `tests.scenario_matcher`; the skill dir is the
     # parent of this tests package (the parity module's arrangement).
@@ -114,10 +116,10 @@ def _launch_stub(tmp: Path, name: str, scenario: Path | None):
 class _Stub:
     _count = 0
 
-    def __init__(self, tmp: Path, scenario: Path | None):
+    def __init__(self, tmp: Path, scenario: Path | None, *extra: str):
         type(self)._count += 1
         self.proc, self.port, self.log = _launch_stub(
-            tmp, str(type(self)._count), scenario)
+            tmp, str(type(self)._count), scenario, *extra)
         self.base = f"http://127.0.0.1:{self.port}"
 
     def post(self, path: str, body: dict, stream: bool,
@@ -159,8 +161,8 @@ class _Stub:
 def stub(tmp_path):
     started: list[_Stub] = []
 
-    def factory(scenario: Path | None) -> _Stub:
-        server = _Stub(tmp_path, scenario)
+    def factory(scenario: Path | None, *extra: str) -> _Stub:
+        server = _Stub(tmp_path, scenario, *extra)
         started.append(server)
         return server
 
@@ -480,14 +482,14 @@ CHAT_READ_TOOL = {
     "type": "function",
     "function": {"name": "read", "description": "Read a file.",
                  "parameters": {"type": "object",
-                                "properties": {"filePath": {"type": "string"}},
-                                "required": ["filePath"]}},
+                                "properties": {"path": {"type": "string"}},
+                                "required": ["path"]}},
 }
-CHAT_BASH_TOOL = {"type": "function",
-                  "function": {"name": "bash", "parameters": {"type": "object"}}}
+CHAT_SHELL_TOOL = {"type": "function",
+                  "function": {"name": "shell", "parameters": {"type": "object"}}}
 CHAT_SCRIPT = {"surfaces": ["chat"], "name": "read",
                "call_id": "call_mllm_chat_1",
-               "arguments": {"filePath": "/etc/hostname"},
+               "arguments": {"path": "/etc/hostname"},
                "terminal": "chat scripted turn complete"}
 
 
@@ -550,7 +552,7 @@ class TestTheChatLeg:
         server = stub(_chat_scenario(tmp_path))
         status, text = server.post(
             "/v1/chat/completions",
-            _chat_request(tools=[CHAT_BASH_TOOL, CHAT_READ_TOOL]), stream)
+            _chat_request(tools=[CHAT_SHELL_TOOL, CHAT_READ_TOOL]), stream)
         assert status == 200
         if stream:
             content, calls, finish = _chat_stream_result(text)
@@ -622,7 +624,7 @@ class TestTheChatLeg:
             self, stub, tmp_path):
         server = stub(_chat_scenario(tmp_path))
         _status, text = server.post(
-            "/v1/chat/completions", _chat_request(tools=[CHAT_BASH_TOOL]), False)
+            "/v1/chat/completions", _chat_request(tools=[CHAT_SHELL_TOOL]), False)
         message = json.loads(text)["choices"][0]["message"]
         assert "tool_calls" not in message
         assert message["content"] == "OK"
@@ -671,11 +673,10 @@ TEXT_SCRIPT = {key: value for key, value in CHAT_SCRIPT.items()
                if key != "terminal"}
 TEXT_SCRIPT["after_output"] = "text"
 
-#: What opencode (1.18.32 on) hands the model for a `deny` rule (T4.6 rig,
-#: `tests/fixtures/opencode/capture/SCHEMA.md`), trimmed.
-DENY_TEXT = ("The user has specified a rule which prevents you from using this "
-             "specific tool call. Here are some of the relevant rules "
-             '[{"permission":"external_directory","pattern":"*","action":"deny"}]')
+#: What opencode hands the model for a call a policy denies
+#: (`tests/fixtures/opencode/capture`, `ext_block_*`).
+DENY_TEXT = ('{"error":{"type":"permission.rejected","message":'
+             '"Blocked by configuration policy"},"content":[]}')
 
 
 class TestAfterOutputText:
@@ -755,7 +756,7 @@ class TestTheDenyScenario:
         assert script["surfaces"] == ["chat"]
         assert script["name"] == "read"
         assert not script.get("namespace")
-        assert script["arguments"] == {"filePath": "/etc/hostname"}
+        assert script["arguments"] == {"path": "/etc/hostname"}
         assert script["after_output"] == "text"
         assert "terminal" not in script
 
@@ -770,7 +771,7 @@ class TestTheDenyScenario:
         """The refusal text leaves the rule choice alone: the nested-exec
         probe's own fixture answers its follow-up, as it answers the bare turn."""
         server = stub(DENY)
-        prompt = ("You are opencode, an interactive CLI tool.\n"
+        prompt = ("You are an AI agent running in OpenCode, a coding agent harness.\n"
                   "Reply with exactly this token and nothing else: "
                   "MULTI_LLM_NESTED_EXEC_OK")
         bare = {"model": "stub-model",
@@ -790,6 +791,54 @@ class TestTheDenyScenario:
         assert entry["scripted"]["phase"] == "output-to-text"
         assert entry["fixture"].endswith("nested_exec/probe_not_measured.txt")
         assert answer and not entry["unmatched"]
+
+
+class TestTheAnswerHold:
+    """`--hold FILE`: a provider that is slow to answer, switched by a file."""
+
+    BODY = {"model": "stub-model", "messages": [{"role": "user", "content": "hi"}]}
+
+    def test_with_no_file_nothing_waits(self, stub, tmp_path):
+        server = stub(None, "--hold", str(tmp_path / "hold"))
+        started = time.monotonic()
+        assert server.post("/v1/chat/completions", self.BODY, False)[0] == 200
+        assert time.monotonic() - started < 5
+        assert not (tmp_path / "hold.jsonl").exists()
+
+    def test_the_answer_waits_out_the_seconds_the_file_says(self, stub, tmp_path):
+        hold = tmp_path / "hold"
+        hold.write_text("1\n", encoding="utf-8")
+        server = stub(None, "--hold", str(hold))
+        started = time.monotonic()
+        assert server.post("/v1/chat/completions", self.BODY, True)[0] == 200
+        assert time.monotonic() - started >= 0.9
+        held = [json.loads(line) for line in
+                (tmp_path / "hold.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert [(h["held"], h["surface"]) for h in held] == [(True, "chat")]
+
+    def test_a_held_request_is_on_disk_before_its_answer_and_lifting_frees_it(
+            self, stub, tmp_path):
+        """What the package gate reads to know a provider turn is in flight."""
+        hold = tmp_path / "hold"
+        hold.write_text("600\n", encoding="utf-8")
+        server = stub(None, "--hold", str(hold))
+        answers: list = []
+        client = threading.Thread(target=lambda: answers.append(
+            server.post("/v1/chat/completions", self.BODY, False)))
+        client.start()
+        deadline = time.monotonic() + 10
+        while not (tmp_path / "hold.jsonl").exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert (tmp_path / "hold.jsonl").exists() and not answers
+        assert not [e for e in server.entries() if e["surface"] == "chat"]
+        hold.unlink()
+        client.join(10)
+        assert answers and answers[0][0] == 200
+
+    def test_a_health_check_is_never_held(self, stub, tmp_path):
+        hold = tmp_path / "hold"
+        hold.write_text("600\n", encoding="utf-8")
+        assert stub(None, "--hold", str(hold)).get("/__health")[0] == 200
 
 
 class TestExplicitCompletion:

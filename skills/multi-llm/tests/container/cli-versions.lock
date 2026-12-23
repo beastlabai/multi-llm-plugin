@@ -399,11 +399,11 @@ clis:
   - id: opencode
     binary: opencode
     install: npm
-    package: "opencode-ai"
-    version: "1.19.6"
+    package: "@opencode/cli"
+    version: "2.6.7"
     verify:
       command: ["opencode", "--version"]
-      pattern: "^(?P<version>\\d+\\.\\d+\\.\\d+)$"
+      pattern: "^opencode v(?P<version>\\d+\\.\\d+\\.\\d+)$"
 
   - id: cline
     binary: cline

@@ -49,7 +49,6 @@ from utils import subagent_executor as executor  # noqa: E402
 from utils import subagent_prompts  # noqa: E402
 from utils import write_safety  # noqa: E402
 from utils.providers import opencode as oc  # noqa: E402
-from utils.providers import version_gate  # noqa: E402
 from utils.providers.base import PROFILE_AGENT_WRITE  # noqa: E402
 from utils.providers.claude_code import (  # noqa: E402
     JSON_SCHEMA_FLAG,
@@ -99,14 +98,12 @@ WRITE_RUNNERS = [
 #: **Both** ``SCHEMA_PHASE_BY_KIND`` kinds on claude-code, never one: a preview
 #: that hard-codes a schema instead of resolving the phase from the kind passes
 #: one row and fails the other, and hard-coding is exactly the shape this must
-#: not permit. The opencode row is M4's half of the same defect — ``--pure`` and
-#: the ``XDG_CONFIG_HOME`` redirect are emitted only inside the dispatch context,
-#: deliberately and together, so a preview rendered outside one shows an argv no
-#: opencode run ever uses.
+#: not permit. The opencode row is the hermetic half: its context is entered by
+#: both renderers, and the preview's may make no config home.
 RENDERER_ROWS = [
     ("task_generation", "claude-code:sonnet", JSON_SCHEMA_FLAG),
     ("consolidation", "claude-code:sonnet", JSON_SCHEMA_FLAG),
-    ("validation", "opencode:opencode/big-pickle", oc.PURE_FLAG),
+    ("validation", "opencode:opencode/big-pickle", "--standalone"),
 ]
 
 #: ``(task_id, output_name)`` per kind in :data:`RENDERER_ROWS`.
@@ -3763,24 +3760,13 @@ class TestReadDryRun:
         The rows are the whole reason this is parametrized. Both
         ``SCHEMA_PHASE_BY_KIND`` kinds on claude-code, because one alone would
         pass on a preview that hard-codes a schema instead of resolving the phase
-        from the kind; and opencode, whose hermetic ``--pure`` renders only
-        inside the M4 dispatch context — so a preview that renders outside it
-        shows argv no run of that adapter ever uses.
+        from the kind; and opencode, whose dispatch enters a hermetic context
+        that a preview must not leave a directory behind for.
         """
         from utils.subagent_tasks import make_task_file, write_task_file
 
         env.use(runner)
         reset_flag_gate_cache()
-        # `--pure` renders only when `opencode run --help` documents it; the mock
-        # CLI's help does not, so pin the sniff rather than the adapter's rule.
-        real_read = version_gate.read_help_tokens
-
-        def _help(binary, *, help_argv=("--help",), **kw):
-            if tuple(help_argv) == ("run", "--help"):  # opencode's `--pure` read only
-                return frozenset({oc.PURE_FLAG})
-            return real_read(binary, help_argv=help_argv, **kw)
-
-        monkeypatch.setattr(version_gate, "read_help_tokens", _help)
         # Deterministic: `_user_defines_provider` reads the *inherited* config
         # home, and a developer's own opencode config would decide the refusal.
         monkeypatch.setenv("XDG_CONFIG_HOME", str(env.tmp_path / "xdg-config"))
@@ -5956,22 +5942,24 @@ class TestThePhaseRunsTheRepositorysOwnCheck:
 
 
 # ===========================================================================
-# T4.8 — a write turn a denial ended is checked BEFORE the retry decision
-# (plans/opencode-validator-false-rate-limit-and-denied-turn.md §4.4 step 4)
+# T4.8 — a write turn the adapter reads as ended without an answer
+# (`classify_structural`) is checked BEFORE the retry decision
 # ===========================================================================
 
 from tests import opencode_fixtures as _oc_pin  # noqa: E402
 
 _DENIED_SENTENCE = (
-    "opencode ended the turn after an auto-rejected permission "
+    "the CLI ended the turn after a rejected permission "
     "(external_directory /etc/*); no final answer"
 )
 _T48_SENTINEL = "sk-canary-not-a-key-t48"
 
 
 def _install_denied_opencode(env: "WriteEnv") -> Dict[str, Path]:
-    """An `opencode` that edits (optionally), then replays the b38de8bb denied
-    turn: exit 0, no final answer, the `auto-rejecting` stderr line.
+    """An `opencode` that edits (optionally), then replays the pin's `rejected_turn`:
+    exit 0 and no valid result. The adapter is lent a `classify_structural` that
+    reads such a turn as ended by the rejection, as fx's does for its own;
+    opencode 2.x itself hands a rejection back to the model.
 
     Version and auth probes answer like a logged-in pinned release. Only a dispatch
     (`--agent build`) is counted, performs the edit named by `T48_EDIT` and
@@ -5979,13 +5967,18 @@ def _install_denied_opencode(env: "WriteEnv") -> Dict[str, Path]:
     the env the child really received can be compared with what the host sinks
     recorded.
     """
+    env.monkeypatch.setitem(
+        vars(registry.get_provider("opencode")), "classify_structural",
+        lambda stdout, stderr, exit_code=0: ("runner_error", _DENIED_SENTENCE),
+    )
     counter = env.tmp_path / "t48-spawns.txt"
     write_launcher(
         env.bin_dir, "opencode",
         "#!/bin/sh\n"
         'case "$1" in\n'
-        f'  --version|-V) echo "opencode {_oc_pin.PIN}"; exit 0;;\n'
-        "  auth) printf 'Credentials\\n  anthropic  oauth\\n'; exit 0;;\n"
+        f'  --version|-V) echo "opencode v{_oc_pin.PIN}"; exit 0;;\n'
+        """  auth) echo '[{"id": "anthropic", "connections": [{"type": "credential"}]}]'; exit 0;;\n"""
+        "  api) echo '[]'; exit 0;;\n"
         "esac\n"
         "cat >/dev/null\n"
         'case " $* " in\n'
@@ -5995,8 +5988,8 @@ def _install_denied_opencode(env: "WriteEnv") -> Dict[str, Path]:
         '    if [ -n "$T48_ENV_DUMP" ]; then env > "$T48_ENV_DUMP"; fi\n'
         "    ;;\n"
         "esac\n"
-        f'cat "{_oc_pin.capture("denied_turn")}"\n'
-        f'cat "{_oc_pin.capture("denied_turn", ".stderr.txt")}" >&2\n'
+        f'cat "{_oc_pin.capture("rejected_turn")}"\n'
+        f'cat "{_oc_pin.capture("rejected_turn", ".stderr.txt")}" >&2\n'
         "exit 0\n",
     )
     executor.reset_version_cache()
@@ -6108,9 +6101,9 @@ class TestADeniedWriteTurnIsCheckedBeforeTheRetry:
         _install_denied_opencode(env)
 
         def _refuse(*_args, **_kwargs):  # pragma: no cover - the point
-            raise AssertionError("opencode debug config was spawned by a dry run")
+            raise AssertionError("opencode was spawned for its config by a dry run")
 
-        env.monkeypatch.setattr(oc, "_spawn_debug_config", _refuse)
+        env.monkeypatch.setattr(oc, "_spawn_config_read", _refuse)
         result = env.scheduler([env.apply_task(0)], dry_run=True).run()
         assert result.dry_run_path
 
@@ -6119,8 +6112,7 @@ class TestHostSinksNeverSeeTheChildsConfigContent:
     """T4.7: the inherited `OPENCODE_CONFIG_CONTENT` may hold an inline
     `apiKey`. The child gets it (merged); no host sink records it."""
 
-    MARKERS = ("OPENCODE_CONFIG_CONTENT", _T48_SENTINEL, "doom_loop",
-               "*.env.example", "continue_loop_on_deny")
+    MARKERS = ("OPENCODE_CONFIG_CONTENT", _T48_SENTINEL, "tool-output")
 
     def _sinks(self, root: Path, captured: str) -> None:
         texts = {"<stdout+stderr: orchestrator-run.log>": captured}
@@ -6150,5 +6142,7 @@ class TestHostSinksNeverSeeTheChildsConfigContent:
         )
         document = json.loads(child["OPENCODE_CONFIG_CONTENT"])
         assert document["provider"]["mine"]["options"]["apiKey"] == _T48_SENTINEL
-        assert document["agent"]["build"]["permission"]["doom_loop"] == "deny"
+        assert document["policies"][0] == {
+            "action": "tool.use", "resource": "external_directory:*", "effect": "deny"}
+        assert not any("edit" in entry["resource"] for entry in document["policies"])
         self._sinks(env.root / ".multi-llm", captured.out + captured.err)

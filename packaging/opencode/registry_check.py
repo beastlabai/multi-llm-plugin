@@ -40,10 +40,11 @@ success.
    the candidate.
 3. ``manifest_version_matches`` — the installed ``package.json`` (and the
    installer's lockfile entry) name the spec's name and version.
-4. ``command_resolves_installed_skill`` — ``opencode debug config`` registers
-   ``command["multi-llm"]`` whose template is the installed payload's own
-   body (an old file-route shim cannot pass), with no ``{SKILL_DIR}`` left,
-   and ``plugin[]`` is exactly the spec.
+4. ``command_resolves_installed_skill`` — ``/multi-llm``, invoked through a
+   private server's API, submits the typed arguments, a blank line and the
+   installed payload's own instructions (an old file-route shim cannot pass),
+   read as the prompt that reached the stub model, with no ``{SKILL_DIR}``
+   left; ``plugins`` is exactly the spec and OpenCode says it loaded.
 5. ``tool_init_runs_installed_payload`` — ``init`` through ``multi_llm``
    against the localhost stub model: its documented result, the files it
    wrote, and the skill directory uv was handed (``--project``) must be the
@@ -58,11 +59,13 @@ success.
 9. ``upgrade_runs_new_payload`` (a later release only, ``previous_pin``) — an
    installation of the previous pin, in its own home and project, holds
    runtime state; the pin changes; after the restart the new payload is the
-   one executing.
+   one executing. Both must load in the pinned OpenCode; the
+   first release for a new OpenCode major has no such previous pin, and its
+   capabilities file therefore names no ``public_version``.
 
 **Where the payload is, is measured.** ``opencode debug paths`` names the
 binary's own directories, and the probe walks them for the one package whose
-manifest is the spec. Measured on 1.19.4: ``<cache>/packages/<spec>/
+manifest is the spec. Measured on 2.6.7: ``<cache>/npm/<spec>/<stamp>/
 node_modules/<name>``, byte-identical to the tarball, with Arborist's
 metadata (``package.json``, ``package-lock.json``,
 ``node_modules/.package-lock.json``) in the install root beside it; the
@@ -84,7 +87,7 @@ in ``.gitignore`` would make it committable.
 ``HOME``, every ``XDG_*``, npm's cache and config files and uv's cache, all
 empty at the start (recorded), every inherited ``OPENCODE_*`` and friends
 left behind. ``npm_config_registry`` carries the registry, the setting
-OpenCode 1.19.4's bundled installer honours (measured by row 7). The probe's
+OpenCode's bundled installer honours (measured by row 7). The probe's
 own npm reads use caches of their own, so they never warm OpenCode's. The
 project is a plain ``git init`` with no commit. The root is made inside
 ``--tmp-parent`` whenever it is given (the retired bootstrap job handed it a
@@ -107,7 +110,7 @@ make for itself (this machine restricts unprivileged user namespaces, so no
   ``bump.verify_installed`` as each phase starts (every installed package
   from the single registry with the committed integrity, nothing else in
   ``node_modules``), which also chooses the binary the phase runs: a verified
-  platform package's own ``bin/opencode``, in the order ``opencode-ai``'s
+  platform package's own ``bin/opencode``, in the order ``@opencode/cli``'s
   install script would have tried them, the script itself never run; then
   ``--version``;
 * ``docker cp`` of the probe KIT only (:data:`KIT_FILES`: this script, the
@@ -217,7 +220,7 @@ _VERSION_TEXT = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)")
 
 #: The files OpenCode's installer writes beside the package rather than in it,
 #: relative to the install root (the directory holding ``node_modules``).
-#: Measured on 1.19.4 (npm's Arborist, bundled): nothing inside the package
+#: Measured on 2.6.7 (npm's Arborist, bundled): nothing inside the package
 #: directory, these three outside it. Any other file there is a mismatch.
 INSTALLER_METADATA = ("package.json", "package-lock.json", "node_modules/.package-lock.json")
 #: The build's own digest file: shipped, but outside the digest it records.
@@ -250,8 +253,8 @@ DOCKER_PHASE_S = 2400
 DOCKER_OFFLINE_S = 900
 VM_CUT_WAIT_S = 900
 
-#: The placeholder model URL for ``debug config`` runs, which never call a model
-#: (port 9, discard: refused if anything ever did).
+#: The placeholder model URL for the starts that never call a model (port 9,
+#: discard: refused if anything ever did).
 NO_MODEL_URL = "http://127.0.0.1:9/v1"
 #: ``IFF_UP`` in ``/sys/class/net/<if>/flags``.
 IFF_UP = 0x1
@@ -729,10 +732,10 @@ def project_config(spec: str, base_url: str) -> Dict[str, Any]:
 
     The provider block is row 7's (``probe.opencode_config``), taken whole so
     the two probes drive OpenCode against the same stub the same way; only
-    ``plugin[]`` differs: the spec, never a directory.
+    ``plugins`` differs: the spec, never a directory.
     """
     config = _probe().opencode_config(Path(__file__).resolve().parent, base_url)
-    config["plugin"] = [spec]
+    config["plugins"] = [spec]
     return config
 
 
@@ -750,9 +753,22 @@ def _default_debug_paths(binary: str, env: Mapping[str, str], cwd: Path, diag: P
     return {"bounded": _bounded_view(bounded), "paths": paths}
 
 
-def _default_debug_config(binary: str, env: Mapping[str, str], cwd: Path, diag: Path,
+def _default_plugin_state(binary: str, env: Mapping[str, str], cwd: Path, spec: str, diag: Path,
                           label: str) -> Any:
-    return _probe().read_debug_config(binary, env, cwd, diag, label=label)
+    return _probe().read_plugin_state(binary, env, cwd, diag, label, spec)
+
+
+def _default_command(binary: str, env: Mapping[str, str], project: Path, spec: str,
+                     location: Path, diag: Path, label: str) -> Dict[str, Any]:
+    """``/multi-llm`` invoked once against the stub model (row 7's reading)."""
+    probe = _probe()
+    facts = probe.command_facts(location, SKILL_DIR_PLACEHOLDER)
+    with probe.StubModel(probe.text_scenario(label), diag, label, facts=facts) as stub:
+        write_project_config(project, spec, stub.base_url)
+        command = probe.invoke_command(binary, env, project, stub, package_dir=location, spec=spec,
+                                       diag=diag, label=label, token=SKILL_DIR_PLACEHOLDER)
+    write_project_config(project, spec, NO_MODEL_URL)
+    return command
 
 
 def _default_tool_call(binary: str, env: Mapping[str, str], project: Path, spec: str, tool: str,
@@ -780,7 +796,8 @@ class Steps:
 
     run: Callable[..., Any] = _default_run
     debug_paths: Callable[..., Dict[str, Any]] = _default_debug_paths
-    debug_config: Callable[..., Any] = _default_debug_config
+    plugin_state: Callable[..., Any] = _default_plugin_state
+    command: Callable[..., Dict[str, Any]] = _default_command
     tool_call: Callable[..., Dict[str, Any]] = _default_tool_call
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
@@ -966,9 +983,8 @@ class _Run:
 
 #: What a failed network attempt looks like in OpenCode's own log (``--print-logs``
 #: puts it on the run's stderr): a WARN or ERROR line naming a fetch, an install
-#: or a resolver/connection error. Measured on 1.19.4 offline: the config
-#: directory's ``@opencode-ai/plugin`` install holds the session's start for
-#: npm's retries (~70 s), then fails at WARN and the run goes on without it.
+#: or a resolver/connection error. Offline, the run goes on without what it
+#: could not fetch.
 _NETWORK_ATTEMPT = re.compile(
     r"level=(?:WARN|ERROR)\b.*(?:fetch|install|upgrade|update|github|registry|ECONN|EAI_|ENOTFOUND|"
     r"ETIMEDOUT|ENETUNREACH)", re.I)
@@ -1043,10 +1059,10 @@ class _Criteria:
     #: Criterion 1: the integrity npm serves, and the registry's tarball extracted.
     served_integrity: Optional[str] = None
     extracted: Optional[Path] = None
-    #: OpenCode's first start: what was installed before it, its ``debug
-    #: config``, the installed copies it left and the one payload location.
+    #: OpenCode's first start: what was installed before it, what it said it
+    #: loaded (``probe.PluginState``), the installed copies it left and the one payload location.
     preinstalled: List[str] = field(default_factory=list)
-    debug: Any = None
+    loaded: Any = None
     located_after: Dict[str, Any] = field(default_factory=dict)
     found: List[Path] = field(default_factory=list)
     location: Optional[Path] = None
@@ -1208,13 +1224,13 @@ def _first_start(env: _Criteria) -> bool:
     ctx, steps, iso, project, diag = env.ctx, env.steps, env.iso, env.project, env.diag
     preinstalled = [str(p) for p in find_installed(
         [iso.path(n) for n in ("home", "config", "data", "cache", "state")], ctx.name, ctx.version)]
-    debug = steps.debug_config(ctx.binary, iso.env, project, diag, "debug-config-first")
+    loaded = steps.plugin_state(ctx.binary, iso.env, project, ctx.spec, diag, "first-start")
     located_after = _locate(ctx, steps, iso, project, diag, "after-first-start")
     found = [Path(p) for p in located_after["found"]]
     location = found[0] if len(found) == 1 else None
     env.details["opencode_paths"] = located_after["debug_paths"]
     env.details["installed_before_first_start"] = preinstalled
-    env.preinstalled, env.debug, env.located_after = preinstalled, debug, located_after
+    env.preinstalled, env.loaded, env.located_after = preinstalled, loaded, located_after
     env.found, env.location = found, location
     return True
 
@@ -1225,7 +1241,7 @@ def _installed_tree_matches_candidate(env: _Criteria) -> bool:
     inside the probe's root, from the single registry at the served integrity."""
     ctx, probe, iso, root = env.ctx, env.probe, env.iso, env.root
     location, located_after, found = env.location, env.located_after, env.found
-    served_integrity, debug, state, details = env.served_integrity, env.debug, env.state, env.details
+    served_integrity, loaded, state, details = env.served_integrity, env.loaded, env.state, env.details
     problems = []
     registry_files = compare_tree(env.extracted, ctx.candidate)
     tree_evidence: Dict[str, Any] = {
@@ -1239,8 +1255,8 @@ def _installed_tree_matches_candidate(env: _Criteria) -> bool:
         problems.append("the registry's files are not the candidate "
                         f"(missing {registry_files['missing_count']}, unexpected "
                         f"{registry_files['unexpected_count']}, digest {registry_files['digest']})")
-    if debug.error:
-        problems.append(debug.error)
+    if loaded.error:
+        problems.append(loaded.error)
     if location is None:
         problems.append(f"OpenCode's first start left {len(found)} installed {ctx.spec} "
                         f"under {located_after['searched']}, not one")
@@ -1248,9 +1264,8 @@ def _installed_tree_matches_candidate(env: _Criteria) -> bool:
         installed = compare_tree(location, ctx.candidate)
         metadata = installer_metadata(install_root_of(location), location)
         origin = installed_origin(install_root_of(location), ctx.name)
-        origins = probe.installed_from([iso.opencode_config_dir],
-                                       Path(located_after["debug_paths"].get("cache", iso.opencode_cache_dir)),
-                                       ctx.read_registry)
+        origins = probe.installed_from(
+            Path(located_after["debug_paths"].get("cache", iso.opencode_cache_dir)), ctx.read_registry)
         tree_evidence.update(installed=installed, installer_metadata=metadata, origin=origin,
                              installed_from=origins)
         if not _is_under(location, root):
@@ -1304,15 +1319,14 @@ def _command_resolves_installed_skill(env: _Criteria) -> bool:
     """4. ``command_resolves_installed_skill``: ``/multi-llm`` is registered for
     the spec and resolves into the installed payload. No tool call runs on a
     payload that is missing or is not the candidate, so the run stops there."""
-    ctx, probe, location, debug = env.ctx, env.probe, env.location, env.debug
+    ctx, steps, probe, location = env.ctx, env.steps, env.probe, env.location
     if location is not None:
         env.surface = probe.payload_surface(location)
-        command = read_command(debug.config, location)
-        problems = list(_command_problems(command, ctx.spec))
-        env.run.decide(COMMAND, problems, {"command": command, "location": str(location),
-                                            "skill_dir": probe.skill_dir_of(location),
-                                            "debug_config": _bounded_view(debug.bounded)
-                                            if debug.bounded is not None else None})
+        command = steps.command(ctx.binary, env.iso.env, env.project, ctx.spec, location, env.diag,
+                                "command")
+        env.run.decide(COMMAND, _command_problems(command, ctx.spec),
+                       {"command": command, "location": str(location),
+                        "skill_dir": probe.skill_dir_of(location)})
     if location is None or not env.tree_ok:
         env.run.skip(env.names, "the installed payload is not the candidate; no tool call runs on it")
         return False
@@ -1393,9 +1407,9 @@ def _same_pin_restart_matches(env: _Criteria) -> bool:
                                     "status-before-restart")
     baseline, base_problems = _grade(baseline_call, "status", surface)
     before_restart = payload_state(location, ctx.candidate)
-    restart_debug = steps.debug_config(ctx.binary, iso.env, project, diag, "debug-config-restart")
+    restart_command = steps.command(ctx.binary, iso.env, project, ctx.spec, location, diag,
+                                    "command-restart")
     relocated = _locate(ctx, steps, iso, project, diag, "after-restart")
-    restart_command = read_command(restart_debug.config, location)
     after_restart = payload_state(Path(relocated["found"][0]), ctx.candidate) \
         if len(relocated["found"]) == 1 else None
     restart_call = steps.tool_call(ctx.binary, iso.env, project, ctx.spec, tool, probe.STATUS_ARGS,
@@ -1411,8 +1425,6 @@ def _same_pin_restart_matches(env: _Criteria) -> bool:
     problems += [f"after the restart: status: {p}" for p in restart_problems]
     problems += [f"after the restart: {p}" for p in _command_problems(restart_command, ctx.spec)]
     problems += [f"after the restart: {p}" for p in _ran_from(restarted, skill_dir)]
-    if restart_debug.error:
-        problems.append(restart_debug.error)
     if after_restart is None:
         problems.append(f"after the restart {len(relocated['found'])} installed {ctx.spec}, not one")
     else:
@@ -1430,11 +1442,9 @@ def _same_pin_restart_matches(env: _Criteria) -> bool:
     if behaviour(baseline) != behaviour(restarted):
         problems.append(f"status behaved differently after the restart: {behaviour(baseline)} -> "
                         f"{behaviour(restarted)}")
-    # Read again now: OpenCode's config-directory install runs in the background,
-    # so its lockfile may only exist by the end of the run.
-    origins = probe.installed_from([iso.opencode_config_dir],
-                                   Path(relocated["debug_paths"].get("cache", iso.opencode_cache_dir)),
-                                   ctx.read_registry)
+    # Read again now: whatever any start since has installed is in the cache.
+    origins = probe.installed_from(
+        Path(relocated["debug_paths"].get("cache", iso.opencode_cache_dir)), ctx.read_registry)
     env.details["installed_from"] = origins
     if origins["foreign"]:
         problems.append(f"by the end of the run OpenCode had installed packages from outside "
@@ -1481,28 +1491,11 @@ def run_criteria(ctx: Context, steps: Optional[Steps] = None) -> Dict[str, Any]:
     return env.result
 
 
-def read_command(config: Optional[Mapping[str, Any]], location: Path) -> Dict[str, Any]:
-    """``probe.check_command`` against the installed payload, minus its
-    directory-route verdict (``plugin_is_payload``), which an npm pin can never
-    satisfy and :func:`_command_problems` replaces with the exact-spec check."""
-    command = _probe().check_command(config, location, token=SKILL_DIR_PLACEHOLDER)
-    command.pop("plugin_is_payload", None)
-    return command
-
-
 def _command_problems(command: Mapping[str, Any], spec: str) -> List[str]:
-    """Row 7's command reading, for an npm pin: ``plugin[]`` is the spec, not a path."""
-    problems = []
-    if not command["registered"]:
-        problems.append("debug config has no command['multi-llm'] template")
-    elif not command["matches_payload"]:
-        problems.append("command['multi-llm'] is not the installed payload's own body")
-    if command["token_left"]:
-        problems.append("command['multi-llm'] still carries an unresolved {SKILL_DIR}")
-    if not command["skill_paths_inside"]:
-        problems.append(f"the template names skill paths outside the payload: {command['skill_paths']}")
+    """Row 7's command reading, for an npm pin: ``plugins`` is the spec, not a path."""
+    problems = list(_probe().command_problems(command))
     if command["plugin_specs"] != [spec]:
-        problems.append(f"plugin[] is {command['plugin_specs']}, not exactly [{spec!r}]")
+        problems.append(f"plugins is {command['plugin_specs']}, not exactly [{spec!r}]")
     return problems
 
 
@@ -1532,11 +1525,12 @@ def run_upgrade(ctx: Context, steps: Steps, run: _Run) -> Dict[str, Any]:
     evidence: Dict[str, Any] = {"previous_pin": ctx.previous_pin, "new_pin": ctx.spec}
 
     write_project_config(project, ctx.previous_pin, NO_MODEL_URL)
-    first = steps.debug_config(ctx.binary, iso.env, project, diag, "debug-config-previous")
+    first = steps.plugin_state(ctx.binary, iso.env, project, ctx.previous_pin, diag, "start-previous")
     prev_ctx = replace(ctx, name=previous_name, version=previous_version)
     located = _locate(prev_ctx, steps, iso, project, diag, "previous")
     if first.error or len(located["found"]) != 1:
-        problems.append(f"the previous pin did not install once ({first.error or located['found']})")
+        problems.append(f"the previous pin did not install and load once "
+                        f"({first.error or located['found']})")
         return _upgrade_verdict(run, problems, evidence)
     previous = Path(located["found"][0])
     evidence["before"] = {"version": json.loads((previous / "package.json").read_text(
@@ -1551,10 +1545,10 @@ def run_upgrade(ctx: Context, steps: Steps, run: _Run) -> Dict[str, Any]:
     problems += [f"previous pin: {p}" for p in _ran_from(graded, Path(probe.skill_dir_of(previous)))]
 
     write_project_config(project, ctx.spec, NO_MODEL_URL)
-    second = steps.debug_config(ctx.binary, iso.env, project, diag, "debug-config-upgraded")
+    second = steps.plugin_state(ctx.binary, iso.env, project, ctx.spec, diag, "start-upgraded")
     located = _locate(ctx, steps, iso, project, diag, "upgraded")
     if second.error or len(located["found"]) != 1:
-        problems.append(f"the new pin did not install once after the change "
+        problems.append(f"the new pin did not install and load once after the change "
                         f"({second.error or located['found']})")
         return _upgrade_verdict(run, problems, evidence)
     new = Path(located["found"][0])
@@ -1596,7 +1590,7 @@ def offline_env(env: Mapping[str, str]) -> Tuple[Dict[str, str], List[str]]:
     never set: once warm, the payload's own ``uv run --frozen --no-dev`` must
     work offline. ``OPENCODE_DISABLE_AUTOUPDATE`` is unset here, unlike in the
     networked phases (where a self-update would change the binary under
-    test): it was measured on 1.18.18 not to stop the update check anyway.
+    test): offline there is nothing to update from.
     """
     unset = ["OPENCODE_DISABLE_AUTOUPDATE", "UV_OFFLINE"]
     out = {k: v for k, v in env.items() if k not in unset}
@@ -1634,7 +1628,7 @@ def offline_operation(ctx: Context, state: Mapping[str, Any], steps: Optional[St
     payload_after = payload_state(location, ctx.candidate)
     after = network_snapshot(ctx, env, steps, diag, "after", scratch)
     # Recorded, never passed over: a fetch the run attempted and did without
-    # (the config directory's dependency install, an update check) is part of
+    # (an update check, say) is part of
     # what "offline" meant for this binary. A fetch the run NEEDED shows up as
     # the status call failing instead.
     return {"before": before, "after": after, "payload": {"before": payload_before,

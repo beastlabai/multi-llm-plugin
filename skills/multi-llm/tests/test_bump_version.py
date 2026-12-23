@@ -66,7 +66,7 @@ def _snapshot(root: Path) -> dict:
 def _opencode_package(text: str) -> dict:
     def walk(node):
         if isinstance(node, dict):
-            if node.get("name") == bump_version.NPM_NAME and "public_version" in node:
+            if node.get("name") == bump_version.NPM_NAME and "config_key" in node:
                 yield node
             for value in node.values():
                 yield from walk(value)
@@ -94,7 +94,7 @@ class TestTheBump:
     def test_each_reader_now_sees_the_new_version(self, root):
         public_before = _opencode_package(
             (root / "skills/multi-llm/hosts/capabilities.yaml").read_text(encoding="utf-8")
-        )["public_version"]
+        ).get("public_version")
         bump_version.bump(root, NEXT, regenerate=False)
         read = lambda p: (root / p).read_text(encoding="utf-8")  # noqa: E731
         assert release_history.version_in(read(bump_version.OWNER)) == NEXT
@@ -104,7 +104,7 @@ class TestTheBump:
         assert json.loads(read("packaging/opencode/package.json"))["version"] == NEXT
         package = _opencode_package(read("skills/multi-llm/hosts/capabilities.yaml"))
         assert package["version"] == NEXT
-        assert package["public_version"] == public_before
+        assert package.get("public_version") == public_before
         readme = read("packaging/opencode/README.md")
         assert f"{bump_version.NPM_NAME}@{NEXT}" in readme
         assert f"{bump_version.NPM_NAME}@{CURRENT}" not in readme
@@ -182,7 +182,7 @@ class TestRefusals:
         path = root / "skills/multi-llm/hosts/capabilities.yaml"
         text = path.read_text(encoding="utf-8")
         text = re.sub(rf'(name: {bump_version.NPM_NAME}\n\s+version: )"[^"]+"',
-                      r'\1"0.0.9"', text)
+                      rf'\1"0.0.9"\n      public_version: "{CURRENT}"', text)
         path.write_text(text, encoding="utf-8")
         assert bump_version.bump(root, NEXT, regenerate=False) == 1
         assert "capabilities.yaml: expected the version" in capsys.readouterr().err

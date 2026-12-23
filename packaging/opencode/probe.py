@@ -12,27 +12,42 @@ Run it as::
 
 **What it proves**, and only by observation: the tarball the gate packed,
 extracted into a temporary directory and named in an isolated OpenCode's
-``plugin[]`` as that **directory**, (1) registers ``command["multi-llm"]`` with
-the payload's own command body, resolved against the payload and carrying no
+``plugins`` as that **directory**, (1) registers a ``/multi-llm`` command that,
+invoked, submits the text typed after it exactly as typed, a blank line and the
+payload's own instructions, resolved against the payload and carrying no
 ``{SKILL_DIR}`` token; (2) registers the ``multi_llm`` tool, which OpenCode
 advertises in the ``tools[]`` of its model request; and (3) runs ``init`` and
 then ``status`` through that tool, each handing its documented result back to
 the model. In a project with an initial commit and in one with none.
 
-**What it does not take as proof.** A config entry (``plugin[]`` lists a path
-whether or not anything loaded from it); an exit code of zero (a plugin whose
-tool hook registers nothing exits 0 too, the silent death the plugin source is
-written against); importing the factory in Node (that is not OpenCode loading
-it). So the tool is proved from the model's side of the wire: the localhost stub
+**What it does not take as proof.** A config entry (``plugins`` lists a path
+whether or not anything loaded from it); a command name in OpenCode's list (it
+says nothing about what the command submits, and a config file's command of the
+same name hides the plugin's); an exit code of zero (a plugin that registers
+nothing exits 0 too, the silent death the plugin source is written against);
+importing the module in Node (that is not OpenCode loading it). So both are
+proved from the model's side of the wire. The command is invoked through
+OpenCode's own API and read as the prompt that reached the model; the tool: the localhost stub
 model (``tests/container/stub_server.py``, its chat-completions
 ``scripted_tool_call`` leg) logs the ``tools[]`` OpenCode advertised, answers
 with one ``multi_llm`` call, and logs the ``role: "tool"`` message that carries
 the result back. That text must hash to what OpenCode's own ``tool_use`` event
 says the tool returned, and must carry the dispatcher's ``MULTI_LLM_RESULT``.
 
-**Never a ``.tgz`` in ``plugin[]``** (:func:`opencode_config` refuses one). The
-loader treats a tarball path as its containing directory and never opens the
-archive, so a tarball lying beside a staged build would load the build and pass.
+**Never a ``.tgz`` in ``plugins``** (:func:`opencode_config` refuses one): the
+loader takes package names and directories, never an archive on disk.
+
+**Every OpenCode is private.** ``run`` gets ``--standalone``; what has to be
+asked over the API (:class:`PrivateServer`) is a ``serve`` of this probe's own,
+on a loopback port with a password only this process holds. A bare ``run``, a
+listing command or ``debug config`` would attach to the invoking user's shared
+background service, or start one that outlives the probe.
+
+**The resolved configuration is never written down.** ``GET /api/config``
+answers with every credential in plaintext (measured). It is read over
+HTTP into memory and reduced at once to plugin names, command names and file
+paths (:func:`reduce_config`); a failure names the request and its HTTP status,
+never an answer's text.
 
 **Isolation** (:func:`isolated_env`). Nothing in this process is reassigned: the
 children get an environment built from nothing and rooted at a fresh
@@ -43,18 +58,18 @@ other families in :data:`CLEARED_PREFIXES` left behind and named in the
 evidence. ``PATH`` is kept, minus the virtualenv this script runs in, with the
 pinned binary's directory first.
 
-**The registry** (:func:`discover_registry_settings`). OpenCode installs
-``@opencode-ai/plugin`` into every config directory it loads, in the
-background, through the npm config loader and Arborist bundled in its binary, so
+**The registry** (:func:`discover_registry_settings`). OpenCode installs an npm
+plugin spec through the npm config loader and Arborist bundled in its binary, so
 which registry it resolves from is a setting this gate has to own rather than
-inherit. Which setting the binary honours is measured, not assumed: one launch
-per candidate (an ``npm_config_registry`` variable, a ``.npmrc`` in the isolated
-home, a ``bunfig.toml``), each naming a localhost recording registry that only
-that candidate points at. ``npm_config_registry``, the setting the isolated
-environment carries, must be honoured; the others are recorded. After the runs,
-the config directory's own ``package-lock.json`` names where every package it
-installed came from (:func:`installed_from`), and each must be the single
-registry.
+inherit. Which setting the binary honours is measured, not assumed: one private
+server per candidate (an ``npm_config_registry`` variable, a ``.npmrc`` in the
+isolated home, a ``bunfig.toml``), each configured with a plugin nobody published
+and naming a localhost recording registry that only that candidate points at.
+``npm_config_registry``, the setting the isolated environment carries, must be
+honoured; the others are recorded. After the runs, every ``package-lock.json``
+in OpenCode's npm cache names where each package it installed came from
+(:func:`installed_from`), and each must be the single registry. Loading a
+directory installs nothing (measured), so this row normally has none.
 
 **Cold first use.** uv's cache is empty and private to ``probe_root``, so the
 first tool call's ``uv run --frozen --no-dev`` installs the payload's runtime
@@ -87,15 +102,14 @@ commit to the fixture is the one thing never done here.
 **Evidence.** ``--out`` always gets the row-7 JSON
 (``plans/opencode-plugin-publish.impl-contract.md``), with ``"pass": false`` and
 ``failures`` on a refusal. Exit 0 only when every assertion passed. Diagnostics
-(each child's stdout and stderr, the stub's scenarios and request logs, the
-``debug config`` output) stay under ``probe_root/diagnostics``, whose path is
+(each child's stdout and stderr, the stub's scenarios and request logs) stay under ``probe_root/diagnostics``, whose path is
 printed on failure; ``probe_root`` is removed only after a pass without
 ``--keep``.
 
 **The building blocks are a library**, importable without side effects, for the
 registry-install probe to reuse: :func:`isolated_env` and :func:`materialize`,
-:func:`run_bounded`, :func:`read_debug_config` and :func:`check_command`,
-:class:`StubModel`, :func:`scripted_call_scenario`, :func:`opencode_config`,
+:func:`run_bounded`, :class:`PrivateServer` with :func:`read_plugin_state` and
+:func:`invoke_command`, :class:`StubModel`, :func:`scripted_call_scenario`, :func:`opencode_config`,
 :func:`drive_scripted_call` (with :func:`assess_call`),
 :func:`discover_registry_settings` (with :class:`RecordingRegistry`) and
 :func:`installed_from`.
@@ -104,12 +118,15 @@ registry-install probe to reuse: :func:`isolated_env` and :func:`materialize`,
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import socketserver
@@ -121,6 +138,9 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -141,7 +161,7 @@ if str(REPO_ROOT / "packaging") not in sys.path:
 from common import procgroup  # noqa: E402
 
 ROW = "7"
-#: The slash command the plugin's ``config`` hook injects (``COMMAND_NAME`` in
+#: The slash command the plugin registers (``COMMAND_NAME`` in
 #: ``src/index.mjs``). The tool's name is not spelled here: it is the payload's
 #: own ``dist/cli-surface.json`` ``tool_name``.
 COMMAND_NAME = "multi-llm"
@@ -163,6 +183,9 @@ PROVIDERS_FILE = ".multi-llm/providers.yaml"
 #: plugin's ``validateArgs`` refuses a missing one before anything runs.
 INIT_ARGS = {"mode": "init", "plan": "", "question": "", "revs": "", "extra_flags": []}
 STATUS_ARGS = {"mode": "status", "plan": PLAN, "question": "", "revs": "", "extra_flags": []}
+#: What the command is invoked with. Quotes, a run of spaces, a ``$`` and a
+#: backslash: anything that parsed or re-joined the argument text would change it.
+COMMAND_ARGUMENTS = f'--status "{PLAN}"  $HOME \\ --two  spaces'
 #: The run view's line for a plan with no run, which is what ``status``'s exit 2
 #: means on a fresh plan ("2 = non-terminal (still running, or no run
 #: recorded)", ``utils/run_status.py``'s exit-code epilog).
@@ -171,7 +194,14 @@ NO_RUN_LINE = "no run recorded"
 #: Budgets in seconds, each a ceiling on one child. ``opencode run``'s is the
 #: cold one: its first tool call syncs the payload's runtime from the network.
 GIT_BUDGET_S = 60
-DEBUG_CONFIG_BUDGET_S = 120
+SERVER_START_BUDGET_S = 60
+#: One API request: every answer read here comes from the server's memory.
+API_BUDGET_S = 30
+#: From a server's start to its plugin being loaded or refused, a cold npm
+#: install of the spec included.
+PLUGIN_BUDGET_S = 180
+#: From invoking the command to its prompt reaching the model.
+COMMAND_BUDGET_S = 60
 RUN_BUDGET_S = 600
 DISCOVERY_BUDGET_S = 90
 STUB_START_BUDGET_S = 20
@@ -181,7 +211,8 @@ KILL_GRACE_S = 5
 #: step runner derives its grace from this). The sweeps run one after another,
 #: innermost first, each giving its child :data:`KILL_GRACE_S` after SIGTERM:
 #: the bounded child's session (:func:`run_bounded`, an ``opencode run`` and
-#: everything it started), then the stub model (:meth:`StubModel.__exit__`).
+#: everything it started) or a private server's (:meth:`PrivateServer.__exit__`),
+#: never both, then the stub model (:meth:`StubModel.__exit__`).
 #: Nothing else a probe holds open needs one: the recording registry is a
 #: thread of this process.
 SWEEP_STAGES = 2
@@ -212,14 +243,13 @@ _PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy
 REGISTRY_CANDIDATES = ("npm_config_registry", "home_npmrc", "bunfig")
 #: The one the isolated environment carries, and so the one that must be honoured.
 REGISTRY_SETTING = "npm_config_registry"
+#: The plugin those servers ask a registry for: this project's own name, at a
+#: dist-tag it never publishes.
+DISCOVERY_SPEC = "opencode-multi-llm@registry-discovery"
 
-#: OpenCode's session-title prompts (``scripted_opencode_read_deny.yaml``'s
-#: rule, verbatim). Answered as text; the scripted call never touches them.
-TITLE_PATTERN = (
-    "Generate a concise, sentence-case title|You are a title generator\\. You "
-    "output ONLY a thread title|Generate a short title \\(four words or less\\)|"
-    "You are tasked with generating the session title"
-)
+#: OpenCode's session-title prompt (``scripted_opencode_read_deny.yaml``'s rule,
+#: verbatim). Answered as text; the scripted call never touches it.
+TITLE_PATTERN = "You name conversations so the user can find them later"
 
 
 class ProbeError(RuntimeError):
@@ -367,6 +397,9 @@ def isolated_env(root: Path, *, binary: str, registry: Optional[str],
         # the binary under test.
         "OPENCODE_DISABLE_AUTOUPDATE": "1",
         "OPENCODE_DISABLE_MODELS_FETCH": "1",
+        # `--log-level` reaches only the client half of `run`; the private
+        # server reads this, and WARN is where a failed fetch is logged.
+        "OPENCODE_LOG_LEVEL": "warn",
         # npm's own files, empty: the user file is what a maintainer's `.npmrc`
         # would otherwise be read as, the global one what a system prefix holds.
         "npm_config_cache": paths["npm_cache"],
@@ -646,29 +679,33 @@ def is_inside(path: str, parent: Path) -> bool:
 _ARCHIVE_SUFFIXES = (".tgz", ".tar.gz", ".tar", ".zip")
 
 
+def stub_provider(base_url: str) -> Dict[str, Any]:
+    """The stub model's ``providers`` entry. The package is one of the binary's
+    own, so nothing is installed for it."""
+    return {
+        "name": PROVIDER, "package": "@opencode/ai/providers/openai-compatible",
+        "settings": {"baseURL": base_url, "apiKey": "row7-probe-not-a-key"},
+        "models": {MODEL: {"name": MODEL}},
+    }
+
+
 def opencode_config(plugin_dir: Path, base_url: str) -> Dict[str, Any]:
     """An ``opencode.json`` loading ``plugin_dir`` and serving the stub model.
 
-    Refuses anything but an existing directory for ``plugin[]``: a ``.tgz``
-    entry loads whatever directory the archive sits in and never the archive,
-    so it can pass beside a staged build without proving anything about the
+    Refuses anything but an existing directory for ``plugins``: OpenCode loads
+    no archive from disk, so a ``.tgz`` entry could prove nothing about the
     tarball.
     """
     spec = str(plugin_dir)
     if spec.lower().endswith(_ARCHIVE_SUFFIXES):
-        raise ProbeError(f"refusing an archive in plugin[]: {spec} (extract it and name the directory)")
+        raise ProbeError(f"refusing an archive in plugins: {spec} (extract it and name the directory)")
     if not Path(spec).is_dir():
-        raise ProbeError(f"plugin[] must name an extracted package directory: {spec}")
+        raise ProbeError(f"plugins must name an extracted package directory: {spec}")
     return {
         "$schema": "https://opencode.ai/config.json",
-        "plugin": [spec],
-        "provider": {PROVIDER: {
-            "npm": "@ai-sdk/openai-compatible", "name": PROVIDER,
-            "options": {"baseURL": base_url, "apiKey": "row7-probe-not-a-key"},
-            "models": {MODEL: {"name": MODEL, "tool_call": True}},
-        }},
+        "plugins": [spec],
+        "providers": {PROVIDER: stub_provider(base_url)},
         "model": f"{PROVIDER}/{MODEL}",
-        "small_model": f"{PROVIDER}/{MODEL}",
     }
 
 
@@ -679,28 +716,218 @@ def write_project_config(project: Path, plugin_dir: Path, base_url: str) -> Path
     return path
 
 
+# ---------------------------------------------------------------------------
+# A private server, and what it says about the plugin
+# ---------------------------------------------------------------------------
+
+_LISTENING = re.compile(r"\bhttp://127\.0\.0\.1:([0-9]+)")
+
+
+class PrivateServer:
+    """``opencode serve`` on a free loopback port, with a password of its own.
+
+    A context manager. The server gets ``env`` and ``cwd`` (its default
+    location, so an API request that names none is about that project), leads
+    its own session and is stopped with everything it started. Its two streams
+    go to ``diag``; the password goes to its environment alone.
+
+    An answer can carry credentials (``GET /api/config`` does), so
+    :meth:`request` returns it and a failure never quotes it: the message names
+    the method, the path and the HTTP status.
+    """
+
+    USER = "opencode"
+
+    def __init__(self, binary: str, env: Mapping[str, str], cwd: Path, diag: Path, label: str,
+                 start_budget_s: float = SERVER_START_BUDGET_S):
+        self.binary = binary
+        self.env = dict(env)
+        self.cwd = Path(cwd)
+        self.stdout = Path(diag) / f"{label}.serve.stdout.txt"
+        self.stderr = Path(diag) / f"{label}.serve.stderr.txt"
+        self.start_budget_s = start_budget_s
+        self.port: Optional[int] = None
+        self._password = secrets.token_hex(16)
+        self._proc: Optional["subprocess.Popen[bytes]"] = None
+        # No proxy: the server is on loopback, whatever this process inherited.
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def __enter__(self) -> "PrivateServer":
+        self.stdout.parent.mkdir(parents=True, exist_ok=True)
+        kwargs: Dict[str, Any] = (
+            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+            else {"start_new_session": True})
+        try:
+            with open(self.stdout, "wb") as out, open(self.stderr, "wb") as err, held_exit_signals():
+                self._proc = subprocess.Popen(
+                    [self.binary, "serve", "--hostname", "127.0.0.1", "--port", "0"],
+                    cwd=str(self.cwd), env={**self.env, "OPENCODE_PASSWORD": self._password},
+                    stdin=subprocess.DEVNULL, stdout=out, stderr=err, **kwargs)
+            deadline = time.monotonic() + self.start_budget_s
+            while self.port is None:
+                found = _LISTENING.search(self.stdout.read_text(encoding="utf-8", errors="replace"))
+                if found:
+                    self.port = int(found.group(1))
+                elif self._proc.poll() is not None:
+                    raise ProbeError(f"opencode serve exited {self._proc.returncode} before it "
+                                     f"listened; see {self.stderr}")
+                elif time.monotonic() > deadline:
+                    raise ProbeError(f"opencode serve did not listen within {self.start_budget_s:.0f}s")
+                else:
+                    time.sleep(0.05)
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            with held_exit_signals():
+                if proc.poll() is None:
+                    _stop(proc)
+                elif os.name != "nt":
+                    procgroup.signal_group(proc.pid, signal.SIGKILL, session=True)
+
+    def request(self, method: str, path: str, body: Optional[Mapping[str, Any]] = None,
+                budget_s: float = API_BUDGET_S) -> Any:
+        """The answer's JSON (``None`` for an empty one), or :class:`ProbeError`."""
+        what = f"opencode {method} {path}"
+        token = base64.b64encode(f"{self.USER}:{self._password}".encode("ascii")).decode("ascii")
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}", method=method,
+            data=None if body is None else json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": f"Basic {token}"})
+        try:
+            with self._opener.open(request, timeout=budget_s) as answer:
+                raw = answer.read()
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise ProbeError(f"{what} answered HTTP {exc.code}") from None
+        except TimeoutError:
+            raise ProbeError(f"{what} did not answer within {budget_s:.0f}s") from None
+        except (OSError, urllib.error.URLError, http.client.HTTPException) as exc:
+            timed_out = isinstance(getattr(exc, "reason", None), TimeoutError)
+            raise ProbeError(f"{what} did not answer within {budget_s:.0f}s" if timed_out else
+                             f"{what} could not be asked ({type(exc).__name__})") from None
+        if not raw.strip():
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            # The parser's own message can quote the text it stopped at.
+            raise ProbeError(f"{what} answered no JSON") from None
+
+
+_URL_USERINFO = re.compile(r"//[^/@\s]*@")
+
+
+def _plugin_spec(entry: Any) -> Optional[str]:
+    """A ``plugins`` entry's package or path. Its options are dropped, and any
+    ``user:token@`` a Git URL carries is blanked."""
+    if isinstance(entry, dict):
+        entry = entry.get("package")
+    return _URL_USERINFO.sub("//", entry) if isinstance(entry, str) else None
+
+
+def reduce_config(layers: Any) -> Dict[str, List[str]]:
+    """``GET /api/config``'s layers, lowest first, as the only fields this probe uses.
+
+    ``documents`` (the config files in force), ``plugin_specs`` and
+    ``command_names`` (the commands config files define, which win over a
+    plugin's of the same name). Built field by field, so a key nobody approved
+    cannot come along.
+    """
+    if not isinstance(layers, list):
+        raise ProbeError("opencode GET /api/config did not answer a list of layers")
+    documents: List[str] = []
+    specs: List[str] = []
+    commands: List[str] = []
+    for layer in layers:
+        if not isinstance(layer, dict) or layer.get("type") != "document":
+            continue
+        if isinstance(layer.get("path"), str):
+            documents.append(layer["path"])
+        info = layer.get("info")
+        if not isinstance(info, dict):
+            continue
+        plugins = info.get("plugins")
+        specs += [spec for spec in map(_plugin_spec, plugins if isinstance(plugins, list) else []) if spec]
+        named = info.get("commands")
+        commands += [str(name) for name in (named if isinstance(named, dict) else {})]
+    return {"documents": documents, "plugin_specs": specs, "command_names": commands}
+
+
+def _location_data(answer: Any, what: str) -> List[Dict[str, Any]]:
+    """The ``data`` list of a per-location answer."""
+    data = answer.get("data") if isinstance(answer, dict) else None
+    if not isinstance(data, list):
+        raise ProbeError(f"opencode {what} did not answer a list")
+    return [item for item in data if isinstance(item, dict)]
+
+
 @dataclass(frozen=True)
-class DebugConfig:
-    bounded: Optional[Bounded]
-    config: Optional[Dict[str, Any]]
-    error: Optional[str]
+class PluginState:
+    """What a private server says it loaded, and from which configuration."""
+
+    spec: str
+    plugins: Tuple[Dict[str, Any], ...] = ()
+    config: Optional[Dict[str, List[str]]] = None
+    error: Optional[str] = None
+
+    @property
+    def active(self) -> bool:
+        return any(p["target"] and _spec_path(p["target"]) == _spec_path(self.spec)
+                   and p["status"] == "active" for p in self.plugins)
 
 
-def read_debug_config(binary: str, env: Mapping[str, str], cwd: Path, diag: Path,
-                      label: str = "debug-config",
-                      budget_s: float = DEBUG_CONFIG_BUDGET_S) -> DebugConfig:
-    """``opencode debug config`` in ``cwd``, parsed. Never ``--pure``: that drops plugins."""
-    bounded = run_bounded([binary, "debug", "config"], cwd=cwd, env=env, budget_s=budget_s,
-                          stdout=diag / f"{label}.json", stderr=diag / f"{label}.stderr.txt")
-    if bounded.killed or bounded.returncode != 0:
-        return DebugConfig(bounded, None, f"opencode debug config: {bounded.describe()}")
+def _loaded_plugins(server: PrivateServer) -> Tuple[Dict[str, Any], ...]:
+    """Every plugin that is not one of OpenCode's own, and whether it loaded.
+
+    Never a failure's text: it is the plugin's own exception, and the server's
+    log has it.
+    """
+    listed = []
+    for item in _location_data(server.request("GET", "/api/plugin"), "GET /api/plugin"):
+        source = item.get("source") if isinstance(item.get("source"), dict) else {}
+        if source.get("type") == "builtin":
+            continue
+        state = item.get("state") if isinstance(item.get("state"), dict) else {}
+        listed.append({"id": item.get("id"), "source": source.get("type"),
+                       "target": _plugin_spec(source.get("target") or source.get("path")),
+                       "version": source.get("version"), "status": state.get("status")})
+    return tuple(listed)
+
+
+def wait_for_plugin(server: PrivateServer, spec: str, budget_s: float = PLUGIN_BUDGET_S) -> PluginState:
+    """``spec``'s state once OpenCode has loaded or refused it.
+
+    The server answers before its plugins are loaded and installs a missing npm
+    package in the background, listing it only when that ended.
+    """
+    config = reduce_config(server.request("GET", "/api/config"))
+    deadline = time.monotonic() + budget_s
+    while True:
+        plugins = _loaded_plugins(server)
+        ours = [p for p in plugins if p["target"] and _spec_path(p["target"]) == _spec_path(spec)]
+        if ours:
+            error = None if ours[0]["status"] == "active" else \
+                f"opencode did not load {spec}: its state is {ours[0]['status']!r}"
+            return PluginState(spec, plugins, config, error)
+        if time.monotonic() > deadline:
+            return PluginState(spec, plugins, config,
+                               f"opencode listed no plugin {spec} within {budget_s:.0f}s")
+        time.sleep(0.2)
+
+
+def read_plugin_state(binary: str, env: Mapping[str, str], cwd: Path, diag: Path, label: str,
+                      spec: str) -> PluginState:
+    """:func:`wait_for_plugin` on a private server started for it alone."""
     try:
-        config = json.loads(bounded.stdout.read_text(encoding="utf-8"))
-    except ValueError as exc:
-        return DebugConfig(bounded, None, f"opencode debug config printed no JSON ({exc})")
-    if not isinstance(config, dict):
-        return DebugConfig(bounded, None, "opencode debug config printed JSON that is not an object")
-    return DebugConfig(bounded, config, None)
+        with PrivateServer(binary, env, cwd, diag, label) as server:
+            return wait_for_plugin(server, spec)
+    except ProbeError as exc:
+        return PluginState(spec, error=str(exc))
 
 
 _FRONTMATTER = re.compile(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$")
@@ -708,11 +935,11 @@ _SKILL_PATH = re.compile(r"(?:[A-Za-z]:)?[/\\][^\s\"'`]*?[/\\]skills[/\\]multi-l
 
 
 def expected_template(package_dir: Path, token: str) -> str:
-    """The template the payload's ``config`` hook must register.
+    """The instructions the payload's command must submit after the arguments.
 
     ``dist/command.md`` with its frontmatter split off and every ``token``
-    resolved to the payload's skill directory: ``injectCommand`` in
-    ``src/index.mjs``, done again from the payload's own bytes.
+    resolved to the payload's skill directory, worked out again from the
+    payload's own bytes.
     """
     raw = (Path(package_dir) / "dist" / "command.md").read_text(encoding="utf-8")
     body = skill_dir_of(package_dir).join(raw.split(token))
@@ -720,51 +947,151 @@ def expected_template(package_dir: Path, token: str) -> str:
     return match.group(2) if match else body
 
 
-def check_command(config: Optional[Mapping[str, Any]], package_dir: Path,
-                  token: Optional[str] = None) -> Dict[str, Any]:
-    """What ``debug config`` says about the command and the plugin that made it.
+def command_facts(package_dir: Path, token: str, arguments: str = COMMAND_ARGUMENTS) -> Dict[str, str]:
+    """What to look for in the prompt the command sent to the model (the stub's
+    ``--facts``): each a name and a pattern, matched against the whole request.
 
-    ``registered``: ``command["multi-llm"]`` carries a non-empty template.
-    ``matches_payload``: that template is the payload's own body resolved
-    against the payload (:func:`expected_template`). ``token_left``: a
-    ``{SKILL_DIR}`` survived. ``skill_paths``: every absolute
-    ``…/skills/multi-llm`` the template names (the current body routes to the
-    tool and names none), each of which must be inside the payload.
-    ``plugin_specs``: the ``plugin[]`` entries OpenCode resolved, which must be
-    the payload directory alone.
+    ``command_prompt`` is the contract: the argument text exactly as typed, a
+    blank line, the payload's instructions, and nothing else on those lines. The
+    others say which part was wrong when that one did not hold.
+    """
+    body = re.escape(expected_template(package_dir, token).strip())
+    typed = re.escape(arguments)
+    exact = {
+        "command_prompt": rf"(?:\A|\n){typed}\n\n\s*{body}\s*(?:\n|\Z)",
+        "command_arguments": rf"(?:\A|\n){typed}(?:\n|\Z)",
+        "command_instructions": body,
+        "token_left": re.escape(token),
+        "placeholder_left": r"\$ARGUMENTS",
+    }
+    return {name: f"(?-i:{pattern})" for name, pattern in exact.items()}
+
+
+def invoke_command(binary: str, env: Mapping[str, str], project: Path, stub: "StubModel", *,
+                   package_dir: Path, spec: str, diag: Path, label: str,
+                   token: Optional[str] = None,
+                   budget_s: float = COMMAND_BUDGET_S) -> Dict[str, Any]:
+    """``/multi-llm`` run in ``project`` through a private server's API, and what it did.
+
+    ``stub`` must be armed with :func:`command_facts` of ``package_dir``, and
+    the project's config must name it. OpenCode 2 has no command-line way to run
+    a slash command (``run "/multi-llm x"`` is sent as plain text), so this is
+    the request its own interface makes.
+
+    * ``registered``: OpenCode lists the command and accepted the invocation;
+    * ``matches_payload``: the prompt that reached the model is the typed
+      arguments, a blank line and the payload's own instructions
+      (:func:`command_facts`); ``arguments_verbatim`` and
+      ``instructions_match`` are its two halves;
+    * ``token_left`` / ``placeholder_left``: a ``{SKILL_DIR}`` or
+      ``$ARGUMENTS`` reached the model;
+    * ``skill_paths``: every absolute ``…/skills/multi-llm`` the instructions
+      name (the current body routes to the tool and names none), each of which
+      must be inside the payload;
+    * ``plugin_specs``: the ``plugins`` entries in force, ``plugin_is_payload``
+      whether they are ``package_dir`` alone, ``plugin_state`` what OpenCode
+      says it loaded, ``shadowed_by_config`` whether a config file defines a
+      command of the same name, which would hide the plugin's.
+
+    ``error`` names the step that did not get an answer.
     """
     token = token or _sibling("build").SKILL_DIR_PLACEHOLDER
-    command = ((config or {}).get("command") or {}).get(COMMAND_NAME)
-    template = command.get("template") if isinstance(command, dict) else None
-    plugins = [str(p) for p in ((config or {}).get("plugin") or [])]
-    origins = [o.get("spec") for o in ((config or {}).get("plugin_origins") or []) if isinstance(o, dict)]
+    paths = sorted(set(_SKILL_PATH.findall(expected_template(package_dir, token))))
+    state = PluginState(spec)
+    listed = accepted = False
+    prompts: List[Mapping[str, Any]] = []
+    error: Optional[str] = None
+    try:
+        with PrivateServer(binary, env, project, diag, label) as server:
+            state = wait_for_plugin(server, spec)
+            commands = _location_data(server.request("GET", "/api/command"), "GET /api/command")
+            listed = any(item.get("name") == COMMAND_NAME for item in commands)
+            session = server.request("POST", "/api/session", {"location": {"directory": str(project)}})
+            session_id = ((session or {}).get("data") or {}).get("id")
+            if not isinstance(session_id, str):
+                raise ProbeError("opencode POST /api/session answered no session id")
+            server.request("POST", f"/api/session/{urllib.parse.quote(session_id)}/command",
+                           {"name": COMMAND_NAME, "text": COMMAND_ARGUMENTS})
+            accepted = True
+            deadline = time.monotonic() + budget_s
+            while not prompts and time.monotonic() < deadline:
+                time.sleep(0.1)
+                # The title request carries no tools; the turn itself does.
+                prompts = [entry for entry in stub.entries() if entry.get("has_tools")]
+            if not prompts:
+                raise ProbeError(f"the command's prompt never reached the model within {budget_s:.0f}s")
+    except ProbeError as exc:
+        error = str(exc)
+    facts = set(prompts[0].get("facts") or []) if prompts else set()
+    config = state.config or {"plugin_specs": [], "command_names": [], "documents": []}
     package_real = os.path.realpath(str(package_dir))
-    specs_ok = bool(plugins) and all(
-        _spec_path(spec) == package_real for spec in plugins) and not any(
-        spec.lower().endswith(_ARCHIVE_SUFFIXES) for spec in plugins)
-    registered = isinstance(template, str) and bool(template.strip())
-    paths = sorted(set(_SKILL_PATH.findall(template))) if registered else []
     return {
-        "registered": registered,
-        "matches_payload": registered and template == expected_template(package_dir, token),
-        "token_left": bool(registered and token in template),
+        "listed": listed,
+        "registered": listed and accepted,
+        "matches_payload": "command_prompt" in facts,
+        "arguments_verbatim": "command_arguments" in facts,
+        "instructions_match": "command_instructions" in facts,
+        "token_left": "token_left" in facts,
+        "placeholder_left": "placeholder_left" in facts,
         "skill_paths": paths,
         "skill_paths_inside": all(is_inside(p, package_dir) for p in paths),
-        "plugin_specs": plugins,
-        "plugin_origins": origins,
-        "plugin_is_payload": specs_ok,
+        "plugin_specs": config["plugin_specs"],
+        "plugin_state": list(state.plugins),
+        "plugin_is_payload": state.active and bool(config["plugin_specs"]) and all(
+            _spec_path(entry) == package_real for entry in config["plugin_specs"]),
+        "shadowed_by_config": COMMAND_NAME in config["command_names"],
+        "error": error or state.error,
     }
 
 
+def command_problems(command: Mapping[str, Any]) -> List[str]:
+    """What an :func:`invoke_command` result does not show, its ``plugins``
+    entries aside (a directory for row 7, an npm pin for the registry check)."""
+    problems = []
+    if command["error"]:
+        problems.append(command["error"])
+    if not command["registered"]:
+        problems.append(f"opencode registered no /{COMMAND_NAME} command it would run")
+    elif not command["matches_payload"]:
+        wrong = [text for held, text in (
+            (command["arguments_verbatim"], "the arguments are not on lines of their own as typed"),
+            (command["instructions_match"], "the instructions are not the payload's own"),
+        ) if not held] or ["the arguments and the instructions are not joined by one blank line"]
+        problems.append(f"/{COMMAND_NAME} did not submit the arguments, a blank line and the "
+                        f"payload's instructions: {'; '.join(wrong)}")
+    if command["token_left"]:
+        problems.append(f"/{COMMAND_NAME} still carries an unresolved skill-dir token")
+    if command["placeholder_left"]:
+        problems.append(f"/{COMMAND_NAME} still carries a $ARGUMENTS placeholder")
+    if command["shadowed_by_config"]:
+        problems.append(f"a config file defines /{COMMAND_NAME} too, which hides the plugin's")
+    if not command["skill_paths_inside"]:
+        problems.append(f"the instructions name skill paths outside the payload: {command['skill_paths']}")
+    return problems
+
+
 def _spec_path(spec: str) -> str:
+    """A path spec's real path; a package name, which is no path, unchanged."""
     if spec.startswith("file://"):
         spec = spec[len("file://"):]
-    return os.path.realpath(spec)
+    return os.path.realpath(spec) if os.path.isabs(spec) else spec
 
 
 # ---------------------------------------------------------------------------
 # The stub model
 # ---------------------------------------------------------------------------
+
+def text_scenario(name: str) -> Dict[str, Any]:
+    """A stub scenario that only talks: a title for a title prompt, else ``OK``."""
+    return {
+        "name": f"opencode_row7_{name}",
+        "description": "row-7 probe: a turn whose prompt is graded, answered as text",
+        "prompts": [
+            {"pattern": TITLE_PATTERN, "content": "Row seven probe"},
+            {"pattern": "^", "content": "OK"},
+        ],
+    }
+
 
 def scripted_call_scenario(tool_name: str, arguments: Mapping[str, Any], call_id: str) -> Dict[str, Any]:
     """A stub scenario: one ``tool_name`` call per request that advertises it.
@@ -798,12 +1125,16 @@ class StubModel:
     A context manager: the server binds port 0 and publishes the port it got
     (no pick-then-bind race), its stdout and stderr and its request log stay in
     ``diag``, and it is stopped on exit. Each entry of :meth:`entries` is one
-    request, written before its response was sent.
+    request, written before its response was sent. ``facts`` arms the server's
+    prompt-fact probe: an entry then names the patterns its prompt matched,
+    never the prompt.
     """
 
     def __init__(self, scenario: Mapping[str, Any], diag: Path, label: str,
-                 server: Path = STUB_SERVER, python: Optional[str] = None):
+                 server: Path = STUB_SERVER, python: Optional[str] = None,
+                 facts: Optional[Mapping[str, str]] = None):
         self.scenario = dict(scenario)
+        self.facts = dict(facts or {})
         self.diag = Path(diag)
         self.label = label
         self.server = Path(server)
@@ -823,6 +1154,11 @@ class StubModel:
         scenario_path.write_text(json.dumps(self.scenario, indent=2) + "\n", encoding="utf-8")
         port_file = self.diag / f"{self.label}.stub-port"
         port_file.unlink(missing_ok=True)
+        arm: List[str] = []
+        if self.facts:
+            facts_path = self.diag / f"{self.label}.facts.json"
+            facts_path.write_text(json.dumps(self.facts, indent=2) + "\n", encoding="utf-8")
+            arm = ["--facts", str(facts_path)]
         env = dict(os.environ)
         # The server imports `tests.scenario_matcher` from the skill tree.
         env["PYTHONPATH"] = os.pathsep.join(
@@ -833,7 +1169,7 @@ class StubModel:
         with held_exit_signals():
             self._proc = subprocess.Popen(
                 [self.python, str(self.server), "--port", "0", "--port-file", str(port_file),
-                 "--log", str(self.log), "--scenario", str(scenario_path)],
+                 "--log", str(self.log), "--scenario", str(scenario_path), *arm],
                 env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
         deadline = time.monotonic() + STUB_START_BUDGET_S
         while True:
@@ -928,7 +1264,7 @@ def assess_call(events: Sequence[Mapping[str, Any]], entries: Sequence[Mapping[s
             errors.append(json.dumps(event.get("error"))[:500])
         candidate = event.get("part") or {}
         if (event.get("type") == "tool_use" and candidate.get("tool") == tool_name
-                and candidate.get("callID") in (call_id, None)):
+                and candidate.get("id") in (call_id, None)):
             part = candidate
     state = (part or {}).get("state") or {}
     output = state.get("output") if isinstance(state.get("output"), str) else None
@@ -986,7 +1322,7 @@ def drive_scripted_call(binary: str, env: Mapping[str, str], project: Path, stub
     """
     prompt = f"Run the {tool_name} tool with mode {mode}."
     bounded = run_bounded(
-        [binary, "run", "--format", "json", "--print-logs", "--log-level", "INFO",
+        [binary, "run", "--standalone", "--format", "json", "--print-logs", "--log-level", "info",
          "--model", f"{PROVIDER}/{MODEL}", prompt],
         cwd=project, env=env, budget_s=budget_s,
         stdout=diag / f"{label}.stdout.jsonl", stderr=diag / f"{label}.stderr.txt")
@@ -1026,17 +1362,11 @@ class RecordingRegistry:
     question registry discovery puts to it. A context manager; :attr:`url` has
     no trailing slash.
 
-    It doubles as the discovery runs' model, and a model request (a POST) is
-    held open until the context exits or :data:`DISCOVERY_BUDGET_S` passes:
-    answered at once, ``opencode run`` ends within a second and takes its
-    background install with it (measured), so a candidate that is not honoured
-    could never be told from one that was never tried.
     """
 
     def __init__(self) -> None:
         self.requests: List[Tuple[str, str]] = []
         self._lock = threading.Lock()
-        self._closing = threading.Event()
         self._server: Optional[_Loopback] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -1055,8 +1385,6 @@ class RecordingRegistry:
                     self.rfile.read(length)
                 with registry._lock:
                     registry.requests.append((self.command, self.path))
-                if self.command == "POST":
-                    registry._closing.wait(DISCOVERY_BUDGET_S)
                 body = b'{"error":"Not found"}'
                 try:
                     self.send_response(404)
@@ -1065,7 +1393,7 @@ class RecordingRegistry:
                     self.end_headers()
                     self.wfile.write(body)
                 except OSError:
-                    pass  # the run was stopped while its request was held
+                    pass  # the server was stopped while it was asking
 
             do_GET = do_POST = _answer
 
@@ -1078,17 +1406,16 @@ class RecordingRegistry:
         return self
 
     def __exit__(self, *_exc: Any) -> None:
-        self._closing.set()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
             self._server = None
 
     def package_requests(self, since: int = 0) -> List[str]:
-        """Paths asked after the first ``since`` requests, model calls excluded."""
+        """Paths asked after the first ``since`` requests."""
         with self._lock:
             seen = self.requests[since:]
-        return [path for method, path in seen if method == "GET" and not path.startswith("/v1/")]
+        return [path for method, path in seen if method == "GET"]
 
     def count(self) -> int:
         with self._lock:
@@ -1120,15 +1447,14 @@ def discover_registry_settings(binary: str, root: Path, *,
                                budget_s: float = DISCOVERY_BUDGET_S) -> List[Dict[str, Any]]:
     """Which registry settings ``binary``'s package installer honours, measured.
 
-    One ``opencode run`` per candidate, each in its own isolated home whose
+    One private server per candidate, each in its own isolated home whose
     environment names no registry except through that one candidate, which
-    points at a :class:`RecordingRegistry`. OpenCode starts installing
-    ``@opencode-ai/plugin`` into its config directory as soon as the config
-    loads, so the run is stopped the moment the recorder is asked (honoured),
-    or once that directory's ``package-lock.json`` shows the install completed
-    somewhere else (not honoured; ``fell_back_to`` names where). Neither within
-    the budget is ``honoured: None``, inconclusive. The model is the recorder
-    too, so no model call can succeed.
+    points at a :class:`RecordingRegistry`. Its config names
+    :data:`DISCOVERY_SPEC`, which nobody published, so OpenCode has to ask a
+    registry for it and no answer can hand it code to run. Asking the recorder
+    is ``honoured: True``. OpenCode reporting the plugin failed without having
+    asked it is ``False``: it was refused by some other registry. Neither within
+    the budget is ``None``, inconclusive (an unreachable default registry).
     """
     results: List[Dict[str, Any]] = []
     with RecordingRegistry() as recorder:
@@ -1137,39 +1463,23 @@ def discover_registry_settings(binary: str, root: Path, *,
             materialize(iso)
             env = _apply_registry_candidate(iso, setting, recorder.url)
             iso.opencode_config_dir.mkdir(parents=True, exist_ok=True)
-            config = {
-                "$schema": "https://opencode.ai/config.json",
-                "provider": {PROVIDER: {"npm": "@ai-sdk/openai-compatible", "name": PROVIDER,
-                                        "options": {"baseURL": recorder.url + "/v1",
-                                                    "apiKey": "row7-probe-not-a-key"},
-                                        "models": {MODEL: {"name": MODEL}}}},
-                "model": f"{PROVIDER}/{MODEL}", "small_model": f"{PROVIDER}/{MODEL}",
-            }
-            (iso.opencode_config_dir / "opencode.json").write_text(json.dumps(config), encoding="utf-8")
+            (iso.opencode_config_dir / "opencode.json").write_text(json.dumps({
+                "$schema": "https://opencode.ai/config.json", "plugins": [DISCOVERY_SPEC],
+            }), encoding="utf-8")
             work = iso.root / "work"
             work.mkdir(exist_ok=True)
             _git(["init", "-q"], work, iso.env)
             mark = recorder.count()
-            lock = iso.opencode_config_dir / "package-lock.json"
-            bounded = run_bounded(
-                [binary, "run", "--format", "json", "--print-logs", "--log-level", "INFO",
-                 "--model", f"{PROVIDER}/{MODEL}", "registry discovery"],
-                cwd=work, env=env, budget_s=budget_s,
-                stdout=iso.root / "stdout.jsonl", stderr=iso.root / "stderr.txt",
-                stop=lambda mark=mark, lock=lock: (
-                    bool(recorder.package_requests(mark)) or lock.exists()))
+            started = time.monotonic()
+            refused = False
+            with PrivateServer(binary, env, work, iso.root, "discovery") as server:
+                while (not recorder.package_requests(mark) and not refused
+                       and time.monotonic() - started < budget_s):
+                    refused = any(p["target"] == DISCOVERY_SPEC for p in _loaded_plugins(server))
+                    time.sleep(0.2)
             asked = recorder.package_requests(mark)
-            honoured: Optional[bool]
-            fell_back: List[str] = []
-            if asked:
-                honoured = True
-            elif lock.exists():
-                honoured = False
-                fell_back = installed_from([iso.opencode_config_dir], None)["origins"]
-            else:
-                honoured = None
-            results.append({"setting": setting, "honoured": honoured, "requests": len(asked),
-                            "fell_back_to": fell_back, "elapsed_s": bounded.elapsed_s})
+            results.append({"setting": setting, "honoured": True if asked else False if refused else None,
+                            "requests": len(asked), "elapsed_s": round(time.monotonic() - started, 2)})
     return results
 
 
@@ -1178,25 +1488,21 @@ def _origin(url: str) -> str:
     return match.group(1) if match else url
 
 
-def installed_from(config_dirs: Iterable[Path], cache_dir: Optional[Path],
-                   registry: Optional[str] = None) -> Dict[str, Any]:
+def installed_from(cache_dir: Path, registry: Optional[str] = None) -> Dict[str, Any]:
     """Where every package OpenCode installed came from, per its own lockfiles.
 
-    Reads each config directory's ``package-lock.json`` (what OpenCode's
-    dependency install writes) and, when ``cache_dir`` is given, every
-    ``package-lock.json`` under its ``packages/`` tree (the npm-spec plugin
-    cache; its layout is discovered by walking, not assumed). ``foreign`` lists
-    each ``resolved`` URL that is not under ``registry``.
+    Reads every ``package-lock.json`` OpenCode's installer left under its cache
+    directory (``npm/<spec>/<stamp>/package-lock.json``; found by
+    walking, not assumed), never one a package ships. ``foreign`` lists each
+    ``resolved`` URL that is not under ``registry``.
     """
-    lockfiles = [Path(d) / "package-lock.json" for d in config_dirs]
-    if cache_dir is not None and (Path(cache_dir) / "packages").is_dir():
-        lockfiles += sorted(p for p in (Path(cache_dir) / "packages").rglob("package-lock.json")
-                            if "node_modules" not in p.relative_to(cache_dir).parts)
+    cache_dir = Path(cache_dir)
+    lockfiles = sorted(p for p in cache_dir.rglob("package-lock.json")
+                       if "node_modules" not in p.relative_to(cache_dir).parts) \
+        if cache_dir.is_dir() else []
     read: List[str] = []
     resolved: List[str] = []
     for lockfile in lockfiles:
-        if not lockfile.is_file():
-            continue
         try:
             packages = json.loads(lockfile.read_text(encoding="utf-8")).get("packages") or {}
         except (OSError, ValueError):
@@ -1333,7 +1639,7 @@ def grade_call(call: Mapping[str, Any], *, mode: str, want_exit: int, want_state
 
 def run_project(kind: str, root: Path, iso: IsolatedEnv, package_dir: Path, binary: str,
                 surface: Mapping[str, Any], diag_root: Path) -> Tuple[Dict[str, Any], List[str]]:
-    """Row 7 in one fresh project: debug config, then ``init``, then ``status``."""
+    """Row 7 in one fresh project: the command, then ``init``, then ``status``."""
     failures: List[str] = []
     diag = diag_root / kind
     diag.mkdir(parents=True, exist_ok=True)
@@ -1345,11 +1651,16 @@ def run_project(kind: str, root: Path, iso: IsolatedEnv, package_dir: Path, bina
     skill_dir = skill_dir_of(package_dir)
     entry: Dict[str, Any] = {"kind": kind, "project": str(project)}
 
+    token = _sibling("build").SKILL_DIR_PLACEHOLDER
+    with StubModel(text_scenario("command"), diag, "command",
+                   facts=command_facts(package_dir, token)) as stub:
+        write_project_config(project, package_dir, stub.base_url)
+        command = invoke_command(binary, iso.env, project, stub, package_dir=package_dir,
+                                 spec=str(package_dir), diag=diag, label="command", token=token)
+
     call_id = f"call_mllm_row7_init_{kind.replace('-', '_')}"
     with StubModel(scripted_call_scenario(tool, INIT_ARGS, call_id), diag, "init") as stub:
         write_project_config(project, package_dir, stub.base_url)
-        debug = read_debug_config(binary, iso.env, project, diag)
-        command = check_command(debug.config, package_dir)
         before = _files(project)
         init_call = drive_scripted_call(binary, iso.env, project, stub, tool_name=tool,
                                         call_id=call_id, mode="init", diag=diag, label="init")
@@ -1382,36 +1693,27 @@ def run_project(kind: str, root: Path, iso: IsolatedEnv, package_dir: Path, bina
         status["problems"] = problems
     failures += [f"{kind}: status: {p}" for p in problems]
 
-    if debug.error:
-        failures.append(f"{kind}: {debug.error}")
-    if not command["registered"]:
-        failures.append(f"{kind}: debug config has no command[{COMMAND_NAME!r}] template")
-    elif not command["matches_payload"]:
-        failures.append(f"{kind}: command[{COMMAND_NAME!r}] is not the payload's own body "
-                        "resolved against the payload")
-    if command["token_left"]:
-        failures.append(f"{kind}: command[{COMMAND_NAME!r}] still carries an unresolved skill-dir token")
+    failures += [f"{kind}: command: {p}" for p in command_problems(command)]
     if not command["plugin_is_payload"]:
-        failures.append(f"{kind}: plugin[] is {command['plugin_specs']}, not the extracted payload alone")
+        failures.append(f"{kind}: plugins is {command['plugin_specs']} "
+                        f"({command['plugin_state']}), not the extracted payload alone and loaded")
     # `command_skill_dir` is observed, not computed. The command body this
     # build ships routes to the tool and names no path, so the skill directory
     # the plugin resolved (`SKILL_DIR` in `src/index.mjs`, the same constant
-    # its config hook resolves `{SKILL_DIR}` with) is read off the tool's own
+    # the command resolves `{SKILL_DIR}` with) is read off the tool's own
     # uv argv (`--project <dir>`), and any path the template does name must be
     # inside the payload as well.
     observed = init["skill_dir"] or status["skill_dir"]
     inside = not init_invocation and not status_invocation and command["skill_paths_inside"]
-    if not command["skill_paths_inside"]:
-        failures.append(f"{kind}: the command names skill paths outside the payload")
     tool_registered = bool(init_call["advertised"] and status_call["advertised"])
 
     entry.update({
-        "command_registered": command["registered"] and command["matches_payload"]
-        and not command["token_left"],
+        "command_registered": not command_problems(command),
         "command_skill_dir": observed,
         "command_inside_payload": inside and command["plugin_is_payload"],
         "tool_registered": tool_registered,
         "plugin_specs": command["plugin_specs"],
+        "command": command,
         "init": init,
         "status": status,
     })
@@ -1544,20 +1846,16 @@ def row7(tarball: Path, opencode: str, registry: str, out: Path, keep: bool = Fa
                 evidence["isolation"]["uv_cache_entries_after_first_project"] = (
                     sum(1 for _ in iso.uv_cache.rglob("*")) if iso.uv_cache.is_dir() else 0)
 
-        installed = steps.installed_from([iso.opencode_config_dir], iso.opencode_cache_dir,
-                                         evidence["registry"])
+        installed = steps.installed_from(iso.opencode_cache_dir, evidence["registry"])
         evidence["installed_from"] = installed
         if installed["foreign"]:
             failures.append("registry: OpenCode installed packages from outside the single "
                             f"registry: {installed['foreign'][:5]}")
         if not installed["lockfiles"]:
-            # Recorded, not failed: the payload under test is loaded from a
-            # directory, so nothing of ours comes from a registry in this row,
-            # and OpenCode's own background install may simply not have
-            # finished before the last run ended. A package that DID install
-            # from elsewhere is the failure above.
-            installed["note"] = ("no package-lock.json yet in " + str(iso.opencode_config_dir)
-                                 + ": OpenCode's background install did not finish in time")
+            # Expected, and recorded: the payload under test is loaded from a
+            # directory and the stub's provider package is the binary's own. A
+            # package that DID install from elsewhere is the failure above.
+            installed["note"] = f"OpenCode installed no package under {iso.opencode_cache_dir}"
     except ProbeError as exc:
         failures.append(str(exc))
     except SystemExit as exc:  # an exit signal (install_exit_handlers): swept, then named

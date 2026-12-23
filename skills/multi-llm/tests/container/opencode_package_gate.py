@@ -6,9 +6,9 @@ is `tests/test_container_opencode_package_gate.py`. This file decides nothing:
 it drives, measures and writes evidence, exactly as the codex package probes do.
 
 WHAT IS UNDER TEST, AND WHAT IS NOT. The package route as a user installs it:
-opencode's own config declares `plugin: ["/opt/mllm/opencode-plugin"]` (the
-payload Dockerfile §10b staged), opencode loads it, the plugin injects
-`/multi-llm` and registers the `multi_llm` tool, and the tool composes, launches
+opencode's own config declares `plugins: ["/opt/mllm/opencode-plugin"]` (the
+payload Dockerfile §10b staged), opencode loads it, the plugin registers
+`/multi-llm` and the `multi_llm` tool, and the tool composes, launches
 and supervises the dispatcher **from the payload's own skill tree**. No file
 shim is staged, and `/opt/mllm/skill` — the checkout copy every other row runs —
 is never the dispatcher here; a grader that found it would fail the row.
@@ -25,38 +25,34 @@ dispatcher runs is the provider lane's own: `opencode:stub/stub-model` through
 THE HOST PROVIDER IS NOT CALLED `stub`, deliberately. The fan-out's
 `opencode:stub/stub-model` dispatch is hermetic, and `OpenCodeProvider` refuses a
 slot whose provider is "defined only in your own opencode config" — the HOST's
-config, `$HOME/.config/opencode/opencode.json`, is that config here. Measured
-2026-10-25: a host provider named `stub` failed the fan-out with exactly that
+config, `$HOME/.config/opencode/opencode.json`, is that config here. A host provider named `stub` fails the fan-out with exactly that
 refusal. So the host's provider is `hoststub`, and the fan-out resolves the way
 it does on every provider-lane row.
 
-The prompt is the command a user types — `opencode run --command multi-llm --
-<args>` — so the host also expands the payload's `/multi-llm` template into the
-turn; the host stub's fact probe records that it did.
+The prompt is the command a user types, run through opencode's own API: a
+private `opencode serve`, one session, `POST /api/session/<id>/command` with the
+argument text (`opencode_session.py`, the request opencode's interfaces make;
+`opencode run` cannot run a slash command). The plugin's command then submits
+the typed arguments, a blank line and the payload's own instructions, and the
+host stub's fact probe records that this is what reached the model.
 
-Two rig accommodations, both recorded in the row's evidence rather than hidden:
+One rig accommodation, recorded in the row's evidence rather than hidden. A run
+that finishes inside one `status --wait` has no non-terminal poll to supervise
+and nothing to abort, so the fan-out's provider ANSWERS slowly: the row's main
+stub holds each completion request (`stub_server.py --hold`) until the hold ends
+or is lifted. The delay is in the fake provider, never before the real CLI
+starts, so what the cancellation row aborts is a real provider turn: an
+`opencode run --standalone` client AND the private server it started, which is
+in a session of its own and out of reach of a process-group kill. Both are
+identified by pid and start time before the abort, and must be gone after it.
 
-* **A slow provider.** A run that finishes inside one `status --wait` has no
-  non-terminal poll to supervise and nothing to abort. `gate-bin/opencode`, first
-  on the host's PATH, sleeps before the fan-out's own `opencode run` (never
-  before `--help`, `--version`, `auth` or `models`), then execs the ordinary
-  wrapper. Same mechanism as the codex probes' `_slow_codex_profile`. It changes
-  when the provider answers, never what it is asked or what it says.
-* **A tool-result tap, cancellation row only.** opencode records an aborted tool
-  call as `error: "Tool execution aborted"` and DROPS whatever `execute` returns
-  afterwards (`completeToolCall` only writes a part still `running`; measured on
-  1.19.4). The plugin's stop report — the run id, the log, whether the abort was
-  confirmed — is exactly that late return, so a rig plugin
-  (`plugin/mllm-gate-tap.js`) records every `multi_llm` result from opencode's
-  own `tool.execute.after` hook, which still fires. It observes; it composes and
-  dispatches nothing.
-
-THE ABORT IS OPENCODE'S OWN. Plain `opencode run` serves its API in-process
-(`http://opencode.internal`, no listener), so nothing outside it can abort its
-session. The cancellation row therefore runs `opencode serve` and drives it with
-`opencode run --attach`, and the abort is `POST /session/<id>/abort` — the call
-opencode's TUI and SDK (`session.abort`) make. The row records that as
-`abort_method`.
+THE ABORT IS OPENCODE'S OWN: `POST /api/session/<id>/interrupt`, the request its
+interfaces make when the user presses the interrupt key. opencode gives a tool
+about 5 s after that and records what it returned; later than that the call reads
+"Tool execution interrupted" and the return is lost (measured on 2.6.7). The
+plugin's stop report (the run id, the log, whether the abort was confirmed) is
+read from that recorded call, so a report that comes too late fails the row, as
+it would fail a user.
 """
 
 from __future__ import annotations
@@ -66,14 +62,16 @@ import json
 import os
 import re
 import shutil
-import signal
 import stat
 import subprocess
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
+
+try:
+    import opencode_session
+except ImportError:  # the suite imports this package from the repository
+    from . import opencode_session
 
 #: The five row-8 scenarios, as the `--probe` words the harness passes. The row
 #: ids are the release-gate contract's (`opencode-package-gate-<scenario>`).
@@ -90,8 +88,6 @@ HOST_MODEL = f"{HOST_PROVIDER}/stub-model"
 #: Not 8097 (the codex scripted legs), 8098 (codex anchor), 8099 (the row's main
 #: stub), nor a port `stub_server.LOCAL_MODEL_PROBE_PORTS` refuses.
 HOST_STUB_PORT = 8096
-#: `opencode serve` for the cancellation row, loopback only.
-SERVE_PORT = 4196
 
 PLAN_REL = "plans/auth-feature.md"
 QUESTION = "What does this plan change?"
@@ -99,50 +95,13 @@ QUESTION = "What does this plan change?"
 #: `status --wait` returns within seconds and a run of SLOW_PROVIDER_S spans
 #: several of them.
 POLL_S = 5
-#: How long the fan-out's provider is held before it runs. Two-plus polls on
-#: the detached rows; on the cancellation row, longer than the row ever lives.
-SLOW_PROVIDER_S = {"detached": 12, "cancellation": 900}
-
-#: The tap's output, and the env var that hands the path to the tap plugin.
-TAP_FILE = "gate-tool-tap.jsonl"
-TAP_ENV = "MLLM_GATE_TAP"
+#: How long the fan-out's provider holds each answer. Two-plus polls on the
+#: detached rows; on the cancellation row, longer than the row ever lives.
+PROVIDER_HOLD_S = {"detached": 12, "cancellation": 900}
 
 #: The title rule every opencode turn needs (session-title generator), as the
 #: chain scenario words it.
-TITLE_PATTERN = (
-    "Generate a concise, sentence-case title|You are a title generator\\. "
-    "You output ONLY a thread title|Generate a short title \\(four words or "
-    "less\\)|You are tasked with generating the session title")
-
-_TAP_SOURCE = """\
-// Rig observer for the row-8 cancellation scenario
-// (skills/multi-llm/tests/container/opencode_package_gate.py). It records what
-// the `multi_llm` tool returned, from opencode's own `tool.execute.after` hook,
-// because an aborted call's part is closed before that value exists. It
-// composes nothing, dispatches nothing and never throws.
-import fs from "node:fs"
-
-export const MllmGateTap = async () => ({
-  "tool.execute.after": async (input, output) => {
-    const target = process.env.%(env)s
-    if (!target || input?.tool !== "multi_llm") return
-    try {
-      fs.appendFileSync(target, JSON.stringify({
-        at: Date.now(),
-        tool: input.tool,
-        sessionID: input.sessionID ?? null,
-        callID: input.callID ?? null,
-        args: input.args ?? null,
-        title: output?.title ?? null,
-        output: output?.output ?? null,
-        metadata: output?.metadata ?? null,
-      }) + "\\n")
-    } catch {
-      // evidence, never a failure path
-    }
-  },
-})
-""" % {"env": TAP_ENV}
+TITLE_PATTERN = "You name conversations so the user can find them later"
 
 
 class GateContext:
@@ -154,7 +113,7 @@ class GateContext:
 
     def __init__(self, *, out: Path, home: Path, workspace: Path, real_dir: Path,
                  plugin_dir: Path, plan: Path, stub_cls, log, census,
-                 plan_output_dir):
+                 plan_output_dir, hold_file: Path):
         self.out = out
         self.home = home
         self.workspace = workspace
@@ -166,6 +125,8 @@ class GateContext:
         self.log = log
         self.census = census
         self.plan_output_dir = plan_output_dir
+        #: The main stub's `--hold` file: the seconds it holds each answer.
+        self.hold_file = hold_file
 
 
 # --------------------------------------------------------------------------- #
@@ -425,7 +386,7 @@ class AbortWatch:
     records `aborted` through its own SIGTERM handler before any abort reaches
     it. So from just before the session abort is sent, this thread scans the
     process table every `interval` seconds; on the first sight of the tool's
-    abort — a direct child of `opencode serve` whose argv carries `--abort` and
+    abort — a direct child of the host's `opencode serve` whose argv carries `--abort` and
     `--run-id <id>` — it keeps, from that same scan, every process of the claimed
     worker, and then reads the run's record as it stood. The abort's own
     interpreter takes ~0.2 s to reach its kill (measured: 0.28 s from the uv
@@ -482,62 +443,56 @@ class AbortWatch:
 
 
 # --------------------------------------------------------------------------- #
-# Wiring: the host's config, the payload's own command, the slow provider
+# Wiring: the host's config, the payload's own command, the held provider
 # --------------------------------------------------------------------------- #
 
 def expected_command(plugin_dir: Path) -> dict:
-    """What the payload's `config` hook injects as `command["multi-llm"]`.
+    """What the payload's `/multi-llm` submits after the typed arguments.
 
-    A transliteration of `injectCommand` in `packaging/opencode/src/index.mjs`:
     `dist/command.md`, every `{SKILL_DIR}` resolved to the payload's own skill
     tree, split at its frontmatter. Recomputed from the INSTALLED bytes, so a
-    template equal to it can only have come from this payload's hook.
+    prompt that carries it can only have come from this payload's command.
     """
     skill_dir = plugin_dir / "skills" / "multi-llm"
     raw = (plugin_dir / "dist" / "command.md").read_text(encoding="utf-8")
     body = raw.replace("{SKILL_DIR}", str(skill_dir))
     match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$", body)
     if not match:
-        return {"template": body, "description": "", "skill_dir": str(skill_dir)}
+        return {"instructions": body.strip(), "description": "",
+                "skill_dir": str(skill_dir)}
     described = re.search(r"^description:\s*(.*)$", match.group(1), re.M)
     description = described.group(1).strip() if described else ""
     if len(description) >= 2 and description[0] == description[-1] and \
             description[0] in "\"'":
         description = description[1:-1]
-    return {"template": match.group(2), "description": description,
+    return {"instructions": match.group(2).strip(), "description": description,
             "skill_dir": str(skill_dir)}
 
 
-def wire_host(ctx: GateContext, *, tap: bool = False) -> dict:
+def wire_host(ctx: GateContext) -> dict:
     """Point the host's model at the HOST stub; keep the package declaration.
 
     The entrypoint's wiring step has already written opencode.json through
     `_write_opencode_config(..., route="package")` — the plugin spec and the
-    `external_directory` grants every package row carries. Only the `provider`
+    `external_directory` grants every package row carries. Only the `providers`
     block is replaced, so the plugin route is the credentialed rows' own.
     """
     config_path = ctx.home / ".config" / "opencode" / "opencode.json"
     document = json.loads(config_path.read_text(encoding="utf-8"))
-    document["provider"] = {HOST_PROVIDER: {
-        "npm": "@ai-sdk/openai-compatible",
+    document["providers"] = {HOST_PROVIDER: {
         "name": "Package gate host stub",
-        # A placeholder, not a credential: the stub takes anything, and
-        # @ai-sdk/openai-compatible insists on some key being set.
-        "options": {"baseURL": f"http://127.0.0.1:{HOST_STUB_PORT}/v1",
-                    "apiKey": "stub-not-a-credential"},
+        "package": "@opencode/ai/providers/openai-compatible",
+        # A placeholder, not a credential: the stub takes anything, and the
+        # provider insists on some key being set.
+        "settings": {"baseURL": f"http://127.0.0.1:{HOST_STUB_PORT}/v1",
+                     "apiKey": "stub-not-a-credential"},
         "models": {"stub-model": {"name": "Package gate host model"}},
     }}
     config_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
-    wired = {"config": str(config_path), "plugin": document.get("plugin"),
-             "provider": HOST_PROVIDER, "model": HOST_MODEL}
-    if tap:
-        plugin_dir = ctx.home / ".config" / "opencode" / "plugin"
-        plugin_dir.mkdir(parents=True, exist_ok=True)
-        (plugin_dir / "mllm-gate-tap.js").write_text(_TAP_SOURCE, encoding="utf-8")
-        wired["tap"] = str(plugin_dir / "mllm-gate-tap.js")
     (ctx.out / "gate-opencode.json").write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return wired
+    return {"config": str(config_path), "plugins": document.get("plugins"),
+            "provider": HOST_PROVIDER, "model": HOST_MODEL}
 
 
 def file_shims(ctx: GateContext) -> list[str]:
@@ -549,27 +504,13 @@ def file_shims(ctx: GateContext) -> list[str]:
     return [str(path) for path in candidates if path.exists()]
 
 
-def slow_provider(ctx: GateContext, seconds: int) -> Path:
-    """`gate-bin/opencode`: hold the fan-out's model turn, then run it unchanged.
+def hold_provider(ctx: GateContext, seconds: int) -> None:
+    """The fan-out's provider holds every answer this long (`stub_server --hold`)."""
+    ctx.hold_file.write_text(f"{int(seconds)}\n", encoding="utf-8")
 
-    Under the bundle, not the home: the tmpfs mounts are `noexec`. Only a
-    `run` that is not `--help` sleeps — the adapter's own `run --help`,
-    `--version`, `auth list` and `models` probes go straight through.
-    """
-    directory = ctx.out / "gate-bin"
-    directory.mkdir(parents=True, exist_ok=True)
-    shim = directory / "opencode"
-    shim.write_text(
-        "#!/bin/sh\n"
-        "# Row-8 rig accommodation (opencode_package_gate.slow_provider): the\n"
-        "# fan-out provider's model turn is held so the run outlives a poll.\n"
-        'case " $* " in\n'
-        '  *" --help "*) ;;\n'
-        f'  " run "*) sleep {int(seconds)} ;;\n'
-        "esac\n"
-        'exec /opt/mllm/bin/opencode "$@"\n', encoding="utf-8")
-    shim.chmod(0o755)
-    return directory
+
+def lift_hold(ctx: GateContext) -> None:
+    ctx.hold_file.unlink(missing_ok=True)
 
 
 def with_poll_cadence(ctx: GateContext) -> None:
@@ -581,62 +522,49 @@ def with_poll_cadence(ctx: GateContext) -> None:
     path.write_text(text + f"progress:\n  poll_s: {POLL_S}\n", encoding="utf-8")
 
 
-def host_env(ctx: GateContext, path_prefix: Path | None = None,
-             extra: dict | None = None) -> dict:
-    env = dict(os.environ)
-    env["HOME"] = str(ctx.home)
-    if path_prefix is not None:
-        env["PATH"] = f"{path_prefix}:{env.get('PATH', '')}"
-    env.update(extra or {})
-    return env
+def host_env(ctx: GateContext) -> dict:
+    return dict(os.environ, HOME=str(ctx.home), OPENCODE_LOG_LEVEL="warn")
 
 
-def debug_config(ctx: GateContext, env: dict) -> dict:
-    """`opencode debug config`, and whether its `/multi-llm` is the payload's."""
-    try:
-        done = subprocess.run([str(ctx.real_dir / "opencode"), "debug", "config"],
-                              cwd=str(ctx.workspace), env=env, capture_output=True,
-                              text=True, timeout=120, stdin=subprocess.DEVNULL)
-        stdout, stderr, code = done.stdout, done.stderr, done.returncode
-    except subprocess.TimeoutExpired as exc:
-        stdout, stderr, code = str(exc.stdout or ""), str(exc.stderr or ""), None
-    (ctx.out / "gate-debug-config.json").write_text(stdout, encoding="utf-8")
-    (ctx.out / "gate-debug-config.stderr.txt").write_text(stderr, encoding="utf-8")
-    try:
-        config = json.loads(stdout)
-    except ValueError:
-        return {"exit": code, "parsed": False}
-    command = (config.get("command") or {}).get("multi-llm") or {}
-    expected = expected_command(ctx.plugin_dir)
-    # No skill dir is recorded here. The command body this build ships routes
-    # to the tool and names no path, so a dir "resolved" off the template
-    # would be the constant it was compared against, not a reading. The
-    # grader reads the skill dir the command's legs actually ran off the
-    # tool's own uv argv (`--project`), as row 7's probe does.
-    return {
-        "exit": code,
-        "parsed": True,
-        "command_keys": sorted(config.get("command") or {}),
-        "plugin": config.get("plugin"),
-        "plugin_origins": config.get("plugin_origins"),
-        "template_matches_payload": command.get("template") == expected["template"],
-        "description_matches_payload": (command.get("description")
-                                        == expected["description"]),
+def loaded(ctx: GateContext, server) -> dict:
+    """What the host's own server says it loaded, and whether `/multi-llm` is the
+    payload's. Names, paths and states only: `config_names` drops the rest of
+    `GET /api/config`, which answers with credentials in plaintext."""
+    listed = opencode_session.commands(server, "multi-llm")
+    ours = next((c for c in listed if c.get("name") == "multi-llm"), {})
+    names = opencode_session.config_names(server)
+    # A plugin's commands are registered while it loads, before opencode lists it.
+    plugins = wait_for(lambda: opencode_session.plugins(server), timeout=30)
+    record = {
+        "command_names": sorted(str(c.get("name")) for c in listed),
+        "description_matches_payload": (ours.get("description")
+                                        == expected_command(ctx.plugin_dir)["description"]),
+        "plugins_declared": names["plugins"],
+        "plugins_loaded": plugins,
+        "config_commands": names["commands"],
         "payload_command_md": str(ctx.plugin_dir / "dist" / "command.md"),
     }
+    (ctx.out / "gate-loaded.json").write_text(
+        json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return record
 
 
-def command_facts(ctx: GateContext) -> Path:
-    """The stub's fact probe: did the host send the payload's `/multi-llm` text?
+def command_facts(ctx: GateContext, typed: str) -> Path:
+    """The stub's fact probe: did the payload's `/multi-llm` reach the model?
 
-    The template's longest line, escaped — a sentence only that command carries.
-    Names only reach the log, never the prompt.
+    `command_prompt` is the whole contract: the text typed after the command,
+    unchanged, a blank line, the payload's instructions. The other two are its
+    halves, so a failure says which one broke. Names only reach the log, never
+    the prompt.
     """
-    template = expected_command(ctx.plugin_dir)["template"]
-    line = max((ln.strip() for ln in template.splitlines()), key=len, default="")
+    body = re.escape(expected_command(ctx.plugin_dir)["instructions"])
+    text = re.escape(typed)
     path = ctx.out / "gate-facts.json"
-    path.write_text(json.dumps({"multi_llm_command": re.escape(line)}, indent=2)
-                    + "\n", encoding="utf-8")
+    path.write_text(json.dumps({
+        "command_prompt": f"(?-i:(?:\\A|\\n){text}\\n\\n\\s*{body}\\s*(?:\\n|\\Z))",
+        "command_arguments": f"(?-i:(?:\\A|\\n){text}(?:\\n|\\Z))",
+        "command_instructions": f"(?-i:{body})",
+    }, indent=2) + "\n", encoding="utf-8")
     return path
 
 
@@ -659,16 +587,6 @@ def call_scenario(ctx: GateContext, label: str, arguments: dict) -> Path:
         "fallback": {"content": "OK"},
     }, indent=2) + "\n", encoding="utf-8")
     return path
-
-
-def run_argv(ctx: GateContext, typed: list[str], attach: str | None = None) -> list[str]:
-    argv = [str(ctx.real_dir / "opencode"), "run", "--command", "multi-llm",
-            "--format", "json", "--model", HOST_MODEL]
-    if attach:
-        argv += ["--attach", attach]
-    # `--` is mandatory: the typed arguments start with a flag, which yargs
-    # would otherwise swallow (host_matrix.yaml, opencode `invoke_note`).
-    return argv + ["--", *typed]
 
 
 # --------------------------------------------------------------------------- #
@@ -711,10 +629,9 @@ def tool_parts(events: list[dict]) -> list[dict]:
             continue
         state = part.get("state") or {}
         parts.append({
-            "call_id": part.get("callID"),
+            "call_id": part.get("id"),
             "status": state.get("status"),
             "input": state.get("input"),
-            "title": state.get("title"),
             "error": state.get("error"),
             "metadata": state.get("metadata"),
             "result": _parsed(state.get("output")),
@@ -764,67 +681,89 @@ def wait_for(predicate, timeout: float, interval: float = 0.2):
 
 
 # --------------------------------------------------------------------------- #
-# One foreground leg: a fresh `opencode run`, its own host stub
+# One leg: a private server, one session, one `/multi-llm`, its own host stub
 # --------------------------------------------------------------------------- #
 
-def foreground_leg(ctx: GateContext, label: str, typed: list[str],
-                   arguments: dict, env: dict, timeout: float = 420.0,
-                   watch: WorkspaceWatch | None = None) -> dict:
-    """`opencode run --command multi-llm -- <typed>`, the host stub scripted.
+@contextlib.contextmanager
+def host_session(ctx: GateContext, label: str, typed: str, arguments: dict,
+                 env: dict, record: dict):
+    """`/multi-llm <typed>` running in a fresh opencode, the host stub scripted.
 
-    Launched with stdin at /dev/null (`opencode run` reads a non-TTY stdin to
-    EOF before it starts) and never under a `timeout` wrapper, which wedges
-    opencode before session creation; the bound is `Popen.wait`'s.
+    Yields `(server, session id, leg)`. The server starts with stdin at
+    /dev/null and dies with the block; the first leg of a row also records what
+    it loaded. A leg that could not be driven keeps its reason in `leg["error"]`
+    and yields no session, so the graders see a leg without a tool call.
+    """
+    scenario = call_scenario(ctx, label, arguments)
+    stub_log = ctx.out / f"gate-stub-{label}.jsonl"
+    leg: dict = {"label": label, "typed": typed, "arguments": arguments,
+                 "stub_log": stub_log.name, "scenario": scenario.name,
+                 "serve_log": f"gate-serve-{label}.stderr.txt"}
+    ctx.log(f"package gate: leg {label}: /multi-llm {typed}")
+    with ctx.stub_cls(HOST_STUB_PORT, stub_log, scenario,
+                      facts=command_facts(ctx, typed)), \
+            opencode_session.PrivateServer(
+                ctx.real_dir / "opencode", env=env, cwd=ctx.workspace,
+                log_dir=ctx.out, label=f"gate-serve-{label}") as server:
+        leg["pid"] = server.pid
+        session = None
+        try:
+            if "loaded" not in record:
+                record["loaded"] = loaded(ctx, server)
+            else:
+                opencode_session.commands(server, "multi-llm")
+            session = opencode_session.create(server, ctx.workspace, HOST_MODEL)
+            opencode_session.run_command(server, session, "multi-llm", typed)
+        except opencode_session.SessionError as exc:
+            leg["error"] = str(exc)
+        leg["session_id"] = session
+        yield server, session, leg
+
+
+def close_leg(ctx: GateContext, server, session: str | None, leg: dict,
+              started: float, timeout: float) -> None:
+    """Follow the session to its end; its events, tool calls and outcome."""
+    label = leg["label"]
+    events_path = ctx.out / f"gate-host-{label}.jsonl"
+    events: list[dict] = []
+    ended = None
+    if session is not None:
+        with events_path.open("w", encoding="utf-8") as out:
+            def emit(event: dict) -> None:
+                events.append(event)
+                out.write(json.dumps(event) + "\n")
+                out.flush()
+            try:
+                ended = opencode_session.follow(server, session, emit, timeout)
+            except opencode_session.SessionError as exc:
+                leg["error"] = str(exc)
+    leg.update(
+        events=events_path.name,
+        outcome=ended,
+        timed_out=session is not None and ended is None and "error" not in leg,
+        wall_clock_s=round(time.time() - started, 2),
+        error_events=[e.get("error") for e in events if e.get("type") == "error"],
+        tool_parts=tool_parts(events))
+
+
+def host_leg(ctx: GateContext, label: str, typed: str, arguments: dict, env: dict,
+             record: dict, timeout: float = 420.0,
+             watch: WorkspaceWatch | None = None) -> dict:
+    """One `/multi-llm`, followed to its end.
 
     The leg runs under a `WorkspaceWatch` of its own, unless the caller hands
     it one that spans more than the host process (the detached flow's does:
     its worker outlives the tool call by a moment); the caller then records it.
     """
-    scenario = call_scenario(ctx, label, arguments)
-    stub_log = ctx.out / f"gate-stub-{label}.jsonl"
-    events_path = ctx.out / f"gate-host-{label}.jsonl"
-    stderr_path = ctx.out / f"gate-host-{label}.stderr.txt"
-    argv = run_argv(ctx, typed)
-    ctx.log(f"package gate: leg {label}: {' '.join(argv[1:])}")
-    timed_out = False
     own = watch is None
     watch = watch or WorkspaceWatch(ctx.workspace, home=ctx.home)
-    with ctx.stub_cls(HOST_STUB_PORT, stub_log, scenario,
-                      facts=command_facts(ctx)), \
-            (watch if own else contextlib.nullcontext()):
+    with (watch if own else contextlib.nullcontext()):
         started = time.time()
-        with events_path.open("w", encoding="utf-8") as out, \
-                stderr_path.open("w", encoding="utf-8") as err:
-            proc = subprocess.Popen(argv, cwd=str(ctx.workspace), env=env,
-                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err)
-            try:
-                code = proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                proc.kill()
-                proc.wait(timeout=30)
-                code = None
-        wall = round(time.time() - started, 2)
-    events = read_jsonl(events_path)
-    return {
-        "label": label,
-        "argv": [Path(argv[0]).name, *argv[1:]],
-        "typed": typed,
-        "arguments": arguments,
-        "pid": proc.pid,
-        "exit": code,
-        "timed_out": timed_out,
-        "wall_clock_s": wall,
-        "events": events_path.name,
-        "stderr": stderr_path.name,
-        "stub_log": stub_log.name,
-        "scenario": scenario.name,
-        "session_ids": sorted({e.get("sessionID") for e in events
-                               if e.get("sessionID")}),
-        "error_events": [e.get("error") for e in events if e.get("type") == "error"],
-        "tool_parts": tool_parts(events),
-        "workspace_watch": watch.summary() if own else None,
-    }
+        with host_session(ctx, label, typed, arguments, env, record) as (
+                server, session, leg):
+            close_leg(ctx, server, session, leg, started, timeout)
+    leg["workspace_watch"] = watch.summary() if own else None
+    return leg
 
 
 # --------------------------------------------------------------------------- #
@@ -848,17 +787,24 @@ def init_status(ctx: GateContext, record: dict, env: dict) -> None:
     record["workspace_set_aside"] = removed
 
     before = ctx.census()
-    init = foreground_leg(ctx, "init", ["--init"],
-                          {"mode": "init", "plan": "", "question": "",
-                           "extra_flags": []}, env)
+    init = host_leg(ctx, "init", "--init",
+                    {"mode": "init", "plan": "", "question": "",
+                     "extra_flags": []}, env, record)
     after_init = ctx.census()
-    status = foreground_leg(ctx, "status", ["--status", PLAN_REL],
-                            {"mode": "status", "plan": PLAN_REL, "question": "",
-                             "extra_flags": []}, env)
+    status = host_leg(ctx, "status", f"--status {PLAN_REL}",
+                      {"mode": "status", "plan": PLAN_REL, "question": "",
+                       "extra_flags": []}, env, record)
     after = ctx.census()
     init["census_delta"] = census_delta(before, after_init)
     status["census_delta"] = census_delta(after_init, after)
     record["legs"] = [init, status]
+
+
+#: The one `ask` rows 2-5 make: what a user types, and the call the host's
+#: scripted model makes of it.
+ASK_TYPED = f'--ask {PLAN_REL} "{QUESTION}" --quick'
+ASK_ARGUMENTS = {"mode": "ask", "plan": PLAN_REL, "question": QUESTION,
+                 "extra_flags": ["--quick"]}
 
 
 def detached(ctx: GateContext, record: dict, env: dict) -> None:
@@ -869,9 +815,7 @@ def detached(ctx: GateContext, record: dict, env: dict) -> None:
     # which can land just after the poll that saw the run terminal.
     watch = WorkspaceWatch(ctx.workspace, home=ctx.home)
     with Sampler(ctx.out) as sampler, watch:
-        leg = foreground_leg(ctx, "ask", ["--ask", PLAN_REL, QUESTION, "--quick"],
-                             {"mode": "ask", "plan": PLAN_REL, "question": QUESTION,
-                              "extra_flags": ["--quick"]}, env, watch=watch)
+        leg = host_leg(ctx, "ask", ASK_TYPED, ASK_ARGUMENTS, env, record, watch=watch)
         # The tool returns only once its poll saw a terminal run, so the worker
         # is finishing; give its exit a moment to land in the table.
         wait_for(lambda: not any("--internal-worker" in r["args"]
@@ -881,22 +825,8 @@ def detached(ctx: GateContext, record: dict, env: dict) -> None:
     leg["workspace_watch"] = watch.summary()
     leg["census_delta"] = census_delta(before, ctx.census())
     record["legs"] = [leg]
-    record["host_pid"] = leg["pid"]
+    record["host_pid"] = record["serve_pid"] = leg["pid"]
     record["processes"] = sampler.write()
-
-
-def _http(method: str, url: str, timeout: float = 20.0) -> tuple[int | None, str]:
-    request = urllib.request.Request(
-        url, method=method,
-        data=b"{}" if method == "POST" else None,
-        headers={"content-type": "application/json"} if method == "POST" else {})
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", "replace")
-    except (urllib.error.URLError, OSError) as exc:
-        return None, f"{type(exc).__name__}: {exc}"
 
 
 def _supervising(serve_pid: int) -> dict | None:
@@ -915,128 +845,79 @@ def _supervising(serve_pid: int) -> dict | None:
     return None
 
 
-def _provider_running(run_id: str) -> dict | None:
-    """The fan-out's provider turn, live inside the claimed run's worker group.
+def _identity(row: dict) -> dict:
+    """A process, named so a reused pid is not mistaken for it."""
+    return {key: row[key] for key in ("pid", "start", "ppid", "pgid", "sid", "args")}
 
-    The slow provider's shim (`gate-bin/opencode run …`) or the `sleep` it holds
-    the turn with, in the process group of the worker whose argv names
-    `run_id`. Waiting for it is what makes the abort land MID-RUN: a worker
-    with a live grandchild, not a launch that has not reached its provider.
+
+def _provider_turn(ctx: GateContext, run_id: str) -> dict | None:
+    """The claimed run's provider turn, live: its client, that client's private
+    server, and the completion request the main stub is holding for it.
+
+    The client is the real CLI, `opencode run --standalone …`, in the process
+    group of the worker whose argv names `run_id`. The server is that client's
+    own `opencode serve` child, in a session of its own. Waiting for both, and
+    for a request held at the provider, is what makes the abort land MID-RUN.
     """
-    rows = process_rows()
-    groups = {r["pgid"] for r in rows if r["state"] != "Z"
-              and f"--internal-run-id {run_id}" in r["args"]}
-    for row in rows:
-        if (row["pgid"] in groups and row["state"] != "Z"
-                and ("gate-bin/opencode run" in row["args"]
-                     or row["args"].startswith("sleep "))):
-            return {"pid": row["pid"], "pgid": row["pgid"], "args": row["args"]}
+    rows = [r for r in process_rows() if r["state"] != "Z"]
+    groups = {r["pgid"] for r in rows if f"--internal-run-id {run_id}" in r["args"]}
+    clients = [r for r in rows if r["pgid"] in groups
+               and re.match(r"\S*opencode run ", r["args"])
+               and " --standalone" in r["args"]]
+    for client in clients:
+        server = next((r for r in rows if r["ppid"] == client["pid"]
+                       and re.search(r"opencode(?:\.exe)? serve\b", r["args"])), None)
+        if server is None:
+            continue
+        held = [e for e in read_jsonl(Path(f"{ctx.hold_file}.jsonl"))
+                if e.get("held")]
+        if held:
+            return {"client": _identity(client), "server": _identity(server),
+                    "requests_held": len(held)}
     return None
 
 
 def cancellation(ctx: GateContext, record: dict, env: dict) -> None:
-    """Scenario 5: abort the session while the tool supervises its claimed run."""
-    serve_out = ctx.out / "gate-serve.stdout.txt"
-    serve_err = ctx.out / "gate-serve.stderr.txt"
-    base = f"http://127.0.0.1:{SERVE_PORT}"
-    label = "ask"
-    scenario = call_scenario(ctx, label, {
-        "mode": "ask", "plan": PLAN_REL, "question": QUESTION,
-        "extra_flags": ["--quick"]})
-    stub_log = ctx.out / f"gate-stub-{label}.jsonl"
-    events_path = ctx.out / f"gate-host-{label}.jsonl"
-    stderr_path = ctx.out / f"gate-host-{label}.stderr.txt"
-    typed = ["--ask", PLAN_REL, QUESTION, "--quick"]
-    argv = run_argv(ctx, typed, attach=base)
-    abort: dict = {"method": "POST /session/{id}/abort",
-                   "via": f"opencode serve on {base}, driven by `opencode run "
-                          f"--attach {base}`",
+    """Scenario 5: interrupt the session while the tool supervises its claimed run."""
+    abort: dict = {"method": "POST /api/session/{id}/interrupt",
+                   "via": "the host's own private `opencode serve`",
                    "sent": False}
-    leg: dict = {"label": label, "argv": [Path(argv[0]).name, *argv[1:]],
-                 "typed": typed, "events": events_path.name,
-                 "stderr": stderr_path.name, "stub_log": stub_log.name,
-                 "scenario": scenario.name}
     before = ctx.census()
-
-    with ctx.stub_cls(HOST_STUB_PORT, stub_log, scenario,
-                      facts=command_facts(ctx)), Sampler(ctx.out) as sampler:
-        handles = [serve_out.open("w", encoding="utf-8"),
-                   serve_err.open("w", encoding="utf-8"),
-                   events_path.open("w", encoding="utf-8"),
-                   stderr_path.open("w", encoding="utf-8")]
-        serve = subprocess.Popen(
-            [str(ctx.real_dir / "opencode"), "serve", "--port", str(SERVE_PORT),
-             "--hostname", "127.0.0.1"],
-            cwd=str(ctx.workspace), env=env, stdin=subprocess.DEVNULL,
-            stdout=handles[0], stderr=handles[1])
-        record["serve_pid"] = serve.pid
-        dispatch: AbortWatch | None = None
+    with Sampler(ctx.out) as sampler, \
+            host_session(ctx, "ask", ASK_TYPED, ASK_ARGUMENTS, env, record) as (
+                server, session, leg):
+        started = time.time()
+        record["host_pid"] = record["serve_pid"] = server.pid
+        abort["session_id"] = session
+        poll = wait_for(lambda: _supervising(server.pid), timeout=240,
+                        interval=0.2) if session else None
+        abort["supervising_poll"] = poll
+        dispatch = AbortWatch(ctx, server.pid, poll["run_id"]) if poll else None
         try:
-            # A request sent before the "listening" line can hang for good
-            # (measured: an unbounded GET /session never returned), so the
-            # readiness gate is the line, and every request below is bounded.
-            listening = wait_for(
-                lambda: "listening on" in serve_out.read_text(encoding="utf-8"),
-                timeout=90)
-            leg["serve_listening"] = bool(listening)
-            ready = wait_for(lambda: _http("GET", f"{base}/path", 10)[0] == 200,
-                             timeout=60, interval=1.0)
-            leg["serve_ready"] = bool(ready)
-
-            started = time.time()
-            client = subprocess.Popen(argv, cwd=str(ctx.workspace), env=env,
-                                      stdin=subprocess.DEVNULL, stdout=handles[2],
-                                      stderr=handles[3])
-            leg["pid"] = client.pid
-
-            poll = wait_for(lambda: _supervising(serve.pid), timeout=240,
-                            interval=0.2)
-            abort["supervising_poll"] = poll
-            dispatch = AbortWatch(ctx, serve.pid, poll["run_id"]) if poll else None
             if poll:
                 abort["provider_at_abort"] = wait_for(
-                    lambda: _provider_running(poll["run_id"]), timeout=120)
-                abort["supervising_at_abort"] = _supervising(serve.pid)
-                code, body = _http("GET", f"{base}/session", 20)
-                try:
-                    sessions = json.loads(body) if code == 200 else []
-                except ValueError:
-                    sessions = []
-                listed = [s for s in (sessions if isinstance(sessions, list) else [])
-                          if isinstance(s, dict) and not s.get("parentID")]
-                abort["sessions_listed"] = [s.get("id") for s in listed]
-                session_id = listed[0].get("id") if len(listed) == 1 else None
-                abort["session_id"] = session_id
+                    lambda: _provider_turn(ctx, poll["run_id"]), timeout=120)
+                abort["supervising_at_abort"] = _supervising(server.pid)
                 sampler.snapshot("at-abort")
                 abort["run_records_at_abort"] = run_records(ctx)
-                if session_id:
-                    # Watching before the request goes out: the plugin's abort
-                    # handler can spawn its dispatch before the reply returns.
-                    dispatch.start()
-                    abort["sent_at_s"] = round(time.time() - started, 3)
-                    status, reply = _http(
-                        "POST", f"{base}/session/{session_id}/abort", 20)
-                    abort.update(sent=True, http_status=status,
-                                 response=reply[:500])
-            try:
-                leg["exit"] = client.wait(timeout=120)
-            except subprocess.TimeoutExpired:
-                leg["timed_out"] = True
-                client.kill()
-                leg["exit"] = client.wait(timeout=30)
-            leg["wall_clock_s"] = round(time.time() - started, 2)
+                # Watching before the request goes out: the plugin's abort
+                # handler can spawn its dispatch before the reply returns.
+                dispatch.start()
+                abort["sent_at_s"] = round(time.time() - started, 3)
+                try:
+                    abort["response"] = opencode_session.interrupt(server, session)
+                    abort["sent"] = True
+                except opencode_session.SessionError as exc:
+                    abort["error"] = str(exc)
+            close_leg(ctx, server, session, leg, started, timeout=120)
             if dispatch is not None and abort["sent"]:
-                # The dispatch is bounded at 30 s (the plugin's own); it is
-                # seen within one 20 ms scan of starting, or never.
+                # Seen within one 20 ms scan of starting, or never.
                 wait_for(lambda: dispatch.seen, timeout=40)
                 dispatch.stop()
                 abort["dispatch"] = dispatch.result()
-
-            # The plugin's abort dispatch is bounded at 30 s plus its 5 s kill
-            # grace; the tap line is written once `execute` has returned.
-            tap = ctx.out / TAP_FILE
-            abort["tap_seen"] = bool(wait_for(lambda: read_jsonl(tap), timeout=90))
-            # And the claimed worker's group has to be gone, not just signalled.
+            # The claimed worker's group has to be gone, not just signalled, and
+            # so does everything it started: the provider's private server is in
+            # a session of its own and ends when its client does.
             run_id = (poll or {}).get("run_id")
             wait_for(lambda: all(r["run"].get("state") in ("done", "failed",
                                                            "aborted")
@@ -1046,35 +927,19 @@ def cancellation(ctx: GateContext, record: dict, env: dict) -> None:
             wait_for(lambda: not any("--internal-worker" in r["args"]
                                      and r["state"] != "Z"
                                      for r in process_rows()), timeout=60)
-            time.sleep(1.0)
+            time.sleep(2.0)
             sampler.snapshot("after")
-            session_id = abort.get("session_id")
-            if session_id:
-                code, body = _http("GET", f"{base}/session/{session_id}/message", 20)
-                (ctx.out / "gate-session-messages.json").write_text(
-                    body, encoding="utf-8")
-                abort["messages_status"] = code
+            turn = abort.get("provider_at_abort") or {}
+            alive = {(r["pid"], r["start"]) for r in process_rows() if r["state"] != "Z"}
+            abort["provider_alive_after"] = sorted(
+                role for role in ("client", "server") if role in turn
+                and (turn[role]["pid"], turn[role]["start"]) in alive)
         finally:
             if dispatch is not None:
                 dispatch.stop()
-            serve.send_signal(signal.SIGTERM)
-            try:
-                serve.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                serve.kill()
-                serve.wait(timeout=15)
-            for handle in handles:
-                handle.close()
-
-    events = read_jsonl(events_path)
-    leg.update(
-        session_ids=sorted({e.get("sessionID") for e in events if e.get("sessionID")}),
-        error_events=[e.get("error") for e in events if e.get("type") == "error"],
-        tool_parts=tool_parts(events),
-        census_delta=census_delta(before, ctx.census()))
+    leg["census_delta"] = census_delta(before, ctx.census())
     record["legs"] = [leg]
     record["abort"] = abort
-    record["tap"] = TAP_FILE
     record["processes"] = sampler.write()
 
 
@@ -1082,8 +947,8 @@ def run(probe: str, ctx: GateContext) -> int:
     """Drive one row-8 scenario and write `opencode-gate.json`. 0 unless it broke.
 
     The verdict is the host-side grader's. A non-zero return means the LEG could
-    not be driven at all (a missing payload, an unparseable config), which is a
-    rig failure and is reported as one rather than graded.
+    not be driven at all (a missing payload, a server that never listened), which
+    is a rig failure and is reported as one rather than graded.
     """
     if probe not in GATE_PROBES:
         raise SystemExit(f"opencode package gate: unknown probe {probe!r}")
@@ -1100,29 +965,26 @@ def run(probe: str, ctx: GateContext) -> int:
         "plan": PLAN_REL,
         "host_model": HOST_MODEL,
         "poll_s": None,
-        "slow_provider_s": None,
+        "provider_hold_s": None,
     }
     try:
         record["opencode_version"] = subprocess.run(
             [str(ctx.real_dir / "opencode"), "--version"], capture_output=True,
             text=True, timeout=60, env=host_env(ctx),
-            stdin=subprocess.DEVNULL).stdout.strip()
+            stdin=subprocess.DEVNULL).stdout.strip().removeprefix("opencode v")
     except (OSError, subprocess.TimeoutExpired):
         record["opencode_version"] = None
 
-    record["wiring"] = wire_host(ctx, tap=scenario == "cancellation")
-    extra = {TAP_ENV: str(ctx.out / TAP_FILE)} if scenario == "cancellation" else None
-    path_prefix = None
+    record["wiring"] = wire_host(ctx)
     if probe != "gate-init-status":
         with_poll_cadence(ctx)
         record["poll_s"] = POLL_S
-        seconds = SLOW_PROVIDER_S["cancellation" if scenario == "cancellation"
+        seconds = PROVIDER_HOLD_S["cancellation" if scenario == "cancellation"
                                   else "detached"]
-        path_prefix = slow_provider(ctx, seconds)
-        record["slow_provider_s"] = seconds
-    env = host_env(ctx, path_prefix, extra)
+        hold_provider(ctx, seconds)
+        record["provider_hold_s"] = seconds
+    env = host_env(ctx)
     record["file_shims"] = file_shims(ctx)
-    record["debug_config"] = debug_config(ctx, env)
 
     started = time.time()
     try:
@@ -1133,6 +995,7 @@ def run(probe: str, ctx: GateContext) -> int:
         else:
             cancellation(ctx, record, env)
     finally:
+        lift_hold(ctx)
         record["wall_clock_s"] = round(time.time() - started, 2)
         record["run_records"] = run_records(ctx)
         record["plan_output_dir"] = str(

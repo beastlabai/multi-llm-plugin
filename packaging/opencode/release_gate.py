@@ -193,23 +193,24 @@ ROWS: Tuple[GateRow, ...] = (
     ),
     GateRow(
         "6", "the engines.opencode floor equals the container's OpenCode pin, "
-        "ceiling `<2.0.0`",
+        "ceiling `<3.0.0`",
         "grade-ci", "both node ids graded `passed`",
         (f"{_PKG}::TestManifest::test_engines_floor_matches_the_container_pin",
          f"{_PKG}::TestManifest::test_engines_floor_is_the_container_pin"),
     ),
     GateRow(
         "7", "the gated tarball, extracted and loaded as a directory by the pinned "
-        "OpenCode in an isolated home, registers command[\"multi-llm\"] resolving "
-        "inside the payload and the multi_llm tool, and runs init and status "
+        "OpenCode in an isolated home, registers a /multi-llm command whose prompt "
+        "reaches the model as the typed arguments and the payload's own instructions, "
+        "and the multi_llm tool, and runs init and status "
         "through the tool, in a committed and a no-commit project",
         "probe.py row7, then `record 7`",
-        "the exact `opencode --version`, the tarball's integrity, the resolved "
-        "command path, both projects' tool results and the registry URL",
+        "the version `opencode --version` names, the tarball's integrity, the resolved "
+        "skill path, both projects' tool results and the registry URL",
     ),
     GateRow(
         "8", "the installed package (route: package, at /opt/mllm/opencode-plugin) "
-        "runs the five scenarios through a real `opencode run`, with stub models "
+        "runs the five scenarios through the real opencode, with stub models "
         "and no credentials, on an image whose payload digest is the candidate's",
         "the row-8 container module's per-scenario graders, then `check-row8`",
         "one run record per scenario naming the gate's image id, each carrying "

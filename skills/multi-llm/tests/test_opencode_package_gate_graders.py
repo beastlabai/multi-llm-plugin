@@ -52,7 +52,7 @@ ANSWER = "answer_opencode_stub_stub-model.md"
 UV = "/opt/mllm/bin/uv"
 QUESTION = "What does this plan change?"
 
-#: The pids of the real detach bundle: the host `opencode run`, the worker's
+#: The pids of the real detach bundle: the host's `opencode serve`, the worker's
 #: wrapper / uv / python and their group, and its three polls.
 HOST, WRAPPER, UV_PID, WORKER, GROUP = 39, 109, 110, 113, 108
 POLL_PIDS = (126, 155, 165)
@@ -61,10 +61,12 @@ POLL_PIDS = (126, 155, 165)
 #: spawn's intermediate, a fork of the launcher whose `setsid` made it the
 #: worker group's leader (so its pid IS the group's).
 L_WRAPPER, L_UV, LAUNCHER, INTERMEDIATE = 101, 102, 104, GROUP
-#: The cancellation bundle's: `opencode serve`, the attached client, the
-#: worker's three and its group, the held provider, and the tool's abort.
-SERVE, CLIENT, C_WRAPPER, C_UV, C_WORKER, C_GROUP = 39, 51, 118, 119, 122, 117
-C_PROVIDER, C_SLEEP, C_ABORT = 159, 161, 171
+#: The cancellation bundle's: the host's `opencode serve`, the worker's three and
+#: its group, the held provider turn (the wrapper, the real CLI it runs, that
+#: client's private server in a session of its own), and the tool's abort.
+SERVE, C_WRAPPER, C_UV, C_WORKER, C_GROUP = 39, 118, 119, 122, 117
+C_CLI_WRAPPER, C_CLIENT, C_SERVER, C_ABORT = 158, 159, 161, 171
+CLIENT_ARGS = "opencode run --standalone --format json --model stub/stub-model"
 FINAL = 4.832
 
 
@@ -123,23 +125,21 @@ def common_spec(scenario: str) -> dict:
         "host_stubs": {},
         "receipts": [],
         "processes": None,
-        "tap": None,
-        "messages": None,
         "artifacts": {},
         "gate": {
             "probe": f"gate-{scenario}",
             "scenario": scenario,
             "installed_root": INSTALLED_ROOT,
-            "opencode_version": "1.19.4",
+            "opencode_version": "2.6.7",
             "file_shims": [],
-            "wiring": {"plugin": [INSTALLED_ROOT], "provider": "hoststub"},
-            "debug_config": {
-                "parsed": True, "command_keys": ["multi-llm"],
-                "plugin": [f"file://{INSTALLED_ROOT}"],
-                "plugin_origins": [{"scope": "global", "spec": f"file://{INSTALLED_ROOT}",
-                                    "source": "/home/e2e/.config/opencode"}],
-                "template_matches_payload": True,
+            "wiring": {"plugins": [INSTALLED_ROOT], "provider": "hoststub"},
+            "loaded": {
+                "command_names": ["init", "multi-llm", "review"],
                 "description_matches_payload": True,
+                "plugins_declared": [INSTALLED_ROOT],
+                "plugins_loaded": [{"id": "multi-llm", "source": "local",
+                                    "target": INSTALLED_ROOT, "status": "active"}],
+                "config_commands": [],
             },
             "plan_output_dir": PLAN_DIR,
             "run_records": [],
@@ -150,10 +150,15 @@ def common_spec(scenario: str) -> dict:
 
 def scripted(label: str, mode: str, extra_flags=(), facts=()) -> list[dict]:
     """The host stub's log for one leg: the one scripted `multi_llm` call."""
-    return [{"scripted": {"phase": "call", "name": "multi_llm",
+    return [{"has_tools": True,
+             "scripted": {"phase": "call", "name": "multi_llm",
                           "arguments": {"mode": mode, "extra_flags": list(extra_flags)}},
              "facts": list(facts)},
-            {"scripted": {"phase": "terminal"}, "facts": []}]
+            {"has_tools": True, "scripted": {"phase": "terminal"}, "facts": []}]
+
+
+#: What the stub recognises in a turn that carries the payload's own prompt.
+PROMPT_FACTS = ["command_arguments", "command_instructions", "command_prompt"]
 
 
 def init_status_spec() -> dict:
@@ -162,14 +167,14 @@ def init_status_spec() -> dict:
     status_payload = {"mode": "status", "exit": 2, "state": "nothing-to-do"}
     spec["gate"]["workspace_set_aside"] = [".multi-llm/providers.yaml"]
     spec["gate"]["legs"] = [
-        {"label": "init", "exit": 0, "timed_out": False, "stub_log": "gate-stub-init.jsonl",
+        {"label": "init", "outcome": "succeeded", "timed_out": False, "stub_log": "gate-stub-init.jsonl",
          "error_events": [],
          "tool_parts": [{"status": "completed", "result": {
              "ok": True, "exit": 0, "state": "done", "result": init_payload,
              "argv": tool_argv("init", "--host", "opencode", "--yes", "--exec-subagents")}}],
          "census_delta": {".multi-llm/providers.yaml": [None, "cb517ffe"]},
          "workspace_watch": watch({".multi-llm/providers.yaml": touched()})},
-        {"label": "status", "exit": 0, "timed_out": False,
+        {"label": "status", "outcome": "succeeded", "timed_out": False,
          "stub_log": "gate-stub-status.jsonl", "error_events": [],
          "tool_parts": [{"status": "completed", "result": {
              "ok": True, "exit": 2, "state": "nothing-to-do", "result": status_payload,
@@ -179,8 +184,8 @@ def init_status_spec() -> dict:
          "workspace_watch": watch()},
     ]
     spec["host_stubs"] = {
-        "init": scripted("init", "init", facts=["multi_llm_command"]),
-        "status": scripted("status", "status", facts=["multi_llm_command"]),
+        "init": scripted("init", "init", facts=PROMPT_FACTS),
+        "status": scripted("status", "status", facts=PROMPT_FACTS),
     }
     spec["receipts"] = [
         receipt(1, "init", "--host", "opencode", "--yes", "--exec-subagents",
@@ -228,15 +233,15 @@ def detached_spec(scenario: str) -> dict:
              "log_opencode_stub_stub-model.txt", "orchestrator-run.log"]
     spec["gate"].update({
         "host_pid": HOST,
-        "poll_s": 5, "slow_provider_s": 12,
+        "poll_s": 5, "provider_hold_s": 12,
         "run_records": [{"dir": RUN_DIR, "run": run, "files": files,
                          "models": [["opencode:stub/stub-model", {"state": "done"}]]}],
     })
     delta = {f"{RUN_DIR}/{name}": [None, "0" * 8] for name in files}
     spec["gate"]["legs"] = [{
-        "label": "ask", "pid": HOST, "exit": 0, "timed_out": False,
+        "label": "ask", "pid": HOST, "outcome": "succeeded", "timed_out": False,
         "stub_log": "gate-stub-ask.jsonl", "error_events": [],
-        "tool_parts": [{"status": "completed", "error": None, "title": "", "result": {
+        "tool_parts": [{"status": "completed", "error": None, "result": {
             "ok": True, "exit": 0, "state": "done", "run_id": RUN_ID, "log": LOG,
             "polls": 3, "launch_state": "done", "artifacts": [LOG],
             "argv": tool_argv(*ask, "--detach", "--quick")}}],
@@ -246,8 +251,7 @@ def detached_spec(scenario: str) -> dict:
             registry_entry(RUN_ID): touched(present=False)}),
     }]
     spec["host_stubs"] = {"ask": scripted("ask", "ask", extra_flags=["--quick"])}
-    host_args = ("/opt/mllm/real/opencode run --command multi-llm --format json "
-                 "--model hoststub/stub-model -- --ask plans/auth-feature.md")
+    host_args = "/opt/mllm/real/opencode serve --hostname 127.0.0.1 --port 0"
     worker = dict(samples_alive=140, first_chain=[UV_PID, WRAPPER, 1],
                   ancestors_seen=[1, WRAPPER, UV_PID])
     processes = [
@@ -261,8 +265,9 @@ def detached_spec(scenario: str) -> dict:
              first_chain=[WRAPPER, 1], ancestors_seen=[1, WRAPPER]),
         proc(WORKER, UV_PID, GROUP, f"/opt/mllm/skill/.venv/bin/python {_worker_args()}",
              first_seen=1.607, last_seen=16.2, **worker),
-        proc(150, WORKER, GROUP, "/bin/sh /work/out/gate-bin/opencode run --format json",
-             first_seen=2.8, last_seen=16.2),
+        proc(150, WORKER, GROUP, CLIENT_ARGS, first_seen=2.8, last_seen=16.2),
+        proc(152, 150, 152, "opencode serve --stdio --port 0", first_seen=2.9,
+             last_seen=16.2),
     ]
     for index, pid in enumerate(POLL_PIDS):
         processes.append(proc(pid, HOST, pid, _poll_args(), first_seen=1.9 + 5 * index,
@@ -328,21 +333,25 @@ def cancellation_spec() -> dict:
     poll = {"pid": 135, "run_id": RUN_ID, "args": _poll_args()}
     spec["gate"].update({
         "serve_pid": SERVE,
-        "tap": "gate-tool-tap.jsonl",
-        "poll_s": 5, "slow_provider_s": 900,
+        "poll_s": 5, "provider_hold_s": 900,
         "run_records": [{"dir": RUN_DIR, "run": aborted, "files": [],
                          "models": []}],
         "abort": {
-            "method": "POST /session/{id}/abort",
-            "via": "opencode serve on http://127.0.0.1:4196",
-            "sent": True, "http_status": 200, "response": "true",
+            "method": "POST /api/session/{id}/interrupt",
+            "via": "the host's own private `opencode serve`",
+            "sent": True, "response": {"interrupted": True},
             "session_id": "ses_e8c8dfb6dffeNcEbw7uhV0qLxw",
-            "sessions_listed": ["ses_e8c8dfb6dffeNcEbw7uhV0qLxw"],
-            "sent_at_s": 2.666, "tap_seen": True,
+            "sent_at_s": 2.666, "provider_alive_after": [],
             "supervising_poll": dict(poll),
             "supervising_at_abort": dict(poll),
-            "provider_at_abort": {"pid": C_PROVIDER, "pgid": C_GROUP,
-                                  "args": "/bin/sh /work/out/gate-bin/opencode run"},
+            "provider_at_abort": {
+                "client": {"pid": C_CLIENT, "start": 26842000 + C_CLIENT,
+                           "ppid": C_CLI_WRAPPER, "pgid": C_GROUP, "sid": C_GROUP,
+                           "args": CLIENT_ARGS},
+                "server": {"pid": C_SERVER, "start": 26842000 + C_SERVER,
+                           "ppid": C_CLIENT, "pgid": C_SERVER, "sid": C_SERVER,
+                           "args": "opencode serve --stdio --port 0"},
+                "requests_held": 2},
             "run_records_at_abort": [{"dir": RUN_DIR, "run": dict(running)}],
             "dispatch": {"interval_s": 0.02, "scans": 140, "seen": True, "at_s": 2.81,
                          "abort": {"pid": C_ABORT, "ppid": SERVE, "args": abort_args},
@@ -354,25 +363,22 @@ def cancellation_spec() -> dict:
         },
     })
     spec["gate"]["legs"] = [{
-        "label": "ask", "pid": CLIENT, "exit": 0, "stub_log": "gate-stub-ask.jsonl",
-        "error_events": [{"name": "MessageAbortedError", "data": {"message": "Aborted"}}],
+        "label": "ask", "pid": SERVE, "outcome": "interrupted", "timed_out": False,
+        "stub_log": "gate-stub-ask.jsonl",
+        "error_events": [{"type": "aborted", "message": "Step interrupted"}],
         "tool_parts": [], "census_delta": {}}]
     spec["host_stubs"] = {"ask": scripted("ask", "ask", extra_flags=["--quick"])}
     report = {"state": "needs-human", "ok": False, "reason": "the call was cancelled",
               "run_id": RUN_ID, "log": LOG, "abort_dispatched": True,
               "message": f"the call was cancelled. The detached run {RUN_ID} was "
                          f"confirmed aborted. Log: {LOG}."}
-    spec["tap"] = [{"tool": "multi_llm", "output": json.dumps(report)}]
-    spec["messages"] = [{"parts": [{"type": "tool", "tool": "multi_llm",
-                                    "state": {"status": "error",
-                                              "error": "Tool execution aborted"}}]}]
+    spec["gate"]["legs"][0]["tool_parts"] = [
+        {"status": "completed", "error": None, "result": report}]
     worker = _worker_args()
     spec["processes"] = {"interval_s": 0.1, "samples": 50, "snapshots": {}, "processes": [
         proc(1, 0, 1, "/usr/bin/python3 /opt/mllm/rig/entrypoint.py", first_seen=0.0),
-        proc(SERVE, 1, 1, "/opt/mllm/real/opencode serve --port 4196", sid=1,
-             first_seen=0.1, last_seen=4.734),
-        proc(CLIENT, 1, 1, "/opt/mllm/real/opencode run --command multi-llm --attach "
-             "http://127.0.0.1:4196", sid=1, first_seen=0.7, last_seen=3.526),
+        proc(SERVE, 1, 1, "/opt/mllm/real/opencode serve --hostname 127.0.0.1 --port 0",
+             sid=1, first_seen=0.1, last_seen=4.734),
         proc(C_WRAPPER, 1, C_GROUP, f"python3 {UV} run -- python {worker}", state="Z",
              first_seen=1.911, last_alive=3.425, samples_alive=16, first_chain=[1],
              ancestors_seen=[1]),
@@ -380,10 +386,13 @@ def cancellation_spec() -> dict:
              first_ppid=C_WRAPPER, state="Z", first_seen=1.911, last_alive=3.425),
         proc(C_WORKER, C_UV, C_GROUP, f"/opt/mllm/skill/.venv/bin/python {worker}",
              first_seen=1.911, last_seen=3.425),
-        proc(C_PROVIDER, C_WORKER, C_GROUP, "/bin/sh /work/out/gate-bin/opencode run",
+        proc(C_CLI_WRAPPER, C_WORKER, C_GROUP,
+             f"/usr/bin/python3 /opt/mllm/bin/{CLIENT_ARGS}",
+             first_seen=3.022, last_seen=3.425),
+        proc(C_CLIENT, C_CLI_WRAPPER, C_GROUP, CLIENT_ARGS,
              first_seen=3.122, last_seen=3.425),
-        proc(C_SLEEP, 1, C_GROUP, "sleep 900", first_ppid=C_PROVIDER, state="Z",
-             first_seen=3.122, last_alive=3.425),
+        proc(C_SERVER, 1, C_SERVER, "opencode serve --stdio --port 0",
+             first_ppid=C_CLIENT, first_seen=3.222, last_seen=3.925),
         proc(135, SERVE, 135, _poll_args(), first_seen=2.217, last_seen=3.223),
         proc(C_ABORT, SERVE, C_ABORT, abort_args, first_seen=3.425, last_seen=3.626),
     ]}
@@ -427,10 +436,6 @@ def write_bundle(spec: dict, out: Path) -> Path:
               dict(item, row_id=rid))
     if spec["processes"] is not None:
         _dump(out / "gate-processes.json", spec["processes"])
-    if spec["tap"] is not None:
-        _dump_lines(out / "gate-tool-tap.jsonl", spec["tap"])
-    if spec["messages"] is not None:
-        _dump(out / "gate-session-messages.json", spec["messages"])
     for name, text in spec["artifacts"].items():
         path = out / "artifacts" / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -470,12 +475,6 @@ def run_record(spec: dict) -> dict:
 
 def abort(spec: dict) -> dict:
     return spec["gate"]["abort"]
-
-
-def tap_report(spec: dict, **changes) -> None:
-    report = json.loads(spec["tap"][0]["output"])
-    report.update(changes)
-    spec["tap"][0]["output"] = json.dumps(report)
 
 
 def set_project(item: dict, project: str) -> None:
@@ -520,15 +519,25 @@ def common_mutations() -> dict[str, list[Mutation]]:
         ],
         "package_declared": [Mutation(
             "opencode.json declares another plugin",
-            lambda s: s["gate"]["wiring"].update(plugin=["opencode-multi-llm@0.1.1"]))],
-        "plugin_loaded_from_installed_root": [Mutation(
-            "opencode loaded the plugin from a checkout",
-            lambda s: s["gate"]["debug_config"]["plugin_origins"][0].update(
-                spec="file:///home/someone/checkout/packaging/opencode"))],
-        "no_file_shim": [Mutation(
-            "a file-route /multi-llm beside the plugin",
-            lambda s: s["gate"].update(
-                file_shims=["/home/e2e/.config/opencode/command/multi-llm.md"]))],
+            lambda s: s["gate"]["wiring"].update(plugins=["opencode-multi-llm@0.1.1"]))],
+        "plugin_loaded_from_installed_root": [
+            Mutation("opencode loaded the plugin from a checkout",
+                     lambda s: s["gate"]["loaded"]["plugins_loaded"][0].update(
+                         target="/home/someone/checkout/packaging/opencode")),
+            Mutation("opencode refused the declared plugin",
+                     lambda s: s["gate"]["loaded"]["plugins_loaded"][0].update(
+                         status="failed")),
+            Mutation("a second plugin beside it",
+                     lambda s: s["gate"]["loaded"]["plugins_loaded"].append(
+                         {"id": "tap", "target": "/x", "status": "active"})),
+        ],
+        "no_file_shim": [
+            Mutation("a file-route /multi-llm beside the plugin",
+                     lambda s: s["gate"].update(
+                         file_shims=["/home/e2e/.config/opencode/command/multi-llm.md"])),
+            Mutation("a config file defines /multi-llm too",
+                     lambda s: s["gate"]["loaded"].update(config_commands=["multi-llm"])),
+        ],
         "dispatcher_ran_from_installed_payload": [Mutation(
             "a dispatcher invocation ran another install's skill dir",
             lambda s: set_project(s["receipts"][0],
@@ -556,27 +565,27 @@ def init_status_mutations() -> dict[str, list[Mutation]]:
         result["result"].update(exit=0, state="done")
 
     return {
-        "command_registered": [Mutation(
-            "no command['multi-llm'] in debug config",
-            lambda s: s["gate"]["debug_config"].update(command_keys=["review"]))],
-        "command_is_the_payloads_own": [
-            Mutation("a template that is not the payload's",
-                     lambda s: s["gate"]["debug_config"].update(
-                         template_matches_payload=False)),
+        "command_registered": [
+            Mutation("opencode lists no /multi-llm",
+                     lambda s: s["gate"]["loaded"].update(command_names=["review"])),
             Mutation("a description that is not the payload's",
-                     lambda s: s["gate"]["debug_config"].update(
+                     lambda s: s["gate"]["loaded"].update(
                          description_matches_payload=False)),
+        ],
+        "command_submitted_the_payloads_prompt": [
+            Mutation("the turn carried the instructions without the typed arguments",
+                     lambda s: s["host_stubs"]["init"][0].update(
+                         facts=["command_instructions"])),
+            Mutation("only the title request carried the prompt",
+                     lambda s: s["host_stubs"]["status"][0].update(has_tools=False)),
         ],
         # The tool's argv is where the skill dir is read; with none to read,
         # the field must not fall back to a constant.
         "command_ran_the_payload_skill_dir": [Mutation(
             "the tool's results carry no argv to read a skill dir off", _no_tool_argv)],
-        "command_expanded_into_the_turn": [Mutation(
-            "the host never sent the payload's /multi-llm text",
-            lambda s: s["host_stubs"]["init"][0].update(facts=[]))],
-        "opencode_runs_exited_zero": [Mutation(
-            "the status leg's opencode run exited 1",
-            lambda s: leg(s, "status").update(exit=1))],
+        "sessions_ended_on_their_own": [Mutation(
+            "the status leg's session failed",
+            lambda s: leg(s, "status").update(outcome="failed"))],
         "init_returned_success": [Mutation(
             "init reported failure",
             lambda s: tool(s, "init").update(ok=False, state="failed", exit=1))],
@@ -759,14 +768,21 @@ def completion_mutations() -> dict[str, list[Mutation]]:
             Mutation("the watch took a single census",
                      lambda s: leg(s, "ask")["workspace_watch"].update(censuses=1)),
         ],
-        "opencode_run_exited_zero": [Mutation(
-            "the opencode run exited 1", lambda s: leg(s, "ask").update(exit=1))],
+        "session_ended_on_its_own": [Mutation(
+            "the session was still running at the bound",
+            lambda s: leg(s, "ask").update(outcome=None, timed_out=True))],
     }
 
 
 def cancellation_mutations() -> dict[str, list[Mutation]]:
     def _dispatch(**changes):
         return lambda s: abort(s)["dispatch"].update(**changes)
+
+    def _report(**changes):
+        return lambda s: tool(s, "ask").update(**changes)
+
+    def _survives(spec, pid):
+        process(spec, pid).update(state="S", last_seen=FINAL, last_alive=FINAL)
 
     def _abort_exit_two(spec):
         item = receipt_with(spec, "--abort")
@@ -781,19 +797,23 @@ def cancellation_mutations() -> dict[str, list[Mutation]]:
             Mutation("the session abort was never sent",
                      lambda s: abort(s).update(sent=False)),
         ],
-        "abort_landed_mid_run": [Mutation(
-            "no provider alive in the worker's group",
-            lambda s: abort(s).update(provider_at_abort=None))],
+        "abort_landed_mid_run": [
+            Mutation("the provider's client was outside the worker's group",
+                     lambda s: abort(s)["provider_at_abort"]["client"].update(pgid=1)),
+            Mutation("the client had not reached its provider: no request held",
+                     lambda s: abort(s)["provider_at_abort"].update(requests_held=0)),
+            Mutation("the server was not that client's own",
+                     lambda s: abort(s)["provider_at_abort"]["server"].update(ppid=1)),
+        ],
         "session_abort_accepted": [Mutation(
-            "opencode refused the abort",
-            lambda s: abort(s).update(http_status=500, response="false"))],
+            "opencode had nothing to interrupt",
+            lambda s: abort(s).update(response={"interrupted": False}))],
         "session_reported_aborted": [Mutation(
-            "the session never reported an abort",
-            lambda s: (leg(s, "ask").update(error_events=[]),
-                       s["messages"][0]["parts"][0]["state"].update(error=None)))],
+            "the session ended as if nothing had interrupted it",
+            lambda s: leg(s, "ask").update(outcome="succeeded"))],
         "tool_dispatched_abort_for_the_run": [
             Mutation("the abort was not the tool's (not opencode serve's child)",
-                     lambda s: process(s, C_ABORT).update(ppid=CLIENT)),
+                     lambda s: process(s, C_ABORT).update(ppid=C_CLIENT)),
             Mutation("two abort receipts for the run",
                      lambda s: s["receipts"].append(
                          dict(copy.deepcopy(receipt_with(s, "--abort")), seq=9)),
@@ -806,7 +826,7 @@ def cancellation_mutations() -> dict[str, list[Mutation]]:
                      _dispatch(workers=[{"pid": C_WORKER, "state": "Z"}])),
             Mutation("the dispatch was never seen", _dispatch(seen=False)),
             Mutation("the dispatch seen came from another process",
-                     lambda s: abort(s)["dispatch"]["abort"].update(ppid=CLIENT)),
+                     lambda s: abort(s)["dispatch"]["abort"].update(ppid=C_CLIENT)),
         ],
         "abort_stopped_a_live_run": [
             Mutation("the dispatcher answered `nothing was running` (exit 2)",
@@ -828,20 +848,30 @@ def cancellation_mutations() -> dict[str, list[Mutation]]:
         ],
         "no_worker_group_process_survives": [Mutation(
             "a survivor in the worker's group",
-            lambda s: process(s, C_WRAPPER).update(state="S", last_seen=FINAL,
-                                                    last_alive=FINAL))],
+            lambda s: _survives(s, C_WRAPPER))],
+        "provider_client_and_server_are_gone": [
+            Mutation("the provider's private server outlived its client",
+                     lambda s: _survives(s, C_SERVER), {"no_worker_descendant_survives"}),
+            Mutation("the driver still saw the client after the abort",
+                     lambda s: abort(s).update(provider_alive_after=["client"])),
+            Mutation("the server named at the abort was never sampled",
+                     lambda s: abort(s)["provider_at_abort"]["server"].update(start=1)),
+        ],
         "no_worker_descendant_survives": [Mutation(
             "a survivor the worker started, in a session of its own",
             lambda s: s["processes"]["processes"].append(
-                proc(300, 1, 300, "bash -c sleep 600", first_ppid=C_PROVIDER,
+                proc(300, 1, 300, "bash -c sleep 600", first_ppid=C_CLIENT,
                      first_seen=3.2)))],
         "report_names_the_run_and_its_log": [
             Mutation("the report names another log",
-                     lambda s: tap_report(s, log=f"{WORKSPACE}/other.log")),
+                     _report(log=f"{WORKSPACE}/other.log")),
             Mutation("the report says no abort was dispatched",
-                     lambda s: tap_report(s, abort_dispatched=False)),
+                     _report(abort_dispatched=False)),
             Mutation("the report's message omits the run",
-                     lambda s: tap_report(s, message=f"cancelled. Log: {LOG}.")),
+                     _report(message=f"cancelled. Log: {LOG}.")),
+            Mutation("the report came too late for opencode to record it",
+                     lambda s: leg(s, "ask")["tool_parts"][0].update(
+                         status="error", result=None)),
         ],
     }
 
@@ -952,4 +982,4 @@ def test_grader_document_keeps_the_contract_shape(tmp_path):
     assert document["pass"] is True and document["route"] == "package"
     assert document["dispatcher_skill_dir"] == PAYLOAD_SKILL_DIR
     assert json.loads((out / "gate-grader.json").read_text()) == document
-    assert method and "POST /session/{id}/abort" in method
+    assert method and "POST /api/session/{id}/interrupt" in method

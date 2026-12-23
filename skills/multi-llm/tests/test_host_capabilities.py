@@ -621,14 +621,22 @@ class TestConservativeResolution:
     #: conservative resolution on nothing. Extend a row only together with the
     #: comment in `capabilities.yaml` that says which run promoted it.
     #:
-    #: opencode, 1.18.12, 2026-08-08: installed shim discovered by name in a new
-    #: session; uv preflight ran ahead of the first `uv run`; baked prefix
-    #: resolved; `--` separator confirmed necessary headless; a detached `ask`
-    #: fan-out polled through `status --wait` to terminal `done`; and four tool
-    #: turns inside that single `opencode run`, the agent acting on each one's
-    #: output and following `MULTI_LLM_RESULT.next` unprompted — which is the
-    #: whole of the `multi_turn` claim. No subagent was dispatched and nothing
-    #: was asked, so `subagents` and `ask` stay documented.
+    #: opencode, 2.6.7, 2026-12-22, offline: the real binary on scratch HOME and
+    #: XDG directories, a scripted model on localhost. `install-host opencode`
+    #: wrote the shim into an empty config directory. Invoked through the HTTP
+    #: API and typed into the TUI, `/multi-llm` sent the rendered shim with the
+    #: arguments exactly as typed (quotes, a leading `--`, and an empty string).
+    #: A command file added, edited or deleted was picked up in an open session;
+    #: `commands/` won over `command/`, a project over the global directory. The
+    #: scripted model ran the dispatcher through the shell tool, got its
+    #: `MULTI_LLM_RESULT` line and took another turn. A process started detached
+    #: by the shell tool outlived the `opencode run` that started it, and a
+    #: foreground command is moved to the background after 120 s. No subagent was
+    #: dispatched and nothing was asked, so `subagents` and `ask` stay documented.
+    #: No printed next command was handed to a fresh session, and no registry
+    #: install exists for 2.x, so `next_command` and `package` are documented
+    #: too. The opencode runs named below were on 1.x: they are history, and
+    #: they back no cell of the row.
     #:
     #: codex 0.146.0 and opencode 1.18.18, 2026-08-24, the container
     #: documented-invocation row (`tests/test_container_documented_invocation.py`,
@@ -709,8 +717,7 @@ class TestConservativeResolution:
         },
         "opencode": {
             "shim", "installable", "install_paths", "reload", "arguments",
-            "headless_invocation", "detach", "multi_turn", "invocation",
-            "next_command.default", "next_command.package", "package",
+            "detach", "multi_turn", "invocation",
         },
     }
 

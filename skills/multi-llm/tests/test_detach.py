@@ -7329,8 +7329,7 @@ class TestTheRenderedProgressLinesRideTheResultLine:
     ):
         """One line means one line, on a surface that joins them with newlines.
 
-        The plugin's `toastMessage` shows the supplied lines joined by a
-        newline, so a newline *inside* one of them is an extra line the user
+        The plugin relays the supplied lines one per line, so a newline *inside* one of them is an extra line the user
         reads as the dispatcher's own — no `[PROGRESS]` prefix, no label, and
         nothing downstream able to tell it from a line Python composed. Every
         field these two renderers interpolate comes from outside them and a

@@ -490,27 +490,34 @@ def lenient_advisory(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _pin_opencode_debug_config(request, monkeypatch):
-    """Keep the default suite from spawning `opencode debug config` (plan §8).
+def _pin_opencode_config_read(request, monkeypatch):
+    """Keep the default suite from spawning opencode for its config or database.
 
-    The reader behind `_user_defines_provider` (T8.5), the auth leg's config
-    source (T8.3) and doctor's `config-only` row (T8.6) spawns the real binary
-    and would read the developer's own opencode config. Pinned to a failed read
-    (``None``, i.e. "unknown": every caller keeps its pre-existing verdict, and
-    `_user_defines_provider` falls back to its file read) for every test that
-    does not opt out with ``@pytest.mark.debug_config``. The per-process memo
+    ``_spawn_config_read`` runs ``opencode api GET /api/config``. The reader
+    behind `_user_defines_provider` (T8.5), the auth leg's config source (T8.3)
+    and doctor's `config-only` row (T8.6) would start the real binary with it and
+    read the developer's own config, credentials included. Pinned to a failed
+    read (``None``, i.e. "unknown": every caller keeps its pre-existing verdict,
+    and `_user_defines_provider` falls back to its file read) for every test that
+    does not opt out with ``@pytest.mark.config_read``. The per-process memo
     starts every test empty (`_clear_process_caches`), so one read never leaks
     into the next.
+
+    ``ensure_database`` makes a missing database under the caller's data
+    directory. Pinned to a no-op for every test that does not opt out with
+    ``@pytest.mark.opencode_database``.
+
+    Both names are patched without a fallback: a rename in the adapter fails
+    every test here instead of silently unpinning the suite.
     """
-    try:
-        from utils.providers import opencode as oc
-    except Exception:
-        yield
-        return
-    if "debug_config" not in request.keywords and hasattr(oc, "_spawn_debug_config"):
+    from utils.providers import opencode as oc
+
+    if "config_read" not in request.keywords:
         monkeypatch.setattr(
-            oc, "_spawn_debug_config", lambda argv, env, cwd, timeout: None
+            oc, "_spawn_config_read", lambda argv, env, cwd, timeout: None
         )
+    if "opencode_database" not in request.keywords:
+        monkeypatch.setattr(oc, "ensure_database", lambda env=None: None)
     yield
 
 

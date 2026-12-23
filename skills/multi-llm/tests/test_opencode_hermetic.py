@@ -2,9 +2,9 @@
 
 The goal: neutralize the user's own opencode config, which can otherwise silently
 change the effective model, agent or permission set per machine and per
-repository. The mechanism is an empty, **run-scoped** ``XDG_CONFIG_HOME`` plus
-``opencode --pure``, with ``XDG_DATA_HOME`` retained so stored auth still
-resolves — auth is never config-borne.
+repository. The mechanism is an empty, **run-scoped** ``XDG_CONFIG_HOME``, with
+``XDG_DATA_HOME`` retained so stored auth still resolves — auth is never
+config-borne.
 
 The five ship gates §2.3 names are the five classes below:
 
@@ -20,31 +20,22 @@ The five ship gates §2.3 names are the five classes below:
   slot timeout and a ``KeyboardInterrupt``, and a user-supplied
   ``XDG_CONFIG_HOME`` is never touched
 
-Everything here is offline. The three gates whose *subject* is opencode's own
-behaviour (a, b's resolution half, c) additionally carry a ``live``-marked
-assertion against the real binary, deselected by ``-m "not live"``; the offline
-half pins what this repo controls — the env delta and the argv — which is where
-a regression would actually land.
+Everything here is offline. The gates whose *subject* is opencode's own behaviour
+(a, c) carry a ``live``-marked assertion against the real binary, on a scratch
+HOME with no model call and no network; the offline half pins what this repo
+controls — the env delta and the argv — and grades it on the
+``config_layers.<pin>.json`` capture.
 
-Measured against **opencode 1.18.18**:
-
-* ``XDG_CONFIG_HOME=<empty dir> opencode --pure debug config`` yields
-  ``{"$schema": …, "agent": {}, "mode": {}, "plugin": [], "command": {},
-  "username": …}`` against a 6 360-byte control;
-* ``opencode auth list`` is byte-identical with and without the redirect;
-* a **workspace** ``opencode.json`` survives both the redirect and ``--pure`` —
-  ``OPENCODE_DISABLE_PROJECT_CONFIG=1`` is what closes that layer, so it is set
-  alongside the redirect and gate (c) is about all three together;
-* the directory does **not** stay empty: opencode seeds ``opencode/.gitignore``
-  and an ``opencode/opencode.jsonc`` holding nothing but ``$schema``. That is
-  fixed content with no per-slot state, so the one-shared-directory rule stands
-  and cleanup is ``rmtree``.
+The directory does **not** have to stay empty: opencode may seed files in it.
+That is no per-slot state, so the one-shared-directory rule stands and cleanup is
+``rmtree``.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -61,18 +52,16 @@ from utils import subagent_executor as executor  # noqa: E402
 from utils import dispatch_spawn  # noqa: E402
 from utils import provider_registry as registry  # noqa: E402
 from utils.providers import opencode as oc  # noqa: E402
-from utils.providers import version_gate  # noqa: E402
+from tests import opencode_fixtures as oc_pin  # noqa: E402
 from utils.providers.base import (  # noqa: E402
     PROFILE_AGENT_READONLY,
     PROFILE_AGENT_WRITE,
     PROFILE_GENERATE,
+    version_tuple,
 )
 
-#: The version every measurement in this module was taken on.
-OBSERVED_ON = "1.18.18"
-
 #: XDG variables that must reach the child untouched. ``XDG_DATA_HOME`` is what
-#: keeps ``auth.json`` reachable; ``XDG_CACHE_HOME`` holds ``models.json``, and
+#: keeps the database and its credentials reachable; ``XDG_CACHE_HOME`` holds ``models.json``, and
 #: §6.3 measured a cold cache degrading *silently* (exit 0, empty stderr, a
 #: truncated model list), which is why redirecting it alongside the config home
 #: is the tempting symmetry and is forbidden.
@@ -148,17 +137,42 @@ def _child_env(provider, model: str, profile: str) -> dict:
     return env
 
 
-def _pure_help(monkeypatch, *, supported: bool = True) -> None:
-    """Pin the shared gate's help sniff instead of spawning the real binary."""
-    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
-    real_read = version_gate.read_help_tokens
+@pytest.fixture
+def scratch_opencode(tmp_path, monkeypatch):
+    """The real binary's launcher on a scratch HOME, or a skip.
 
-    def _help(binary, *, help_argv=("--help",), **kw):
-        if tuple(help_argv) != ("run", "--help"):  # another adapter's gate
-            return real_read(binary, help_argv=help_argv, **kw)
-        return frozenset({oc.PURE_FLAG}) if supported else frozenset()
+    Every opencode directory is under ``tmp_path``, so nothing of the
+    developer's is opened, and egress dies on a closed port. Returns
+    ``run(argv, env=None, cwd=None)``.
+    """
+    if not shutil.which("opencode"):
+        pytest.skip("opencode is not installed")
+    home = tmp_path / "scratch-home"
+    dirs = {"HOME": home, "XDG_CONFIG_HOME": home / ".config",
+            "XDG_DATA_HOME": home / ".local" / "share", "XDG_CACHE_HOME": home / ".cache",
+            "XDG_STATE_HOME": home / ".local" / "state", "TMPDIR": home / "tmp"}
+    for name, path in dirs.items():
+        path.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(name, str(path))
+    for name in list(os.environ):
+        if name.startswith("OPENCODE") or name.endswith("_API_KEY"):
+            monkeypatch.delenv(name)
+    for name, value in {
+        "HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9",
+        "NO_PROXY": "127.0.0.1,localhost", "OPENCODE_DISABLE_MODELS_FETCH": "1",
+        "OPENCODE_DISABLE_AUTOUPDATE": "1",
+    }.items():
+        monkeypatch.setenv(name, value)
 
-    monkeypatch.setattr(version_gate, "read_help_tokens", _help)
+    def run(argv, env=None, cwd=None, given=""):
+        return subprocess.run(list(argv), capture_output=True, text=True, timeout=120,
+                              env=env, cwd=cwd or str(home), input=given)
+
+    adapter = registry.get_provider("opencode")
+    found = adapter.parse_version(run(["opencode", "--version"]).stdout)
+    if not found or version_tuple(found) < version_tuple(adapter.min_version):
+        pytest.skip(f"opencode {found} is below the floor")
+    return run
 
 
 #: The temp dir every process on the machine shares.
@@ -244,23 +258,23 @@ class TestGateAAuthRetention:
         assert marker.is_file(), "a user-supplied XDG_CONFIG_HOME must never be removed"
 
     @pytest.mark.live
-    def test_auth_list_is_byte_identical_under_the_run_env(self, provider):
-        """The real gate: `opencode auth list` unchanged by the redirect."""
-        import shutil as _shutil
-
-        if not _shutil.which("opencode"):
-            pytest.skip("opencode is not installed")
-        control = subprocess.run(
-            list(provider.auth_check), capture_output=True, text=True, timeout=60
-        )
+    def test_a_stored_key_survives_the_redirect(self, provider, scratch_opencode):
+        """The real gate: `opencode auth list` names the same stored credential
+        under the run's environment, and none with another data directory."""
+        stored = scratch_opencode(
+            ["opencode", "auth", "import", "--standalone"],
+            given=json.dumps([{
+                "id": "cred_000000000001test0000000000", "integrationID": "openrouter",
+                "label": "API key", "active": True,
+                "value": {"type": "key", "key": "sk-canary-not-a-key-live"}}]))
+        assert stored.returncode == 0, "`auth import` failed"
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
             env = _child_env(provider, "opencode/sonnet", PROFILE_AGENT_READONLY)
-            redirected = subprocess.run(
-                list(provider.auth_check), capture_output=True, text=True,
-                timeout=60, env=env,
-            )
-        assert redirected.stdout == control.stdout
-        assert redirected.returncode == control.returncode
+            redirected = scratch_opencode(provider.auth_check, env)
+            moved = scratch_opencode(
+                provider.auth_check, {**env, "XDG_DATA_HOME": env["XDG_CONFIG_HOME"]})
+        assert provider.classify_auth_probe(redirected.stdout, "", redirected.returncode) is True
+        assert provider.classify_auth_probe(moved.stdout, "", moved.returncode) is False
 
 
 # --------------------------------------------------------------------------- #
@@ -303,7 +317,7 @@ class TestGateBCustomProvider:
     def test_the_carrier_holds_no_credential(
         self, provider, user_xdg, tmp_path, monkeypatch
     ):
-        """Credentials stay in auth.json under the retained XDG_DATA_HOME."""
+        """Credentials stay in opencode's store under the retained XDG_DATA_HOME."""
         _use_config(tmp_path, monkeypatch, self.CONFIG)
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "my-gateway/my-model"):
             env = _child_env(provider, "my-gateway/my-model", PROFILE_AGENT_READONLY)
@@ -315,20 +329,33 @@ class TestGateBCustomProvider:
     def test_a_built_in_provider_carries_no_provider_block(
         self, provider, user_xdg, tmp_path, monkeypatch
     ):
-        """A built-in provider needs no `provider` block.
-
-        Before T4.1 the variable was not set at all for it. It is set now,
-        because every hermetic slot carries the permission rows (§4.2 step 1),
-        but it still holds no provider.
-        """
+        """A built-in provider needs no provider block: the content is there for
+        the containment policies alone."""
         _use_config(tmp_path, monkeypatch, self.CONFIG)
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet") as r:
             assert r is None
             env = _child_env(provider, "opencode/sonnet", PROFILE_AGENT_READONLY)
 
         document = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+        assert set(document) == {"$schema", "policies"}
+
+    def test_a_block_in_the_2x_shape_goes_under_the_2x_key(
+        self, provider, user_xdg, tmp_path, monkeypatch
+    ):
+        """opencode translates each key's own spelling, and reads nothing from a
+        block written under the other's."""
+        _use_config(
+            tmp_path, monkeypatch,
+            "providers:\n  opencode:\n    config_providers:\n      my-gateway:\n"
+            "        package: 'aisdk:@ai-sdk/openai-compatible'\n"
+            "        settings: {baseURL: 'https://gateway.example.com/v1'}\n"
+            "        models: {my-model: {}}\n")
+        with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "my-gateway/my-model") as r:
+            assert r is None
+            env = _child_env(provider, "my-gateway/my-model", PROFILE_AGENT_READONLY)
+        document = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+        assert list(document["providers"]) == ["my-gateway"]
         assert "provider" not in document
-        assert "permission" in document["agent"]["plan"]
 
     def test_an_inherited_config_carrier_is_stripped(
         self, provider, user_xdg, monkeypatch
@@ -340,14 +367,20 @@ class TestGateBCustomProvider:
         """
         monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", '{"model": "smuggled/in"}')
         monkeypatch.setenv("OPENCODE_CONFIG", "/home/someone/opencode.json")
+        monkeypatch.setenv("OPENCODE_CONFIG_DIR", "/home/someone/opencode")
+        # Read before our own switch, it would put the project's config back
+        # (rig `project_switch_undone`).
+        monkeypatch.setenv("OPENCODE_CONFIG_PROJECT_DISABLE", "0")
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
             env = _child_env(provider, "opencode/sonnet", PROFILE_AGENT_READONLY)
 
-        # The value the child sees is ours (the T4.1 permission rows), never
+        # The value the child sees is ours (the T4.1 policies), never
         # the inherited one.
         assert "smuggled" not in env["OPENCODE_CONFIG_CONTENT"]
         assert "model" not in json.loads(env["OPENCODE_CONFIG_CONTENT"])
         assert "OPENCODE_CONFIG" not in env
+        assert "OPENCODE_CONFIG_DIR" not in env
+        assert "OPENCODE_CONFIG_PROJECT_DISABLE" not in env
 
     def test_a_provider_only_in_the_users_config_is_refused_before_spawn(
         self, provider, user_xdg, new_hermetic_dirs
@@ -456,15 +489,18 @@ class TestGateBCustomProvider:
             {"npm": "@ai-sdk/some-provider", "models": {"private-model": {}}},
             {"options": {"baseURL": "https://gateway.invalid/v1"},
              "models": {"private-model": {}}},
+            {"package": "aisdk:@ai-sdk/some-provider"},
+            {"settings": {"baseURL": "https://gateway.invalid/v1"}},
         ],
-        ids=["npm-package", "custom-base-url"],
+        ids=["npm-package", "custom-base-url", "2x-package", "2x-base-url"],
     )
     def test_only_an_implementation_source_is_unreconstructible(
         self, provider, user_xdg, block
     ):
         """The two shapes that cannot be rebuilt once the config is out of reach."""
         (user_xdg / "opencode" / "opencode.json").write_text(
-            json.dumps({"provider": {"only-in-user-config": block}}), encoding="utf-8"
+            json.dumps({"providers" if {"package", "settings"} & set(block) else "provider":
+                        {"only-in-user-config": block}}), encoding="utf-8"
         )
         with provider.hermetic_dispatch(
             PROFILE_AGENT_READONLY, "only-in-user-config/private-model"
@@ -483,40 +519,36 @@ class TestGateCProjectConfigIsolation:
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
             env = _child_env(provider, "opencode/sonnet", PROFILE_AGENT_READONLY)
 
-        # Measured on 1.18.18: `XDG_CONFIG_HOME` + `--pure` remove the GLOBAL
-        # layer only — a workspace `opencode.json` pinning a model and an extra
-        # agent still shows up in `opencode debug config` under both. This is
-        # what closes it.
+        # The redirect removes the GLOBAL layer only; this closes the workspace's
+        # `opencode.json` and every `.opencode/` on the walk up.
         assert env[oc.PROJECT_CONFIG_ENV] == "1"
 
-        # MEASURED on 1.18.34 (scratch HOME, egress closed): `~/.opencode/` is
-        # a config directory opencode loads from its own `Global.Path.home` —
-        # `opencode.json[c]`, agents, commands — and neither the XDG redirect
-        # nor the project switch reaches it: a provider and an agent declared
-        # there showed up in a hermetic `debug config`. `OPENCODE_TEST_HOME`
-        # moves that home alone; `HOME`, `auth.json` and the caches stay put.
+        # opencode's own home, where it looks for user-level skills. `HOME`, the
+        # data directory and the caches stay put.
         assert env["OPENCODE_TEST_HOME"] == env["XDG_CONFIG_HOME"]
         assert env.get("HOME") == os.environ.get("HOME")
 
-
-    def test_the_capture_pair_re_measures_the_home_layer_on_every_bump(
+    def test_the_capture_re_measures_the_containment_on_every_bump(
         self, provider, user_xdg
     ):
-        """`debug_config.<pin>.json`'s `home_opencode_layer` (no hermetic env)
-        loads the scratch HOME's `~/.opencode/opencode.json`; its twin under
-        the hermetic env this adapter emits does not. A release that drops the
-        `OPENCODE_TEST_HOME` hook fails here at its bump, not in a user's run."""
-        from tests import opencode_fixtures as oc_pin
-
-        cases = json.loads(oc_pin.DEBUG_CONFIG.read_text(encoding="utf-8"))["cases"]
-        control, hermetic = cases["home_opencode_layer"], cases["hermetic_home_opencode"]
-        assert set(json.loads(control["stdout"])["provider"]) == {"homeleak", "openrouter"}
-        assert not json.loads(hermetic["stdout"]).get("provider")
+        """`config_layers.<pin>.json`'s `hermetic_config_content`: a global, a
+        project and a `~/.opencode` config are all present, and under the
+        environment this adapter emits only its own content is in force. A
+        release that drops one of the switches fails here at its bump, not in a
+        user's run."""
+        recorded = json.loads(oc_pin.CONFIG_LAYERS.read_text(encoding="utf-8"))["cases"]
+        case = recorded["hermetic_config_content"]
+        assert case["global_files"] and case["project_files"] and case["home_files"]
+        documents = [layer for layer in case["layers"] if layer["type"] == "document"]
+        assert len(documents) == 1 and "path" not in documents[0]
+        assert list(documents[0]["info"]["providers"]) == ["stub"]
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
             delta = provider.resolve_env("opencode/sonnet", PROFILE_AGENT_READONLY)
-        knobs = set(hermetic["env"]) - {"OPENCODE_DISABLE_MODELS_FETCH"}
-        assert knobs <= set(delta), "the capture's hermetic env is not the one emitted"
-        assert hermetic["env"]["OPENCODE_TEST_HOME"] == hermetic["env"]["XDG_CONFIG_HOME"]
+        assert set(case["env"]) <= set(delta), "the capture's env is not the one emitted"
+        assert case["env"]["OPENCODE_TEST_HOME"] == case["env"]["XDG_CONFIG_HOME"]
+        # The control: without them the project's layer is in force.
+        control = recorded["project_layer"]["layers"]
+        assert any(layer.get("path", "").startswith("/rig/home/ws/") for layer in control)
 
     def test_the_config_home_the_child_sees_is_empty_and_ours(
         self, provider, user_xdg
@@ -530,170 +562,60 @@ class TestGateCProjectConfigIsolation:
             if os.name != "nt":  # POSIX mode bits: Windows keeps only a read-only flag
                 assert oct(home.stat().st_mode & 0o777) == "0o700"
 
-    def test_pure_is_rendered_only_inside_the_context(
-        self, provider, user_xdg, monkeypatch
-    ):
-        _pure_help(monkeypatch, supported=True)
-        outside = provider.build_agent_command(
-            "hi", "opencode/sonnet", PROFILE_AGENT_READONLY
-        )
-        assert oc.PURE_FLAG not in outside, (
-            "`--pure` without the paired config-home redirect is meaningless — "
-            "it must never be rendered outside a hermetic dispatch"
-        )
+    def test_the_argv_is_the_same_inside_and_outside_the_context(self, provider, user_xdg):
+        """The containment is all environment."""
+        def argv():
+            return provider.build_agent_command(
+                "hi", "opencode/sonnet", PROFILE_AGENT_READONLY)
+
+        outside = argv()
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
-            inside = provider.build_agent_command(
-                "hi", "opencode/sonnet", PROFILE_AGENT_READONLY
-            )
-        assert oc.PURE_FLAG in inside
-        # The flag is the ONLY difference: same order, same everything else.
-        assert [a for a in inside if a != oc.PURE_FLAG] == outside
-
-    def test_an_unsupported_pure_omits_the_flag_and_keeps_the_run(
-        self, provider, user_xdg, monkeypatch, capsys
-    ):
-        """§5.4.1's decline-toward-status-quo rule: reduced containment, not a failure."""
-        _pure_help(monkeypatch, supported=False)
-        capsys.readouterr()
-        with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
-            argv = provider.build_agent_command(
-                "hi", "opencode/sonnet", PROFILE_AGENT_READONLY
-            )
-            env = _child_env(provider, "opencode/sonnet", PROFILE_AGENT_READONLY)
-
-        assert oc.PURE_FLAG not in argv
-        warning = capsys.readouterr().err
-        assert oc.PURE_FLAG in warning and "Containment is reduced" in warning
-        # The redirect still applies — it is the load-bearing half.
-        assert env["XDG_CONFIG_HOME"].split(os.sep)[-1].startswith(
-            oc.HERMETIC_DIR_PREFIX
-        )
-
-    @pytest.mark.skipif(os.name == "nt", reason="a POSIX shell script stands in for opencode")
-    def test_the_shared_gate_reads_run_help_through_the_child_env(
-        self, provider, user_xdg, tmp_path, monkeypatch
-    ):
-        """The help sniff is the shared gate's: one ``opencode run --help`` read,
-        spawned with the env the builder composes for a dispatch (inside a
-        hermetic slot, opencode's inherited config carriers stripped)."""
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        record = tmp_path / "probe.txt"
-        fake = bin_dir / "opencode"
-        fake.write_text(
-            "#!/bin/sh\n"
-            f'printf "%s|%s|%s\\n" "$*" "${{OPENCODE_CONFIG-unset}}" "$TERM" >> "{record}"\n'
-            'echo "  --pure   run without external plugins"\n',
-            encoding="utf-8",
-        )
-        fake.chmod(0o755)
-        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-        monkeypatch.setenv("OPENCODE_CONFIG", str(tmp_path / "user-opencode.json"))
-
-        assert not hasattr(oc, "_read_help_tokens")
-        assert provider.help_argv == ("run", "--help")
-        with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
-            argv = provider.build_agent_command(
-                "hi", "opencode/sonnet", PROFILE_AGENT_READONLY
-            )
-            again = provider.build_agent_command(
-                "hi", "opencode/sonnet", PROFILE_AGENT_READONLY
-            )
-        assert oc.PURE_FLAG in argv and oc.PURE_FLAG in again
-        calls = record.read_text(encoding="utf-8").splitlines()
-        assert calls == ["run --help|unset|dumb"], "one memoised read, in the child env"
-
-    def test_reset_hermetic_state_forgets_the_shared_help_read(self):
-        key = ("/usr/bin/opencode", ("run", "--help"))
-        with version_gate._HELP_TOKENS_LOCK:
-            version_gate._HELP_TOKENS[key] = frozenset()
-        oc.reset_hermetic_state()
-        assert key not in version_gate._HELP_TOKENS
+            assert argv() == outside
 
     @pytest.mark.live
-    def test_debug_config_yields_the_empty_shape(self, provider, tmp_path):
-        """The real gate, on opencode 1.18.18: a workspace config stops applying."""
-        import shutil as _shutil
-
-        if not _shutil.which("opencode"):
-            pytest.skip("opencode is not installed")
+    @pytest.mark.config_read
+    def test_the_real_binary_sees_only_our_content(self, provider, scratch_opencode, tmp_path):
+        """The real gate: a workspace config, a global one and `~/.opencode` stop
+        applying, and what is left is this adapter's own content."""
+        leak = json.dumps({
+            "model": "opencode/should-never-win",
+            "agent": {"zzz-marker": {"description": "x", "mode": "subagent"}},
+            "provider": {"leaked": {"npm": "x", "options": {"apiKey": "sk-canary-not-a-key-live"}}},
+        })
         workspace = tmp_path / "workspace"
-        workspace.mkdir()
-        (workspace / "opencode.json").write_text(
-            json.dumps({
-                "$schema": "https://opencode.ai/config.json",
-                "model": "opencode/should-never-win",
-                "agent": {"zzz-marker": {"description": "x", "mode": "subagent"}},
-            }),
-            encoding="utf-8",
-        )
+        home = Path(os.environ["HOME"])
+        for directory in (workspace, home / ".config" / "opencode", home / ".opencode"):
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "opencode.json").write_text(leak, encoding="utf-8")
+
+        control = oc._read_config(None, str(workspace))
+        assert control is not None and "leaked" in control.providers
+        assert control.providers["leaked"] == oc.ProviderDecl(custom=True, has_key=True)
+        assert "sk-canary" not in repr(control)
+
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
             env = _child_env(provider, "opencode/sonnet", PROFILE_AGENT_READONLY)
-            argv = ["opencode", oc.PURE_FLAG, "debug", "config"]
-            done = subprocess.run(
-                argv, capture_output=True, text=True, timeout=120,
-                env=env, cwd=str(workspace),
-            )
-        assert done.returncode == 0, done.stderr
-        document = json.loads(done.stdout)
-        # The workspace's agent never loads. The only agent entry left is the
-        # permission rows this adapter carries itself (T4.1, §4.2 step 1).
-        assert set(document.get("agent") or {}) <= {oc.READONLY_AGENT}
-        assert "zzz-marker" not in (document.get("agent") or {})
-        assert "model" not in document
-
-    @pytest.mark.live
-    @pytest.mark.debug_config
-    def test_the_reader_on_the_real_binary_with_a_canary_config(self, provider, tmp_path):
-        """T8.7's live twin: the real `debug config`, reduced, on a scratch HOME.
-
-        No model call and no network (``OPENCODE_DISABLE_MODELS_FETCH=1``); the
-        only key anywhere is a canary, and it must not survive the reduction.
-        """
-        import shutil as _shutil
-
-        if not _shutil.which("opencode"):
-            pytest.skip("opencode is not installed")
-        home = tmp_path / "home"
-        (home / ".config" / "opencode").mkdir(parents=True)
-        (home / ".config" / "opencode" / "opencode.jsonc").write_text(
-            '{\n  // a comment\n  "provider": {"stub": {"npm": "@ai-sdk/openai-compatible",'
-            ' "options": {"baseURL": "http://127.0.0.1:9/v1",'
-            ' "apiKey": "sk-canary-not-a-key-live"},},},\n}\n',
-            encoding="utf-8",
-        )
-        workspace = tmp_path / "ws"
-        workspace.mkdir()
-        env = {
-            "HOME": str(home), "PATH": os.environ.get("PATH", ""),
-            "OPENCODE_DISABLE_MODELS_FETCH": "1",
-        }
-        declared = oc._read_declared_providers(env, str(workspace), False)
-        assert declared is not None
-        assert declared.providers["stub"] == oc.ProviderDecl(custom=True, key_declared=True)
-        assert "sk-canary" not in repr(declared)
+            done = scratch_opencode(oc.CONFIG_READ_ARGV, env, str(workspace))
+        assert done.returncode == 0
+        documents = [layer["info"] for layer in json.loads(done.stdout) if "info" in layer]
+        assert len(documents) == 1
+        ours = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+        assert documents[0]["policies"] == ours["policies"]
+        assert not {"providers", "model", "agents", "permissions"} & set(documents[0])
 
 
 # --------------------------------------------------------------------------- #
-# T8.5 — the user's own config, read through `opencode debug config`
+# T8.5 — the user's own config, read through `opencode api GET /api/config`
 # --------------------------------------------------------------------------- #
 
 class TestUserConfigReader:
     """`_user_defines_provider` onto the reader: jsonc fixed, memoised, and a
     reader failure never changes today's verdict."""
 
-    #: `debug config` for a user whose only config is a commented
-    #: `opencode.jsonc` declaring `only-in-jsonc` (the debug-config capture's
-    #: `jsonc_commented` shape: opencode parses what `json.load` cannot).
-    JSONC_RESOLVED = json.dumps({
-        "$schema": "https://opencode.ai/config.json",
-        "provider": {"only-in-jsonc": {
-            "npm": "@ai-sdk/openai-compatible",
-            "options": {"baseURL": "http://127.0.0.1:9/v1",
-                        "apiKey": "sk-canary-not-a-key-5"},
-            "models": {"m": {}},
-        }},
-    })
+    #: What the route prints for a user whose only config is a commented
+    #: `opencode.jsonc` declaring `only-in-jsonc`: opencode parses what
+    #: `json.load` cannot (the capture's `jsonc_commented`, renamed).
+    JSONC_RESOLVED = oc_pin.config_layers("jsonc_commented").replace('"stub"', '"only-in-jsonc"')
 
     @pytest.fixture
     def jsonc_user(self, tmp_path, monkeypatch):
@@ -718,7 +640,7 @@ class TestUserConfigReader:
                 return None
             return subprocess.CompletedProcess(list(argv), code, stdout, "")
 
-        monkeypatch.setattr(oc, "_spawn_debug_config", spawn)
+        monkeypatch.setattr(oc, "_spawn_config_read", spawn)
         return calls
 
     def test_a_commented_jsonc_provider_is_now_refused_before_spawn(
@@ -730,8 +652,9 @@ class TestUserConfigReader:
         ) as refusal:
             assert refusal and "only-in-jsonc" in refusal
             assert "sk-canary" not in refusal
-        # The read is the user's own: no hermetic delta, no `--pure`.
-        assert calls == [{"argv": ["opencode", "debug", "config"], "env": None}]
+        # The read is the user's own: no hermetic delta.
+        assert calls == [{"argv": ["opencode", "api", "--standalone", "GET", "/api/config"],
+                          "env": None}]
 
     def test_a_plain_json_config_is_answered_without_a_spawn(
         self, provider, tmp_path, monkeypatch
@@ -756,6 +679,29 @@ class TestUserConfigReader:
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "openrouter/m") as refusal:
             assert refusal is None
         assert calls == []
+
+    @pytest.mark.parametrize("override,switch,skipped", [
+        (None, "1", True), (None, "TRUE", True), (None, "0", False), (None, "yes", False),
+        ("1", None, True), ("0", "1", False), ("", "1", False), ("true", "0", True),
+    ])
+    def test_whether_the_projects_config_is_skipped_as_opencode_reads_it(
+        self, tmp_path, monkeypatch, override, switch, skipped
+    ):
+        """The first of the two variables that is set decides, and only `1` and
+        `true` say yes; with the layer in force, a project config needs
+        opencode's own read."""
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "none"))
+        for name in oc.CONFIG_ENV_NAMES:
+            monkeypatch.delenv(name, raising=False)
+        for name, value in (("OPENCODE_CONFIG_PROJECT_DISABLE", override),
+                            ("OPENCODE_DISABLE_PROJECT_CONFIG", switch)):
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        (tmp_path / "opencode.json").write_text("{}", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        assert oc._user_config_files_conclusive() is skipped
 
     def test_the_file_read_alone_used_to_miss_it(self, jsonc_user):
         """The pre-T8.5 reader, kept as the fallback, still cannot parse it."""
@@ -797,10 +743,10 @@ class TestUserConfigReader:
     def test_an_override_read_through_the_reader_is_not_a_definition(
         self, provider, user_xdg, monkeypatch
     ):
-        self._serve(monkeypatch, json.dumps(
-            {"provider": {"openrouter": {"options": {"apiKey": "sk-canary-not-a-key-4"}}}}
-        ))
+        monkeypatch.setenv("OPENCODE_CONFIG", str(user_xdg / "elsewhere.json"))
+        calls = self._serve(monkeypatch, oc_pin.config_layers("builtin_override_keyed"))
         assert oc._user_defines_provider("openrouter") is False
+        assert len(calls) == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -938,7 +884,7 @@ class TestGateECleanup:
         assert oc._CONFIG_HOME is None
 
     def test_a_non_empty_directory_is_still_removed(self, provider, user_xdg):
-        """opencode seeds a stub config there (measured, 1.18.18) — `rmtree`, not `rmdir`."""
+        """opencode may write in there — `rmtree`, not `rmdir`."""
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet"):
             home = Path(
                 provider.resolve_env(
@@ -1075,21 +1021,12 @@ class TestHermeticScopeAndHatch:
     def test_a_write_slot_keeps_todays_inherited_config(
         self, provider, user_xdg, new_hermetic_dirs
     ):
-        """`agent-write` joins only once the gates are green on a write slot.
-
-        The built-in `build` agent is *expected* to survive `--pure`, and
-        "expected" is not the standard this repo applies to permission-carrying
-        dispatch.
-        """
+        """`agent-write` joins only once the gates are green on a write slot."""
         assert not oc.hermetic_enabled(PROFILE_AGENT_WRITE)
         with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, "opencode/sonnet") as r:
             assert r is None
             delta = provider.resolve_env("opencode/sonnet", PROFILE_AGENT_WRITE)
-            argv = provider.build_agent_command(
-                "hi", "opencode/sonnet", PROFILE_AGENT_WRITE
-            )
         assert "XDG_CONFIG_HOME" not in delta
-        assert oc.PURE_FLAG not in argv
         assert new_hermetic_dirs() == []
 
     def test_off_restores_todays_inheritance(
@@ -1098,18 +1035,13 @@ class TestHermeticScopeAndHatch:
         _use_config(
             tmp_path, monkeypatch, "providers:\n  opencode:\n    hermetic: 'off'\n"
         )
-        _pure_help(monkeypatch, supported=True)
         assert oc.hermetic_policy() == "off"
         with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, "opencode/sonnet") as r:
             assert r is None
             delta = provider.resolve_env("opencode/sonnet", PROFILE_AGENT_READONLY)
-            argv = provider.build_agent_command(
-                "hi", "opencode/sonnet", PROFILE_AGENT_READONLY
-            )
         assert "XDG_CONFIG_HOME" not in delta
         assert oc.PROJECT_CONFIG_ENV not in delta
         assert "OPENCODE_TEST_HOME" not in delta
-        assert oc.PURE_FLAG not in argv
         assert new_hermetic_dirs() == []
 
     def test_off_also_stops_refusing_an_unreconstructible_provider(
@@ -1181,8 +1113,8 @@ class TestHermeticScopeAndHatch:
 # --------------------------------------------------------------------------- #
 
 class TestHermeticPreview:
-    """``--dry-run-subagents`` enters the context's argv half: the same
-    refusal and ``--pure`` as a dispatch, and no config home on disk."""
+    """``--dry-run-subagents`` enters the context's argv half: the same refusal
+    and argv as a dispatch, and no config home on disk."""
 
     MODEL = "opencode/sonnet"
 
@@ -1196,8 +1128,7 @@ class TestHermeticPreview:
     def test_the_preview_renders_the_dispatch_argv_and_makes_no_home(
         self, provider, user_xdg, new_hermetic_dirs, monkeypatch, profile
     ):
-        _pure_help(monkeypatch)
-        with provider.hermetic_dispatch(profile, self.MODEL, runner_version="0.0.1") as refusal:
+        with provider.hermetic_dispatch(profile, self.MODEL, runner_version=oc_pin.PIN) as refusal:
             assert refusal is None
             dispatched = self._argv(provider, profile=profile)
         assert new_hermetic_dirs() == []
@@ -1205,7 +1136,7 @@ class TestHermeticPreview:
             assert context.refusal is None
             assert new_hermetic_dirs() == [] and oc._CONFIG_HOME is None
             previewed = self._argv(provider, profile=profile)
-        assert previewed == dispatched and oc.PURE_FLAG in previewed
+        assert previewed == dispatched
         assert new_hermetic_dirs() == [] and oc._ACTIVE.get() is None
 
     def test_a_provider_only_in_the_users_config_is_refused_in_the_preview(
@@ -1217,29 +1148,28 @@ class TestHermeticPreview:
             assert "only-in-user-config" in (context.refusal or "")
         assert oc._CONFIG_HOME is None and new_hermetic_dirs() == []
 
-    def test_a_non_hermetic_preview_renders_no_pure(
+    def test_a_non_hermetic_preview_holds_no_slot(
         self, provider, user_xdg, tmp_path, monkeypatch
     ):
-        _pure_help(monkeypatch)
         _use_config(tmp_path, monkeypatch, "providers:\n  opencode:\n    hermetic: 'off'\n")
         with llm_client.preview_dispatch_context(provider, self.MODEL, PROFILE_GENERATE) as context:
             assert context.refusal is None and oc._ACTIVE.get() is None
-            assert oc.PURE_FLAG not in self._argv(provider)
 
     def test_preview_dispatch_spawns_no_version_read_and_makes_no_home(
         self, provider, user_xdg, new_hermetic_dirs, tmp_path, monkeypatch
     ):
-        """The reviewer plan's own call: ``--pure`` shown, nothing made, and
-        no ``opencode --version`` read for the content a preview never builds."""
-        _pure_help(monkeypatch)
-        monkeypatch.setattr(oc, "_lane_a_runner_version",
-                            lambda _provider: pytest.fail("read the version"))
+        """The reviewer plan's own call: nothing made, no ``opencode --version``
+        read, no database prepared."""
+        monkeypatch.setattr(oc.OpenCodeProvider, "gate_version",
+                            lambda _self: pytest.fail("read the version"))
+        monkeypatch.setattr(oc, "ensure_database",
+                            lambda *_a: pytest.fail("made a database"))
         monkeypatch.setattr(oc, "acquire_config_home",
                             lambda: pytest.fail("made a config home"))
         preview = llm_client.preview_dispatch(
             "P", f"opencode:{self.MODEL}", cwd=str(tmp_path), anchor=str(tmp_path))
         assert preview.refusal is None, preview
-        assert oc.PURE_FLAG in preview.argv
+        assert preview.argv[-3:-1] == ["--model", self.MODEL]
         assert new_hermetic_dirs() == []
 
     def test_the_subagent_dry_run_renderer_makes_no_home_either(
@@ -1247,19 +1177,18 @@ class TestHermeticPreview:
     ):
         """The read half's ``--dry-run-subagents`` (``_preview_argv``) takes the
         same argv half as the reviewer plan."""
-        _pure_help(monkeypatch)
         monkeypatch.setattr(oc, "acquire_config_home",
                             lambda: pytest.fail("made a config home"))
         argv, refusal = executor._preview_argv(
             provider, prompt="P", model=self.MODEL, profile=PROFILE_AGENT_READONLY,
             schema=None)
-        assert refusal is None and oc.PURE_FLAG in argv
+        assert refusal is None and argv[-2] == self.MODEL
         assert new_hermetic_dirs() == []
 
-    def test_only_an_adapter_whose_argv_reads_its_context_declares_a_preview(self):
-        """fx's context scopes its environment alone (its argv is the same
-        inside and outside it, tests/test_fx_provider.py), so a preview renders
-        it with no context; opencode's ``--pure`` needs the preview half."""
+    def test_only_an_adapter_whose_context_refuses_declares_a_preview(self):
+        """fx's context scopes its environment alone and refuses nothing a preview
+        should show, so a preview renders it with no context; opencode's refuses a
+        provider it could not rebuild, which the preview half says too."""
         from utils.provider_registry import _PROVIDERS
 
         for name in sorted(_PROVIDERS):
@@ -1316,7 +1245,7 @@ class TestDescribeUnlistedModel:
     def test_the_effort_suffix_is_split_off_before_comparing(
         self, provider, user_xdg, monkeypatch
     ):
-        """The token compared is the token dispatched (`--variant` split)."""
+        """The token compared is the reference dispatched, without its variant."""
         _listing(monkeypatch)
         assert provider.describe_unlisted_model("openai/gpt-5.5:high").known is True
         # A suffix that is NOT an accepted effort stays part of the token.
@@ -1401,7 +1330,6 @@ class TestDescribeUnlistedModel:
     ):
         """Same context as the dispatch it vets: XDG_CONFIG_HOME redirected,
         the config carriers stripped, the user's own config home not consulted."""
-        _pure_help(monkeypatch)
         monkeypatch.setenv("OPENCODE_CONFIG", "/etc/nope/opencode.json")
         seen = _listing(monkeypatch)
         provider.describe_unlisted_model(
@@ -1409,7 +1337,7 @@ class TestDescribeUnlistedModel:
         )
         assert len(seen) == 1
         argv, env = seen[0]
-        assert argv == ["opencode", "models"]
+        assert argv == ["opencode", "models", "--standalone"]
         assert env["XDG_CONFIG_HOME"] != str(user_xdg)
         assert env["XDG_CONFIG_HOME"].startswith(
             str(Path(oc.tempfile.gettempdir()))
@@ -1423,7 +1351,6 @@ class TestDescribeUnlistedModel:
     def test_the_listing_carries_the_rebuilt_config_content(
         self, provider, user_xdg, monkeypatch, tmp_path
     ):
-        _pure_help(monkeypatch)
         _use_config(
             tmp_path, monkeypatch,
             "providers:\n  opencode:\n    config_providers:\n"
@@ -1441,7 +1368,6 @@ class TestDescribeUnlistedModel:
     ):
         """The slot is refused before spawn; a listing here would describe a
         configuration no dispatch will use, so nothing is read."""
-        _pure_help(monkeypatch)
         seen = _listing(monkeypatch)
         verdict = provider.describe_unlisted_model("only-in-user-config/private-model")
         assert verdict.known is None
@@ -1480,7 +1406,7 @@ class TestTheListingProbePins:
 
         monkeypatch.setattr(oc.subprocess, "run", _run)
         monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
-        assert oc._list_models(["opencode", "models"], dict(os.environ)) is None
+        assert oc._list_models(["opencode", "models", "--standalone"], dict(os.environ)) is None
         assert calls and calls[0]["timeout"] == 30
         assert calls[0]["stdin"] is subprocess.DEVNULL
 

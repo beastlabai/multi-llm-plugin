@@ -232,8 +232,8 @@ PRE_L5_ARGV = {
         "--", PRE_L5_ARGV_PROMPT,
     ],
     "opencode": [
-        "opencode", "run", "--format", "json", "--print-logs",
-        "--log-level", "ERROR", "--model", "openai/gpt-5.5",
+        "opencode", "run", "--standalone", "--format", "json", "--print-logs",
+        "--log-level", "error", "--model", "openai/gpt-5.5",
         PRE_L5_ARGV_PROMPT,
     ],
     # `--mode json` since plan §7 (T7.5): the JSONL event stream parse_output

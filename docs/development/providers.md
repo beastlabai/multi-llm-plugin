@@ -15,6 +15,8 @@ Back to the [development guide](../../skills/multi-llm/AGENTS.md). These notes r
 - [Provider output channels](#provider-output-channels)
 - [Capturing a CLI's streams](#capturing-a-clis-streams)
   - [A CLI that loops](#a-cli-that-loops)
+  - [OpenCode's private server](#opencodes-private-server)
+  - [OpenCode's containment policies](#opencodes-containment-policies)
 - [Reading a capture](#reading-a-capture)
   - [Launch diagnostics](#launch-diagnostics)
 - [Usage reporting](#usage-reporting)
@@ -207,12 +209,11 @@ and resurfaces mid-phase. The `--init` template carries the same block fully com
 `session` → the host's `default_subagent_runner` →
 `base`/`default`.** The `session` rung is the model the
 host session itself is running: `MULTI_LLM_HOST_SESSION_MODEL` (`provider_registry.HOST_SESSION_MODEL_ENV`, set by the opencode
-plugin from the session's newest assistant message, `providerID/modelID` **and** that message's
-`variant` as an `:effort` suffix — a session opened at
-`--variant low` used to dispatch every subagent at the model's default effort, and the
-adapter's per-model cap (`opencode.EFFORT_LADDER.model_caps`) is asked at the one place `--variant` is
-emitted, so the model measured to *hang* on one loses the suffix with a warning whether it came from
-the picker or from a typed `--models` spec) spelled `<session_runner_provider>:<value>`, and only
+plugin from the session's own model, `providerID/id` **and** its
+`variant` as an `:effort` suffix, when that is an effort the adapter splits back off; the
+adapter's per-model cap (`opencode.EFFORT_LADDER.model_caps`) is asked at the one place the
+`#effort` is rendered, so the model measured to *hang* on one loses the suffix with a warning whether
+it came from the picker or from a typed `--models` spec) spelled `<session_runner_provider>:<value>`, and only
 when the host's capability entry names a `session_runner_provider` (`opencode` on opencode;
 `codex` on codex, where the plugin's MCP server exports the per-call turn metadata's
 `model` — validated as a plain id, no colon or whitespace, re-read every call — at
@@ -821,17 +822,13 @@ surviving-grandchild test in `tests/test_subagent_executor.py`.
 
 ### A CLI that loops
 
-opencode 1.19.5 never exits when the provider cuts a stream before its finish chunk, or answers
-HTTP 200 with an error body. `run`'s session loop leaves only on a finish other than `tool-calls`
-or `unknown` (read from the binary's embedded bundle), and both failures finish a step as
-`unknown` with nothing printed. So it re-sends the same request with no backoff until something
-kills it. Offline against `tests/container/failserver.py`, the `truncated` and `error-envelope`
-captures made 3,887 and 3,456 requests in 240 s, about 16 empty steps a second, 2.7 MB of stdout,
-stderr empty. Only the slot's deadline stopped them. Against a real provider that is a whole slot
-timeout of requests, each possibly billed for its prompt.
-
-An adapter can therefore declare a **stdout watch**, `LLMProvider.stream_watch()`, and opencode
-does (`opencode.LoopWatch`):
+Some failures never end by themselves: a CLI that re-sends a failed request with no backoff and no
+exit runs until the slot's deadline, billing prompts on the way. An adapter for such a CLI can
+declare a **stdout watch**, `LLMProvider.stream_watch()`. **No shipped adapter declares one.** The one
+that did was opencode's, for 1.x. OpenCode 2 ends such a run by itself: it retries a failing provider
+(HTTP 429, an error body under HTTP 200, a stream cut before its finish chunk) with a growing delay
+and gives up after 11 attempts, about 85 s, with exit 1 (2.6.7, against a localhost stub). The hook stays
+for the next CLI that needs it:
 
 - **One mechanism, both lanes.** Each lane asks the adapter once per attempt
   (`process_capture.provider_watch`) and hands the watch to its `PipeCapture`. The drain feeds it
@@ -846,56 +843,88 @@ does (`opencode.LoopWatch`):
 - **The verdict.** The attempt is `timed_out` with `stream_stop` set to the watch's reason. Both
   lanes record it as **`runner_error`**: the CLI was answering a failed provider response, not
   running out of time. The failure line is the reason plus how soon the stop came
-  (`process_capture.stopped_early_text`), for example `opencode looped: 20 steps in a row within
-  0.7s ended with finish reason "unknown" and printed no text or tool call, and opencode re-sends
-  the request after such a step without ever exiting (...). Stopped after 1.2s rather than at its
-  600s timeout`. The fan-out keeps the reason as `details.stream_stop` and keeps `error_code:
+  (`process_capture.stopped_early_text`), for example `<the watch's reason>. Stopped after 1.2s
+  rather than at its 600s timeout`. The fan-out keeps the reason as `details.stream_stop` and keeps `error_code:
   TIMEOUT`, because the plugin cut the run short and the salvage gate must refuse a salvaged `[]`
   from it as from a deadline kill. The executor records `runner_error` with the same reason,
   measured against its per-task timeout, and a write batch it stopped is never reported as
   having run out of time.
 - **No identical retry.** A `runner_error` normally earns a transport retry. A loop stop does not:
-  the CLI had already re-sent the same request 20 times by itself, and nothing in the captures
-  shows a fresh process changing the failing response. Each lane hands the ladder the explicit
+  the CLI had already re-sent the same request many times by itself, and a fresh process would send
+  it again. Each lane hands the ladder the explicit
   `stream_stop` metadata (`details["stream_stop"]` on the fan-out, `_Capture.stream_stop` in the
   executor) as `RetryLadder.record(..., stream_stopped=True)`. That is rule 10, which stops the slot
   (`stream_stopped`) the way rule 6(b) refuses to repeat a rate-limit chain a CLI already ran, and
   leaves `driver.subagent_retries` unspent. The status and its failure line stay as above.
-- **opencode's signal.** A streak of `opencode.LOOP_EMPTY_STEPS` (20) steps, each a `step_start`
-  and a `step_finish` with reason `unknown` and nothing between them. A step counts once, and
-  only when it is a well-formed `step_start` (a `step-start` part with a session and a message
-  id, as 1.19.5 prints every one) closed by the `step_finish` of the same session and message. A
-  boundary out of order (a finish with no open step or for another one, a second start, a
-  malformed start or finish) ends the streak, and nothing counts until the next well-formed
-  start. Any other event (`text`,
-  `tool_use`, `reasoning`, `error`, a type 1.19.5 does not emit), a line that is not an event or is
-  longer than `LOOP_LINE_MAX` (64 KiB), or any other finish reason ends the streak. Tokens are not
-  read: the looped steps carry none, and a loop that bills tokens is the costlier one to leave
-  running. A stream the watch does not recognise never trips it, so a release that changes these
-  events falls back to the deadline.
-- **Why 20.** In 11,187 steps of 1,607 real opencode sessions in a developer's local session
-  store (up to 132 steps in one session, 28 sessions past 48 steps), 13 steps finished `unknown`,
-  none with a text or tool part (reasoning and snapshot patches only, which `run --format json`
-  does not print). The longest streak was 2. In 10 of the 11 sessions an ordinary step came next
-  (`tool-calls` or `stop`): a real provider hiccup that opencode's re-send recovers from. The
-  eleventh session ended on a step that never finished. 20 keeps a 10x margin over that. On the
-  captures it stops the cut stream 0.7 s and the error body 1.6 s into the stream (opencode's own
-  timestamps), after 20 requests instead of about 3,900. A slow loop, where each failed step
-  first spends a minute reasoning, can still reach the deadline first. That is no worse than
-  before, and it is the case where a recovery is likeliest.
-- **A watch must stay cheap and safe.** It runs on the drain thread, keeps a counter, the open
-  step's ids and one partial line, and a raise drops it (the wait then runs to the deadline).
+- **What a watch may trip on.** Only a pattern the CLI cannot leave by itself, with a wide margin
+  over what ordinary sessions show, and never on output it does not recognise: a release that changes
+  its events must fall back to the deadline.
+- **A watch must stay cheap and safe.** It runs on the drain thread, keeps little state and
+  at most one partial line, and a raise drops it (the wait then runs to the deadline).
   Before acting on a stop, the wait checks whether the CLI has exited. One that already has is
   reaped and returns its own ending, so a watch that tripped on the early steps of a run that
   then answered and exited stops nothing, and `stream_stop` stays `None`.
 
-Tests: `tests/test_opencode_loop_watch.py` (the watch over every committed opencode stream, the
-two loop heads in `tests/fixtures/opencode/loop/`, a 60-step legitimate run with short `unknown`
-streaks, unpaired, duplicate and malformed boundaries, chunking down to one byte; a run that
-exited 0 after the watch tripped, on both drains; both lanes stopping a looping fake CLI through
-their real kill path, and the verdicts they record), the watch rows in
-`tests/test_process_capture.py`, rule 10 in `tests/test_retry_ladder.py`, and the no-second-dispatch
-row on both lanes in `tests/test_lane_a_ladder.py`.
+Tests: the watch rows in `tests/test_process_capture.py`, rule 10 in `tests/test_retry_ladder.py`, and
+the no-second-dispatch row on both lanes in `tests/test_lane_a_ladder.py`.
+
+### OpenCode's private server
+
+`opencode run`, `models`, `auth list` and `api` attach by default to one background service per user,
+started if absent, with the environment and config of whoever started it. Nothing a dispatch sets for
+its child (credentials, the hermetic config home, the containment policies) would reach a session there.
+So the adapter passes `--standalone` on every one of them (`opencode.STANDALONE_FLAG`): the command gets
+a server of its own, which inherits its environment and exits with it, within a second of a SIGKILL
+too. Three things follow:
+
+- **The first database.** Two private servers starting on a data directory with no database can
+  collide while creating it, so whatever starts a server first (the auth probe, a config or catalog
+  read, a dispatch) has one made, under a cross-process lock (`opencode.ensure_database`). The file is
+  there before its tables are, so a caller that finds the lock file waits for its holder even when it
+  finds a database too.
+- **The log.** `--log-level` reaches only the client; the server reads `OPENCODE_LOG_LEVEL`.
+- **The resolved config** is read with `opencode api --standalone GET /api/config`, which returns every
+  layer **with secrets in plaintext**. It is reduced in memory to booleans and rule lists. No probe,
+  fixture or log may hold the raw text.
+
+### OpenCode's containment policies
+
+OpenCode 2 allows a path outside the project by default, for reads and for edits. The adapter closes it
+with `policies` in `OPENCODE_CONFIG_CONTENT` (`opencode.containment_policies`), on every profile,
+hermetic or not:
+
+- `external_directory:*` is denied, then lifted for OpenCode's own scratch and tool-output directories
+  and, on a run that keeps the user's config, for each directory the user's own rules allow by name
+  (`opencode.user_external_allows`). An allow that names no directory (`*`, `/**`, `?*`, `C:\*`) lifts
+  nothing, and one WARN says so.
+- `edit:*` is denied for `agent-readonly`.
+
+**Why policies and not permission rules.** A rule can always be answered by a later one: the last match
+wins, an agent's rules follow the global ones, and a subagent runs on its own agent's, so a user's
+`*: allow` on `general` let a read-only run's subagent write files. A policy is checked after every rule
+of every agent, and its `allow` never grants: it only lifts a deny before it, and the rules then decide.
+So a user's `external_directory: deny` still holds in a lifted directory, whether or not their config
+could be read. A call a policy denies goes back to the model as `Blocked by configuration policy`; a
+rule's deny says `Permission denied: <action>`.
+
+**What outranks them.** OpenCode evaluates the policies of `OPENCODE_CONFIG_CONTENT` before those of any
+config file, the project's included, so a `tool.use` allow there lifts ours. It stays in force, with one
+WARN. A hermetic slot reads no config file but the machine's managed one. It also strips
+`OPENCODE_CONFIG_PROJECT_DISABLE`: at `0` that variable undoes `OPENCODE_DISABLE_PROJECT_CONFIG=1`.
+
+**The inherited value.** A run that keeps the user's config gets the inherited `OPENCODE_CONFIG_CONTENT`
+back with the policies added and every other key as it was. OpenCode reads it as JSONC, and so does the
+adapter. A value that is no JSON object is dropped with one WARN that quotes none of it: OpenCode ignores
+one too, and passing it through would lose the policies.
+
+**They do not confine `shell`.** 2.x checks a command's working directory and its `cd` targets
+against `external_directory` and no other argument: with the deny in force, `cat /etc/x`,
+`cp f /outside/` and `rm /outside/f` all run. Nothing in OpenCode expresses the missing check. 1.x denied
+those commands. A write run on opencode is therefore not confined by OpenCode, and multi-llm's own write
+checks see only the repository.
+
+All of it is measured on the real binary, a subagent's own calls and the files left behind included:
+`tests/fixtures/opencode/capture/SCHEMA.md`.
 
 ## Reading a capture
 
@@ -1018,7 +1047,8 @@ So they are read only from text that a model or a tool cannot write:
   row reads it (`LLMProvider.launch_diagnostics` hands `classify_streams` an empty
   `launch_stderr`). Exit 127 stays `spawn_failed` everywhere. Today `none` is kilocode (its tool
   trace), fx (its shell tool's command and output), gemini (`Error executing tool …`), opencode
-  (an auto-rejected permission quoting the model's tool argument), pi (its SDK's dump of an
+  (the client's and the private server's log, which quotes provider messages and the paths a
+  model chose), pi (its SDK's dump of an
   unparsed chunk) and dsh (the same pi-ai dump, and a malformed tool call's arguments). `tests/test_launch_diagnostics.py` checks that every adapter declares it.
 - **stdout is never read for them.** No provider run merges stderr into stdout: Lane A captures
   the two pipes apart, the executor and the sandbox probes give each its own pipe, and the

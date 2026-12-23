@@ -14,40 +14,43 @@
  * something this file appends, and every rule that was a sentence is a check
  * that runs before the spawn.
  *
- * FOUR RULES GOVERN EVERY LINE HERE, and each one is load-bearing:
+ * FOUR RULES GOVERN EVERY LINE HERE, and each one is load-bearing. The host
+ * facts are measured on OpenCode 2.6.7:
  *
- *   1. **No bare specifiers.** A runtime `import` that cannot resolve next to
- *      this file kills the plugin *completely silently* — exit 0, still listed in
- *      `plugin[]`, config unmutated, and a 0-byte debug log. Only `node:`
- *      builtins. This, not the `dependencies` field, is what kills a plugin
- *      offline.
+ *   1. **No bare specifiers.** Only `node:` builtins. An `import` that cannot
+ *      resolve next to this file loses the whole plugin: OpenCode writes one
+ *      `failed to load plugin` WARN to its own log file, prints nothing, exits
+ *      0, and the model is simply not offered the tool.
  *   2. **No authored prose.** Every mode word, alias, summary, flag name, exit
  *      code and message this file shows a model is read from
  *      `dist/cli-surface.json` or from the packaged skill tree. The single owner
  *      of each stays in Python. The only text authored here is the connective
  *      scaffold around generated values.
- *   3. **Every export must be a plugin factory.** MEASURED against opencode
- *      1.18.18 and 1.18.21: the loader iterates *every* named export of this
- *      module and calls each one as a plugin factory. A single export that is
- *      not a function makes it refuse the **whole module** —
- *      `failed to load plugin … error="Plugin export is not a function"` — and
- *      that is another silent exit-0 death: still listed in `plugin[]`, config
- *      unmutated. Two exports of the *same* factory get it invoked twice. So
- *      this file exports exactly one thing, `MultiLlmPlugin`, and hangs
- *      `execute`/`__testing` on it as properties, which the loader never walks.
- *   4. **Never throw.** Not at plugin init, not out of `execute`. Nothing
- *      validated the payload at install time — opencode's embedded installer runs
- *      with `ignoreScripts: true`, so `postinstall` never runs — so a missing
- *      skill dir is a warned, degraded plugin, never a crashed OpenCode startup.
- *      A throw out of `execute` is a silent exit-0 death.
+ *   3. **One default export, `{ id, setup }`.** The loader reads the module's
+ *      `default` and nothing else, and refuses the module (the same single WARN)
+ *      when that has no `id` with a `setup` function. Other properties of the
+ *      object, and other named exports, are neither read nor called, so
+ *      `execute` and `__testing` hang on the exported object for the suite.
+ *   4. **Never throw.** A throw out of `setup` is rule 1's failure over again,
+ *      and takes back whatever was registered before it. Nothing validated the
+ *      payload at install time, so a missing skill dir is a warned, degraded
+ *      plugin. A throw out of a tool reaches the model as a bare message, which
+ *      would drop the anchor, the run id and the abort command a result carries.
  *
- * THE SCHEMA IS PLAIN JSON SCHEMA, NOT ZOD, and that is a real trade. opencode
- * takes its zod path only if *every* arg value is a zod schema, else it falls
- * back to `{type:"object", properties, required: Object.keys(properties)}`.
- * Consequences: every declared arg becomes required (there is no way to express
- * an optional one), and `parameters` becomes `Unknown` so the host does no
- * runtime validation at all. **A model can send `{"mode": 42}`.** Hence
- * `validateArgs` below, which hand-checks every argument before anything spawns.
+ * THE SERVER, NOT THE TERMINAL. A plugin runs inside the OpenCode server, by
+ * default one background service per user account, and is set up once for every
+ * directory a session is opened in, all in that one process. So neither the
+ * process's cwd nor its environment says anything about the session: the
+ * directory and the model are asked of the session (`sessionFacts`), and PATH is
+ * the server's, which may lack what the user's shell has (`uvMissingText`).
+ * This process's stderr reaches a person only from `opencode serve`, or from
+ * `run --standalone --print-logs`; `warn` is a maintainer's channel.
+ *
+ * THE SCHEMA IS PLAIN JSON SCHEMA, which rule 1 forces and the host accepts. It
+ * checks a call against it and hands the model its own error, so a wrong type or
+ * a missing `required` key does not reach `execute`. `validateArgs` keeps its
+ * type checks all the same, beside the rules no schema expresses: it also checks
+ * the calls this file composes for itself.
  *
  * PLATFORM. Validated on Linux and only there. Paths are composed with
  * `node:path` throughout so the separator follows the host, and the uv probe
@@ -108,8 +111,10 @@ const SKILL_DIR_PLACEHOLDER = "{SKILL_DIR}"
  * a range with (plans/review-commits.md §2.9).
  * 7: dispatcher.foreground_preview_flags permits terminal previews without a
  * detached-run banner, while retaining run-id supervision for actual launches.
+ * 8: `uv.missing_server_note` and `dispatcher.session_model_efforts`, and no
+ * `stop_title`: OpenCode 2 has no title a plugin can set.
  */
-const SUPPORTED_SURFACE_VERSION = 7
+const SUPPORTED_SURFACE_VERSION = 8
 
 /**
  * Schema v6's optional fifth argument: the commit modes' range. Registered
@@ -220,8 +225,8 @@ function describe(error) {
  * vocabulary, the plan and question rules, the reserved-flag list, and any
  * host-keyed clause such as this host's `@` sigil) is rendered in Python by
  * `packaging/common/surface.py` from the mode table, so this file holds no
- * sentence of it. `mode` is a plain string, not an enum: the fallback schema
- * is `{type, properties, required}` and has no `enum` to carry one.
+ * sentence of it. `mode` is a plain string, not an enum: a word outside the
+ * table is answered by `validateArgs`, which names the legal ones.
  */
 function toolArgs(surface) {
   const described = surface.argument_descriptions
@@ -242,6 +247,22 @@ function toolArgs(surface) {
       description: text("extra_flags"),
     },
     [REVS]: { type: "string", description: text(REVS) },
+  }
+}
+
+/**
+ * The keys `validateArgs` refuses a call without. `question` and `revs` are
+ * read as empty when left out (`withAbsentQuestion`), so they are not here: the
+ * host would refuse a call this tool accepts.
+ */
+const REQUIRED_ARGS = ["mode", "plan", "extra_flags"]
+
+/** The tool's `input`: {@link toolArgs} as one JSON Schema object. */
+function toolInput(surface) {
+  return {
+    type: "object",
+    properties: toolArgs(surface),
+    required: [...REQUIRED_ARGS],
   }
 }
 
@@ -694,12 +715,21 @@ function expandHome(target, env = process.env) {
  * Never a string literal here: the wording lives in `hosts/uv-missing.txt` and
  * that is its single owner, exactly as it is for the file route's shim.
  */
-function uvMissingText(surface) {
+function uvMissingText(surface, env = process.env) {
+  // The surface's sentence for a host whose tool runs in a long-lived server:
+  // the user's own shell may well find a uv this process cannot.
+  const note = isNonEmptyString(surface.uv.missing_server_note)
+    ? "\n\n" + surface.uv.missing_server_note
+        .split("{path}").join(pathVariable(env))
+        .split("{env}").join(surface.uv.env)
+    : ""
   const file = path.join(SKILL_DIR, ...surface.uv.missing_message_file.split("/"))
   try {
     // Line endings read the way Python's text mode reads them (CRLF is LF), so a
     // CRLF checkout cannot leave a `\r` where the trailing newline was trimmed.
-    return fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n").replace(/\n+$/, "")
+    return (
+      fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n").replace(/\n+$/, "") + note
+    )
   } catch {
     // A partial install is the only way to get here, so say so rather than
     // duplicating the text this file deliberately does not carry.
@@ -707,7 +737,7 @@ function uvMissingText(surface) {
       `[UV_MISSING] uv is required and was not found, and this install is ` +
       `missing ${file}. Install uv ` +
       `(https://docs.astral.sh/uv/getting-started/installation/) and retry. ` +
-      `There is no bare-python fallback.`
+      `There is no bare-python fallback.` + note
     )
   }
 }
@@ -796,116 +826,135 @@ function composeSpawnArgv(uv, dispatcherArgv, surface, env) {
   ]
 }
 
-/**
- * The workspace the child runs in, and what a relative plan is relative to.
- *
- * `ctx.worktree ?? ctx.directory`, in that order: the worktree is the checkout
- * the session is editing and `directory` the project it was opened from, and
- * they differ exactly when the session runs in a git worktree, where the
- * worktree is the right answer. Both are declared strings on the SDK's
- * published ToolContext type, but a type is not the running host, so a missing
- * or non-absolute value falls through, finally to `process.cwd()`.
- *
- * This is not cosmetic. `<git-root>/.multi-llm/providers.yaml` discovery walks up
- * from here, and `init` resolves its target from the cwd alone — spawned from the
- * package cache it would scaffold inside `~/.cache/opencode/packages/…` and every
- * later run would silently fall back to the shipped defaults. The anchor actually
- * used is echoed in the result, because a wrong one is otherwise invisible: it
- * surfaces as a model-selection bug, not as a config error.
- */
-function resolveAnchor(ctx) {
-  for (const candidate of [ctx?.worktree, ctx?.directory]) {
-    if (typeof candidate === "string" && candidate && path.isAbsolute(candidate)) {
-      return candidate
-    }
-  }
-  return process.cwd()
+/** Whether *inner* is *outer* or a path below it, by spelling. */
+function isWithin(inner, outer) {
+  const relative = path.relative(outer, inner)
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(".." + path.sep) &&
+      !path.isAbsolute(relative))
+  )
+}
+
+function absoluteDirectory(value) {
+  return isNonEmptyString(value) && path.isAbsolute(value) ? value : null
 }
 
 /**
- * How long the session-model lookup may take before the run goes on without it.
+ * The workspace the child runs in, and what a relative plan is relative to:
+ * the root of the checkout the SESSION is in, or null when nothing says.
  *
- * It is a nicety, not a prerequisite: the ladder has three more rungs under it,
- * so a slow or wedged `client` must cost a moment and never a dispatch.
+ * *sessionDirectory* is the session's own `location.directory`; *location* the
+ * plugin instance's `ctx.location`, which has the checkout's root as
+ * `project.directory` (a git worktree's is that worktree, `project.canonical`
+ * being the main checkout, and a directory outside any repository is its own
+ * project; measured on 2.6.7). OpenCode sets the plugin up once per directory, so
+ * a session's call reaches the instance of its own directory and the root is
+ * one property away. For any other directory the root is unknown here and the
+ * session's directory itself is the anchor: from a subdirectory the dispatcher
+ * finds the repository root by itself (`planFromRoot`), while the instance's
+ * root could be another checkout's.
+ *
+ * Never `process.cwd()`: this process is the server, whose cwd is wherever it
+ * was started. A wrong anchor is not cosmetic. `<git-root>/.multi-llm/providers.yaml`
+ * discovery walks up from here, `init` resolves its target from the cwd alone,
+ * and a write phase edits the tree it is run in. The anchor used is echoed in
+ * the result, because a wrong one is otherwise invisible: it surfaces as a
+ * model-selection bug, not as a config error.
  */
-const SESSION_MODEL_BUDGET_MS = 3000
+function resolveAnchor(sessionDirectory, location) {
+  const own = absoluteDirectory(location?.directory)
+  const directory = absoluteDirectory(sessionDirectory) ?? own
+  if (!directory) return null
+  const root = absoluteDirectory(location?.project?.directory)
+  const usable = root && own && path.resolve(own) === path.resolve(directory) &&
+    isWithin(directory, root) && path.dirname(root) !== root
+  return usable ? root : directory
+}
 
 /**
- * The model the OpenCode session is itself running on, as `provider/model[:variant]`.
- *
- * WHY THE PLUGIN HAS TO ASK. `resolve_subagent_runner`'s ladder had no rung for
- * "what the operator selected": an explicit `driver.subagent_runner` won, else
- * the host's shipped credential-free floor did. So a run launched from a session
- * whose picker said one model dispatched all of its batches on another, with
- * nothing on screen to say so. The `ToolContext` carries no model — only
- * `sessionID`, `messageID`, `agent`, `directory`, `worktree`, `abort` and the
- * `metadata`/`ask` callbacks — but
- * the plugin factory's own input carries the SDK `client`, and the session's
- * newest assistant message records the `providerID`/`modelID` it was produced
- * with. That is the observation; what it *means* is Python's to decide, which is
- * why this returns a string and sets no policy.
- *
- * THE VARIANT IS PART OF THE SELECTION. The same `info` carries `variant` — the
- * reasoning effort the picker is set to — and dropping it made a session opened
- * with `--variant low` dispatch every one of its subagents at the model's
- * *default* effort, so the run's cost and latency silently diverged from what
- * the operator chose and the echoed `session_model` told only two thirds of the
- * truth. It rides along as the adapter's own `model:effort` suffix, which is the
- * spelling `utils/providers/opencode.py` already splits back off and renders as
- * `run --variant <name>`; still no policy here — which models may not take one
- * is a measurement, and it lives with the adapter that emits the flag. The one
- * thing checked is *shape*: a variant carrying `:`, `/` or whitespace could not
- * be split back off as a suffix and would corrupt the model id instead, so such
- * a word is left off rather than glued on.
- *
- * Best effort by construction, and every failure is swallowed (rule 4): an old
- * host with no `client`, a route that moved, a hang. `Promise.race` against a
- * timer rather than an `AbortSignal`, because the budget has to hold even
- * against a client that ignores one — and the timer is deliberately NOT
- * `unref`'d: a hung client leaves nothing else on the loop, and an unref'd timer
- * would let node drain and exit with the await still pending instead of letting
- * the budget expire. `clearTimeout` in the `finally` is what keeps the ordinary
- * path from paying for it.
+ * How long the session lookup may take before the run goes on without it: the
+ * instance's own location and the ladder's three lower rungs are the fallback,
+ * so a wedged host must cost a moment and never a dispatch.
  */
-async function resolveSessionModel(client, ctx, budgetMs = SESSION_MODEL_BUDGET_MS) {
-  const sessionID = ctx?.sessionID
-  if (typeof sessionID !== "string" || !sessionID) return null
-  const fetch = client?.session?.messages
-  if (typeof fetch !== "function") return null
-  let timer = null
-  try {
-    const answered = await Promise.race([
-      fetch.call(client.session, { path: { id: sessionID } }),
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve(null), budgetMs)
-      }),
-    ])
-    const messages = Array.isArray(answered?.data)
-      ? answered.data
-      : Array.isArray(answered)
-        ? answered
-        : []
-    // Newest first: the run is about to dispatch on whatever the session is
-    // using *now*, which is the last assistant turn, not the first.
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const info = messages[i]?.info
-      if (!info || info.role !== "assistant") continue
-      const provider = typeof info.providerID === "string" ? info.providerID.trim() : ""
-      const model = typeof info.modelID === "string" ? info.modelID.trim() : ""
-      if (!provider || !model) continue
-      const variant = typeof info.variant === "string" ? info.variant.trim() : ""
-      const suffixable = variant && !/[\s:/]/.test(variant)
-      return suffixable ? `${provider}/${model}:${variant}` : `${provider}/${model}`
-    }
-    return null
-  } catch (error) {
-    // Never fatal: the ladder's remaining rungs are the fallback, and they are
-    // the behaviour every run had before this lookup existed.
-    warn(`could not read the session model: ${describe(error)}`)
-    return null
-  } finally {
-    if (timer) clearTimeout(timer)
+const SESSION_BUDGET_MS = 3000
+
+/**
+ * What the calling session is working on: `{ anchor, model }`, either of them
+ * null when nothing says.
+ *
+ * WHY THE PLUGIN HAS TO ASK FOR THE MODEL. `resolve_subagent_runner`'s ladder
+ * had no rung for "what the operator selected": an explicit
+ * `driver.subagent_runner` won, else the host's shipped credential-free floor
+ * did. So a run launched from a session whose picker said one model dispatched
+ * all of its batches on another, with nothing on screen to say so. What the
+ * answer *means* is Python's to decide, which is why this returns a string and
+ * sets no policy.
+ *
+ * WHERE IT IS. `session.model` is the selection, and it is absent while the
+ * session runs on the configured default or on its agent's own model (measured
+ * on 2.6.7: a session opened over the API has none, `run --model` sets it). The
+ * assistant message this call belongs to records what it was produced with, so
+ * that answers instead.
+ *
+ * Best effort by construction, and every failure is swallowed (rule 4).
+ * `Promise.race` against a timer rather than an `AbortSignal`, because the
+ * budget has to hold even against a host that ignores one. The timer is not
+ * `unref`'d: a hung host leaves nothing else on the loop, and node would drain
+ * and exit with the await still pending.
+ */
+async function sessionFacts(ctx, call, surface, budgetMs = SESSION_BUDGET_MS) {
+  const found = { directory: null, model: null }
+  const sessionID = call?.sessionID
+  const efforts = surface?.dispatcher?.session_model_efforts
+  const ask = async () => {
+    const session = await ctx.session.get({ sessionID })
+    found.directory = session?.location?.directory ?? null
+    found.model = modelSpec(session?.model, efforts)
+    if (found.model) return
+    const messages = await ctx.session.context({ sessionID })
+    const own = Array.isArray(messages)
+      ? messages.find((message) => message?.id === call.messageID)
+      : null
+    found.model = modelSpec(own?.model, efforts)
   }
+  if (isNonEmptyString(sessionID)) {
+    let timer = null
+    try {
+      await Promise.race([
+        ask(),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, budgetMs)
+        }),
+      ])
+    } catch (error) {
+      warn(`could not read the calling session: ${describe(error)}`)
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+  return { anchor: resolveAnchor(found.directory, ctx?.location), model: found.model }
+}
+
+/**
+ * OpenCode's `{ providerID, id, variant }` as `provider/model[:effort]`, the
+ * spelling `utils/providers/opencode.py` takes, or null.
+ *
+ * The variant is part of the selection: without it a session set to `low`
+ * dispatched every subagent at the model's default effort. Only a word of
+ * *efforts* (`dispatcher.session_model_efforts`, the set the adapter splits
+ * back off) is appended. Any other one, `default` included, which is
+ * OpenCode's word for no choice, would be read as part of the model id, and
+ * losing the model is worse than losing the effort.
+ */
+function modelSpec(model, efforts) {
+  const provider = typeof model?.providerID === "string" ? model.providerID.trim() : ""
+  const id = typeof model?.id === "string" ? model.id.trim() : ""
+  if (!provider || !id) return null
+  const variant = model.variant
+  return Array.isArray(efforts) && efforts.includes(variant)
+    ? `${provider}/${id}:${variant}`
+    : `${provider}/${id}`
 }
 
 /**
@@ -1048,6 +1097,15 @@ function runChild({
     `^\\s*(${(fields ?? ["run_id"]).join("|")}):\\s*(.+?)\\s*$`,
   )
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      // Cancelled already: nothing is started, whichever launch this was.
+      resolve({
+        code: null, spawnError: null, result: null, resultRaw: null, stdout: "",
+        stderr: "", truncated: false, banner: {}, aborted: true, timedOut: false,
+        argv: [uv, ...argv],
+      })
+      return
+    }
     let child
     try {
       child = spawn(uv, argv, {
@@ -1210,10 +1268,7 @@ function runChild({
       aborted = true
       killTree()
     }
-    if (signal) {
-      if (signal.aborted) onAbort()
-      else signal.addEventListener("abort", onAbort, { once: true })
-    }
+    signal?.addEventListener("abort", onAbort, { once: true })
     let timer = null
     if (timeoutMs) {
       // The abort dispatch is the caller that sets one, and it is the call that
@@ -1306,270 +1361,61 @@ function positiveInt(raw, fallback) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
-/**
- * The toast's severity word. An SDK enum value (`"info" | "success" |
- * "warning" | "error"`), like the `"assistant"` the session-model lookup
- * matches on — not a word this file authors about the run.
- */
-const TOAST_VARIANT = "info"
-
-/**
- * How long a relayed toast asks to stay on screen, in milliseconds.
- *
- * `tui.showToast`'s `duration` is optional and opencode's own schema defaults
- * it to 5 000 ms, which is what this relay was sending by omitting it: a
- * five-second flash once per poll. Measured 2026-09-21 on a 363 s package-route
- * run — five toasts, four of them ~90 s apart — that is a 5.5 % duty cycle
- * inside a six-minute silence, and the user saw exactly one of the five: the
- * launch one, which lands about a second after they press enter. The channel
- * was never the problem; the dwell was. A toast that lives until its successor
- * replaces it turns a flash into continuous progress.
- *
- * The number is **measured, not configured**, which is what keeps it out of the
- * rule this file is held to. `--wait`'s duration is a fact Python owns (it
- * resolves the project's poll cadence and clamps it to this host's foreground
- * cap), and composing it here is exactly what the poll loop below refuses to
- * do — but the interval between two relays is something *this process*
- * observes, and after the first poll it is that duration by construction. So
- * every relay past the first asks for the gap it just watched plus a margin,
- * and nothing here has to know what the cadence is.
- *
- * The two literals are this file's own display facts, in the sense
- * `TOAST_VARIANT` is: `FIRST_HOLD` covers the launch seam, which fires before
- * any gap exists and must survive until the first poll returns — one `--wait`,
- * which Python clamps under this host's documented ~120 s foreground cap — and
- * `MAX_HOLD` bounds how long a stale toast can outlive a loop that stopped,
- * since nothing clears a toast when `execute` returns.
- */
-const TOAST_FIRST_HOLD_MS = 120_000
-const TOAST_GAP_MARGIN_MS = 15_000
-const TOAST_MAX_HOLD_MS = 5 * 60 * 1000
-
-/** The gap this call just watched, plus a margin. Stamps the clock it reads. */
-function toastHoldMs(memory) {
-  const now = Date.now()
-  const previous = memory?.lastRelayAt ?? null
-  if (memory) memory.lastRelayAt = now
-  const gap = previous ? now - previous : 0
-  if (!Number.isFinite(gap) || gap <= 0) return TOAST_FIRST_HOLD_MS
-  return Math.min(gap + TOAST_GAP_MARGIN_MS, TOAST_MAX_HOLD_MS)
-}
-
-/** One relay counter, where the memory may legitimately be absent. */
-function countRelay(memory, key) {
-  if (memory?.relays && typeof memory.relays[key] === "number") {
-    memory.relays[key] += 1
-  }
+/** The relay's tally for one `execute` call. */
+function relayTally() {
+  return { attempted: 0, delivered: 0, rejected: 0, unavailable: 0 }
 }
 
 /**
- * The relay's own tally, for the result line. Numbers, never a sentence.
- *
- * It exists because two very different failures leave identical evidence, and
- * a forensic pass over a real run could not separate them: `showToast`
- * persists nothing in `opencode.db`, a rejected POST used to be swallowed by a
- * bare `.catch(() => {})`, and `warn` is `console.error` on a stderr
- * `opencode.log` does not capture (grep it for this plugin's prefix and you get
- * nothing). "The relay fired five times and you missed four" and "the relay
- * fired five times and every POST failed" produced the same artifacts: none.
- *
- * `attempted` is decisive on its own and is exact when this is read.
- * `delivered` and `rejected` settle asynchronously — nothing awaits the SDK
- * call, which is what fire-and-forget costs — so the **last** relay of a call
- * may still be in flight here and land in neither. They are a floor, not a
- * census, and `attempted - delivered - rejected <= 1` is the shape to read them
- * by. `unavailable` counts the relays this host had no toast route for at all,
- * which is the third diagnosis and the only one that was ever visible.
- */
-function relayCounts(memory) {
-  return memory?.relays ? { ...memory.relays } : null
-}
-
-/**
- * One fire-and-forget progress update, on every channel this host offers.
+ * One fire-and-forget progress update on the tool call.
  *
  * WHY THERE IS A RELAY AT ALL. On the package route there is no agent in the
  * loop: `execute` supervises the run itself and returns exactly once, so the
  * poll loop below already holds every number a user wants mid-run — which
  * models are running, how many have finished — and is otherwise silent for as
- * long as the fan-out takes. There is no `tool.execute.progress` hook to hang
- * this on either; `tool.execute.after` fires only once the result exists.
+ * long as the fan-out takes.
  *
- * WHY BOTH CHANNELS FIRE, AND WHICH ONE THE DESIGN RESTS ON. `ctx.metadata` is
- * `ToolContext`'s own fire-and-forget callback, callable any number of times
- * during `execute`. It attaches the update to *this* tool part rather than to
- * the session and costs no round trip, so it is the cheap and correct **record**
- * of what the loop knew and when. What it is not is a mid-run *render*, and
- * that is now measured rather than doubted: on a 5 m 40 s four-model run
- * (2026-09-21) opencode's `event` table carried that tool part's whole life as
- * `pending` → `running` → `completed` on three contiguous per-session `seq`
- * values, with no gap — across four `relay()` calls, no `ctx.metadata` call
- * produced a persisted part update at all. It is kept because it costs nothing
- * and another renderer may yet paint it; nothing here depends on it.
- * `client.tui.showToast` is the live channel, and what it carries is the *same
- * update* rendered for a human rather than serialized (see WHAT TRAVELS): it is
- * session-global, noisier and costs an SDK round trip, but it is the channel
- * that is displayed, and it is what keeps the package route from being silent
- * until the fan-out answers. A context with no `metadata` is one channel down;
- * a caller with no `client` is the relay's only channel gone, which is why that
- * one is said out loud rather than passed over, and a channel that throws never
- * suppresses the other one.
+ * WHERE IT GOES. The tool context's `progress` replaces the running call's
+ * `state.metadata`, so a client reading the session's messages sees the newest
+ * update while the call runs, and an interrupted call keeps the last one
+ * (measured on 2.6.7). `opencode run` prints none of it. It is the only
+ * channel a server plugin has that is about this call: there is no toast, and
+ * no title it can set.
  *
  * WHAT TRAVELS. The update object as handed in, unreworded — the dispatcher's
  * own `progress` object, the line(s) the dispatcher already *rendered* from it,
  * and the identifiers the tool's result already spells (`run_id`, `log`,
  * `polls`). Nothing is scraped out of rendered text and nothing is summarised
- * into a sentence: a regex over a human line, or a phrase composed here, would
- * be the first break in the rule that this file holds no mode word, flag or
- * message of its own. The toast has to fill a `message` field, and what fills
- * it is one of the strings the dispatcher supplied, passed through byte for
- * byte — `MULTI_LLM_RESULT.progress_lines`, composed by the same renderers that
- * write the human `status` view. This file selects which of the supplied
- * strings to show and remembers which it has shown; it authors none of them.
- * With none supplied — an older dispatcher, or a run with no per-model map —
- * the object goes over as JSON exactly as it always did.
+ * into a sentence.
  *
- * Never throws and never blocks (rule 4), and returns whether *anything* was
- * relayed. A relay is a nicety on top of a run that is already paid for; a host
- * whose channel rejects must cost a warning line, never the fan-out.
+ * Never throws and never blocks (rule 4), and returns whether the update was
+ * handed over. A relay is a nicety on top of a run that is already paid for.
  *
- * `memory` is the caller's per-call relay state (see `relayMemory`) and is
- * optional: without it nothing is deduplicated and the absent-channel warning
- * is not rate-limited, which is the right default for a single direct call.
+ * *tally* is what the result reports as `relays`, numbers and never a sentence:
+ * without it a relay that never fired and one the host refused every time leave
+ * the same evidence, none. `attempted` is exact; `delivered` and `rejected`
+ * settle asynchronously, so the last one of a call may still be in flight and
+ * land in neither. `unavailable` counts the updates of a context that carries no
+ * `progress`.
  */
-function relayProgress(ctx, client, update, memory, title) {
-  let relayed = false
-  countRelay(memory, "attempted")
-  try {
-    if (typeof ctx?.metadata === "function") {
-      ctx.metadata({ metadata: update })
-      relayed = true
-    }
-  } catch (error) {
-    warn(`could not relay progress through the tool context: ${describe(error)}`)
+function relayProgress(ctx, update, tally = relayTally()) {
+  tally.attempted += 1
+  if (typeof ctx?.progress !== "function") {
+    tally.unavailable += 1
+    return false
+  }
+  const refused = (error) => {
+    tally.rejected += 1
+    warn(`could not relay progress: ${describe(error)}`)
   }
   try {
-    const toast = client?.tui?.showToast
-    if (typeof toast === "function") {
-      const answered = toast.call(client.tui, {
-        body: {
-          // The tool's own registration key (`surface.tool_name`, handed in by
-          // `execute`) — not a word this file authors about the run. It is what
-          // makes this toast identifiable among whatever else the host is
-          // showing.
-          title,
-          message: toastMessage(update, memory),
-          variant: TOAST_VARIANT,
-          // Omitted, this defaulted to a five-second flash once per poll. See
-          // `toastHoldMs`.
-          duration: toastHoldMs(memory),
-        },
-      })
-      // Nothing awaits the SDK call — that is what "fire and forget" costs — so
-      // its rejection has to be handled here or it surfaces as an unhandled
-      // rejection in the process `execute` is running in. It is *counted*
-      // rather than swallowed: a bare `.catch(() => {})` is what made a failed
-      // POST and a displayed-and-missed toast leave identical evidence.
-      if (answered && typeof answered.then === "function") {
-        answered.then(
-          () => countRelay(memory, "delivered"),
-          () => countRelay(memory, "rejected"),
-        )
-      } else {
-        countRelay(memory, "delivered")
-      }
-      relayed = true
-    } else {
-      countRelay(memory, "unavailable")
-      if (!memory?.warnedNoToast) {
-        // The absence is said out loud, because it is otherwise
-        // indistinguishable from the failure it looks like. `showToast` leaves
-        // no trace in `opencode.db` and this function's `catch` only fires when
-        // a channel *throws*, so a host that simply does not carry the route
-        // produced exactly the same evidence as one that displayed the toast
-        // and was missed: none. Once per call rather than once per poll — a run
-        // that polls twenty times has one missing channel, not twenty. The
-        // counter above is the half a user can hand back; this line only
-        // reaches a maintainer watching the process's stderr, which
-        // `opencode.log` does not capture.
-        if (memory) memory.warnedNoToast = true
-        warn(
-          "no toast channel on this host (client.tui.showToast is absent), so " +
-            "nothing this run relays mid-run can be displayed",
-        )
-      }
-    }
+    // Handled here or it surfaces as an unhandled rejection in the server.
+    Promise.resolve(ctx.progress(update)).then(() => { tally.delivered += 1 }, refused)
+    return true
   } catch (error) {
-    countRelay(memory, "rejected")
-    warn(`could not relay progress to the TUI: ${describe(error)}`)
+    refused(error)
+    return false
   }
-  return relayed
-}
-
-/**
- * The relay's memory for one `execute` call.
- *
- * Two facts: which supplied lines have already been shown, and whether the
- * missing-channel warning has been said. Per **call**, which is not the same
- * thing as per run, and the difference is worth stating in both directions.
- *
- * It is not per *module*, and that is the load-bearing half. This module is
- * imported once for a whole OpenCode session, so a Set declared up there would
- * show one run's roster on the session's first tool call and suppress it on
- * every call after — for runs it has never seen. A second tool call is a second
- * run, whose roster is news again.
- *
- * It is not per *run* either, and that is a real gap rather than a
- * simplification. One `execute` can span several runs: a mechanical
- * continuation (`--reaggregate`, `--consolidate`) is driven through the same
- * launch-and-poll cycle and claims a **new** run id, while this state is
- * created once above that loop. A continuation's roster is byte-identical to
- * the one already shown — same models, same budgets, it is the same fan-out
- * being finished off — so it is suppressed, and that run's first poll falls
- * back to the serialized object. Accepted rather than overlooked: the roster
- * answers "what is this fan-out over", the answer has not changed, and
- * resetting per cycle would repeat a line the user is already looking at in
- * order to announce a phase they never asked for. The continuation's
- * `just finished:` lines are news and are shown as usual.
- */
-function relayMemory() {
-  return {
-    shown: new Set(),
-    warnedNoToast: false,
-    // When the last relay went out, so the next one can ask to stay up for the
-    // gap it just watched (`toastHoldMs`).
-    lastRelayAt: null,
-    // What the relay did, for the result line (`relayCounts`).
-    relays: { attempted: 0, delivered: 0, rejected: 0, unavailable: 0 },
-  }
-}
-
-/**
- * The toast's `message`: the dispatcher's own lines, or the update as JSON.
- *
- * The one piece of judgement this file is allowed over the relay's text, and it
- * is selection, never composition. A supplied line is shown once and then
- * suppressed — the roster is byte-identical on every poll of one run, so
- * repeating it would bury the line that *is* news under the line that is not —
- * and equality is the whole test: nothing here reads a line's content, so no
- * wording, prefix or marker from the Python side is spelled on this side.
- *
- * Several fresh lines are shown together, joined by newlines, in the order the
- * dispatcher supplied them. Falling back to the serialized object when nothing
- * is fresh keeps the relay's cadence exactly as it was — one update per
- * non-terminal poll, never a silent one — which is what tells a live loop apart
- * from a stalled one.
- */
-function toastMessage(update, memory) {
-  const supplied = Array.isArray(update?.lines) ? update.lines : []
-  const fresh = []
-  for (const line of supplied) {
-    if (typeof line !== "string" || !line) continue
-    if (memory?.shown?.has(line)) continue
-    memory?.shown?.add(line)
-    fresh.push(line)
-  }
-  return fresh.length ? fresh.join("\n") : JSON.stringify(update)
 }
 
 /**
@@ -1587,23 +1433,26 @@ function toastMessage(update, memory) {
  * instead of killing a paid fan-out mid-flight.
  */
 async function runWorkflow({
-  row, values, surface, ctx, client, env, uv, anchor,
-  relayState = relayMemory(),
+  row, values, surface, ctx, env, uv, anchor, tally = relayTally(),
 }) {
-  const signal = ctx?.abort
+  const signal = ctx?.signal
+  // Fired by the plugin's cleanup (a config reload, the plugin being removed,
+  // the server stopping), never by a cancellation: this instance stops watching
+  // and the detached run goes on (`leftRunningReport`).
+  const disposed = ctx?.disposed
   const codes = surface.dispatcher.exit_codes
   const banner = surface.dispatcher.banner
   // `timeoutMs` is optional and only the poll loop passes one: what it passes
   // is the *remaining* poll budget, so the child cannot outlive the bound the
   // loop is keeping. `runChild` turns it into the same TERM-then-KILL
   // escalation to the whole process group that the abort dispatch gets.
-  const spawnOne = (dispatcherArgv, timeoutMs) =>
+  const spawnOne = (dispatcherArgv, timeoutMs, stop = signal) =>
     runChild({
       uv,
       argv: composeSpawnArgv(uv, dispatcherArgv, surface, env),
       cwd: anchor,
       env,
-      signal,
+      signal: stop,
       marker: surface.dispatcher.result_marker,
       banner: surface.dispatcher.banner.fields,
       timeoutMs,
@@ -1656,9 +1505,8 @@ async function runWorkflow({
   //
   // `lines` is the same payload's own rendered text, read the same optional
   // way and for the same reason — a dispatcher that predates the key, or a
-  // phase with no per-model map, supplies none. It is what the toast displays,
-  // and it exists because a toast's `message` is a string while this file may
-  // not author one: the sentence is composed where the numbers are, by the
+  // phase with no per-model map, supplies none. It exists because this file may
+  // not author a sentence: that one is composed where the numbers are, by the
   // renderers that also write the human `status` view, and travels ready to
   // show. It rides inside the update rather than beside it so the redaction
   // below covers it too — a provider's own error sentence reaches
@@ -1676,7 +1524,6 @@ async function runWorkflow({
   const relay = (child) =>
     relayProgress(
       ctx,
-      client,
       redactCommand(
         {
           progress: child?.result?.progress ?? null,
@@ -1688,8 +1535,7 @@ async function runWorkflow({
         null,
         surface,
       ),
-      relayState,
-      surface.tool_name,
+      tally,
     )
 
   // Every internally-composed call — the poll, the abort — goes through the
@@ -1725,6 +1571,21 @@ async function runWorkflow({
           reason, runId, logPath, anchor, surface, values: watched,
         })
 
+  // What ends the watching, and which of the two it was. The combined signal
+  // carries the reason of whichever fired FIRST, and both can: a stopping server
+  // unloads its plugins and then aborts their calls in the same instant, while
+  // an interrupted `opencode run` aborts first and unloads when the call is done
+  // (measured on 2.6.7).
+  const stops = [signal, disposed].filter(Boolean)
+  const pollStop = stops.length ? AbortSignal.any(stops) : undefined
+  const stopped = (reason = "the call was cancelled") =>
+    pollStop.reason === UNLOADED
+      ? leftRunningReport({ runId, logPath, anchor, surface, values: watched, polls })
+      : stopReport(reason)
+
+  const notStarted = () =>
+    pollStop.reason === UNLOADED ? unloadedReport(anchor) : cancelledReport(anchor)
+
   const budgetMs = pollBudgetMs(env)
   // One deadline for the whole call, never one per cycle: a continuation chain
   // that restarted the clock each time would silently multiply the runaway
@@ -1754,8 +1615,23 @@ async function runWorkflow({
    */
   const cycle = async (cycleRow, cycleValues) => {
     // S1 — the launch child.
+    //
+    // A detaching launch is not killed the moment the call is cancelled: it
+    // starts the worker, in a session of its own, some time before it prints the
+    // banner that names it, so killing it in between leaves a run nobody can
+    // name. It gets `LAUNCH_GRACE_MS` to say what it started, and that is then
+    // stopped below. A launcher that has printed its banner is about to exit.
+    if (pollStop?.aborted) {
+      return { kind: "return", result: runId ? stopped() : notStarted() }
+    }
     const launchArgv = composeDispatcherArgv(cycleRow, cycleValues, surface)
-    const launch = await spawnOne(launchArgv)
+    const held = cycleRow.supports_detach ? delayedAbort(signal, LAUNCH_GRACE_MS) : null
+    let launch
+    try {
+      launch = await spawnOne(launchArgv, undefined, held ? held.signal : signal)
+    } finally {
+      held?.release()
+    }
     if (launch.spawnError) {
       return {
         kind: "spawn-error",
@@ -1804,7 +1680,7 @@ async function runWorkflow({
         // loop goes silent from that moment.
         if (!signal?.aborted) relay(launch)
       }
-      if (launch.aborted || launch.code !== codes.ok) {
+      if (launch.aborted || signal?.aborted || launch.code !== codes.ok) {
         // `detach.launch()` daemonises the worker and prints the banner *before*
         // the launcher exits, so a launcher that was killed or that failed on its
         // way out can still have left a live run behind it. When the banner named
@@ -1815,11 +1691,15 @@ async function runWorkflow({
         if (launched) {
           return {
             kind: "return",
-            result: stopReport(
-              launch.aborted
-                ? "the call was cancelled while the launch was still running"
-                : `the launch exited ${launch.code} after reporting a run`,
-            ),
+            result: launch.aborted || signal?.aborted
+              ? stopped("the call was cancelled while the launch was still running")
+              : stopReport(`the launch exited ${launch.code} after reporting a run`),
+          }
+        }
+        if (launch.aborted) {
+          return {
+            kind: "return",
+            result: unnamedLaunchReport({ anchor, surface, values: cycleValues }),
           }
         }
         // No banner, so nothing was claimed: a worker dying inside the launch
@@ -1920,9 +1800,7 @@ async function runWorkflow({
     ])
     let poll = null
     while (true) {
-      if (signal?.aborted) {
-        return { kind: "return", result: stopReport("the call was cancelled") }
-      }
+      if (pollStop?.aborted) return { kind: "return", result: stopped() }
       const remaining = deadline - Date.now()
       if (remaining <= 0) {
         return { kind: "return", result: stopReport(budgetExhausted) }
@@ -1935,7 +1813,7 @@ async function runWorkflow({
       // deadline it sailed past never reached again. `runChild` escalates
       // SIGTERM to SIGKILL over the whole process group, so the await always
       // comes back.
-      poll = await spawnOne(pollArgv, remaining)
+      poll = await spawnOne(pollArgv, remaining, pollStop)
       polls += 1
       if (poll.spawnError) {
         return {
@@ -1945,9 +1823,7 @@ async function runWorkflow({
           }),
         }
       }
-      if (poll.aborted) {
-        return { kind: "return", result: stopReport("the call was cancelled") }
-      }
+      if (poll.aborted) return { kind: "return", result: stopped() }
       if (poll.timedOut) {
         // Killed on the budget, so it has no exit code of its own — and null is
         // not `nothing_to_do`, so falling through would break out of the loop
@@ -2004,7 +1880,8 @@ async function runWorkflow({
     terminal.ok &&
     followed < cap &&
     isMechanical(terminal.next, surface) &&
-    !signal?.aborted
+    !signal?.aborted &&
+    !disposed?.aborted
   ) {
     const args = terminal.next.args
     // "The same validator" is meant literally, and it is this call rather than
@@ -2239,6 +2116,139 @@ function orphanReport({ reason, runId, logPath, anchor, surface, values }) {
       (logPath ? `Log: ${logPath}. ` : "") +
       `Watch it again by sending this call again, or stop it with the abort ` +
       `tool call in this result.`,
+  }
+}
+
+/** Why a plugin instance's own signal fires (`setup`), as opposed to a call's. */
+const UNLOADED = "the plugin instance was unloaded"
+
+/**
+ * How long a cancelled detaching launch may still take to name its run.
+ *
+ * Inside the 5 s OpenCode gives a cancelled tool when `run` is interrupted
+ * (measured on 2.6.7), with what is left of it for the abort dispatch.
+ */
+const LAUNCH_GRACE_MS = 3000
+
+/** A signal that aborts *ms* after *signal* does; `release` drops the timer. */
+function delayedAbort(signal, ms) {
+  const late = new AbortController()
+  let timer = null
+  const start = () => {
+    timer = setTimeout(() => late.abort(signal.reason), ms)
+  }
+  if (signal?.aborted) start()
+  else signal?.addEventListener("abort", start, { once: true })
+  return {
+    signal: late.signal,
+    release: () => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", start)
+    },
+  }
+}
+
+/** A call whose plugin instance was unloaded before it started anything. */
+function unloadedReport(anchor) {
+  return {
+    state: "needs-human",
+    ok: false,
+    reason: UNLOADED,
+    anchor,
+    message: "The plugin was reloaded before this call started anything, so " +
+      "nothing was run. Send the call again.",
+  }
+}
+
+/**
+ * The `plan` a `status` call takes for a launch that named no run, or null.
+ *
+ * A plan mode's is its plan. A range mode's run is filed under the commits the
+ * launch resolves its range to, and `status` never resolves a phrase, so there
+ * is one only when the call itself named the pinned range or the brief.
+ */
+function unnamedRunPlan(values, surface) {
+  if (values.pinned || values.plan) return values.pinned || values.plan
+  const words = revsWords(values.revs, surface)
+  if (words.length !== 1) return null
+  return isPinnedRange(words[0], surface) || words[0].endsWith(surface.revs.brief_suffix)
+    ? words[0]
+    : null
+}
+
+/**
+ * A launch killed before it named its run. A worker may be alive behind it, so
+ * this never says that nothing was started; it hands back the status call when
+ * one can find that run, and says what does otherwise.
+ */
+function unnamedLaunchReport({ anchor, surface, values }) {
+  const plan = unnamedRunPlan(values, surface)
+  const report = {
+    state: "needs-human",
+    ok: false,
+    reason: "the call was cancelled",
+    run_may_be_live: true,
+    anchor,
+    message: "The call was cancelled while the run was starting, before it " +
+      "reported an id. A run may have started: " +
+      (plan
+        ? "check with the `status_command` tool call of this result, which names " +
+          "it if there is one."
+        : "no status call can look for it, because the commits its range stands " +
+          "for were not reported yet. Sending this call again names it while it " +
+          "is going, and otherwise starts a run, so ask the user first."),
+  }
+  if (plan) {
+    report.status_command = {
+      tool: surface.tool_name,
+      args: { mode: surface.dispatcher.poll[0], plan, question: "", extra_flags: [] },
+    }
+  }
+  return report
+}
+
+/** A call cancelled before the dispatcher reported any run. */
+function cancelledReport(anchor) {
+  return {
+    state: "needs-human",
+    ok: false,
+    reason: "the call was cancelled",
+    anchor,
+    message: "The call was cancelled before the dispatcher reported a run, so " +
+      "there is nothing to stop.",
+  }
+}
+
+/**
+ * A run this instance stopped watching because the plugin was unloaded.
+ *
+ * OpenCode keeps the call open across a config reload and hands its result to
+ * the model as usual (measured on 2.6.7), while a new instance registers the
+ * same tool. So the answer is the dispatcher's own "still running" one: exit 2
+ * with a `next` that watches the same run, which the new instance answers.
+ */
+function leftRunningReport({ runId, logPath, anchor, surface, values, polls }) {
+  const [word, ...flags] = surface.dispatcher.poll
+  const args = {
+    mode: word,
+    plan: values.pinned || values.plan,
+    question: "",
+    extra_flags: [...flags, surface.dispatcher.run_id_option, runId],
+  }
+  return {
+    state: surface.dispatcher.states.running,
+    ok: true,
+    exit: surface.dispatcher.exit_codes.nothing_to_do,
+    reason: "the plugin was reloaded",
+    run_id: runId,
+    log: logPath,
+    polls,
+    next: { tool: surface.tool_name, args, human: describeCall(args, surface) },
+    anchor,
+    message:
+      `The plugin was reloaded while it watched the run ${runId}, which is ` +
+      `still going. ` + (logPath ? `Log: ${logPath}. ` : "") +
+      `Send the \`next\` tool call of this result to watch it to its end.`,
   }
 }
 
@@ -2763,7 +2773,7 @@ function typedPlan(plan, values) {
 }
 
 /** The result keys that hand the model a tool call to send back. */
-const HANDED_BACK_CALLS = ["next", "abort_command"]
+const HANDED_BACK_CALLS = ["next", "abort_command", "status_command"]
 
 /**
  * Every tool call *outcome* hands back names the plan as this call typed it.
@@ -3218,7 +3228,7 @@ async function fetchInstructions({ row, surface, ctx, env, uv, anchor }) {
     argv: composeSpawnArgv(uv, argv, surface, env),
     cwd: anchor,
     env,
-    signal: ctx?.abort,
+    signal: ctx?.signal,
     marker: surface.dispatcher.result_marker,
     banner: surface.dispatcher.banner.fields,
   })
@@ -3334,7 +3344,7 @@ async function fetchResumeCommand({
     argv: composeSpawnArgv(uv, argv, surface, env),
     cwd: anchor,
     env,
-    signal: ctx?.abort,
+    signal: ctx?.signal,
     marker: surface.dispatcher.result_marker,
     banner: surface.dispatcher.banner.fields,
   })
@@ -3359,7 +3369,7 @@ async function fetchResumeCommand({
  * record (`error_line`) and that line without the section's ways forward
  * (`error_beside_section`). Swapped only while the result's `error` is the
  * recorded line word for word, so a stop the record does not describe keeps
- * its own line; `result.error` follows (the stop title reads it) and
+ * its own line; `result.error` follows and
  * `message` is composed again around it. The port of the codex server's
  * `relay_stop_beside_section`.
  */
@@ -3500,45 +3510,79 @@ function blockedWord(values, outcome, surface) {
 // The plugin
 // ---------------------------------------------------------------------------
 
-/**
- * The `config` hook's command injection.
- *
- * OpenCode merges every `{command,commands}/**\/*.md` file into a single
- * `config.command` map first, then hands that same object **by reference** to
- * each plugin's `config` hook. Hooks run in load order, return nothing, and
- * neither their output nor the merge is validated or checked for collisions —
- * so there is no host-level precedence between the two routes and the hook's own
- * assignment operator decides. Plain assignment is pinned deliberately: the npm
- * route wins, and a file shim at `~/.config/opencode/commands/multi-llm.md`
- * becomes inert — still on disk, never invoked.
- *
- * Nothing in OpenCode says so. One entry in the map, no duplicate, no WARN, no
- * ERROR, and no mention of the name at DEBUG. Since the hook sees the file entry
- * *before* overwriting it, this plugin is the only place that collision can ever
- * be reported — so it reports it.
- *
- * It deliberately does not touch `cfg.skills`, though it could: opencode's skill
- * frontmatter schema silently rejects `argument-hint`, which this SKILL.md
- * carries, so it would never list — and a host already carrying its own copy of
- * the tree would then discover two `multi-llm` skills.
- */
-function injectCommand(cfg, surface) {
-  const commandPath = path.join(DIST_DIR, "command.md")
-  const raw = fs.readFileSync(commandPath, "utf8")
-  const body = resolveSkillDir(raw)
-  const { description, template } = splitFrontmatter(body)
+/** `{ description, instructions }` of the generated command body. */
+function readCommand() {
+  const raw = fs.readFileSync(path.join(DIST_DIR, "command.md"), "utf8")
+  const { description, template } = splitFrontmatter(resolveSkillDir(raw))
+  return { description, instructions: template }
+}
 
-  cfg.command = cfg.command || {}
-  if (cfg.command[COMMAND_NAME]) {
-    const removal = uninstallCommand(surface)
-    warn(
-      `a "/${COMMAND_NAME}" command already exists — almost certainly the ` +
-        `file-route shim written by install-host. This plugin's command ` +
-        `replaces it wholesale, so that file is now dead weight.` +
-        (removal ? ` Remove it with: ${removal}` : ""),
-    )
+/**
+ * What `/multi-llm <text>` submits: the text exactly as typed, a blank line,
+ * then the instructions, which speak of "the argument text above".
+ *
+ * Joined, never substituted: `$1`, `$&` and `$ARGUMENTS` in what a user typed
+ * are that user's words. The typed text comes first so that an attachment's
+ * `mention` offsets still point into it.
+ */
+function commandText(typed, instructions) {
+  return `${typeof typed === "string" ? typed : ""}\n\n${instructions.trimStart()}`
+}
+
+/** Register `/multi-llm`. */
+async function registerCommand(ctx, command) {
+  await ctx.command.transform((editor) =>
+    editor.add({
+      name: COMMAND_NAME,
+      description: command.description,
+      // Attachments, agents, skills and any later prompt field ride along
+      // untouched, as does the delivery the user chose. A refused submission is
+      // the host's to show, so it is not caught here.
+      execute: async ({ sessionID, prompt, delivery }) => {
+        await ctx.session.prompt({
+          ...prompt,
+          sessionID,
+          text: commandText(prompt?.text, command.instructions),
+          delivery,
+        })
+      },
+    }),
+  )
+}
+
+/**
+ * Say when a command from a config file hides this plugin's.
+ *
+ * OpenCode keeps one `/multi-llm`, and one declared in a config file or in a
+ * `commands/multi-llm.md` wins over a plugin's, almost always the file-route
+ * shim `install-host` once wrote. The registry then lists it under the file's
+ * description, which is all it says of either, so `plugin-command.md.tmpl`
+ * describes the command in words no shim uses. The files' commands join the
+ * registry only after every plugin is set up, so a read inside `setup` still
+ * shows this plugin's; `command.updated` follows when they have, and again
+ * whenever one is added or removed (measured on 2.6.7).
+ *
+ * Returns once *signal* aborts.
+ */
+async function watchForAHiddenCommand(ctx, surface, command, signal) {
+  let hidden = false
+  const updates = ctx.event.subscribe({ types: ["command.updated"], signal })
+  for await (const _ of updates) {
+    const listed = await ctx.command.list()
+    if (signal.aborted) return
+    const entry = listed?.data?.find((one) => one.name === COMMAND_NAME)
+    const now = !!entry && entry.description !== command.description
+    if (now && !hidden) {
+      const removal = uninstallCommand(surface)
+      warn(
+        `a config file declares its own "/${COMMAND_NAME}" command — almost ` +
+          `certainly the file-route shim written by install-host. That file ` +
+          `hides this plugin's command.` +
+          (removal ? ` Remove it with: ${removal}` : ""),
+      )
+    }
+    hidden = now
   }
-  cfg.command[COMMAND_NAME] = { template, description }
 }
 
 /** Resolve every `{SKILL_DIR}` in a generated artifact to this package's tree. */
@@ -3553,7 +3597,7 @@ function resolveSkillDir(text) {
  * is the single owner of that spelling — it is the same string `--check` prints
  * for the both-routes posture — and it reaches here through the surface with its
  * skill dir still a token. The warning is the only load-time report that a file
- * shim has gone inert, so the repair it names has to be one a user can paste;
+ * shim hides the plugin's command, so the repair it names has to be one a user can paste;
  * composed in JS it drifted into `multi_llm.py uninstall-host <host>`, which has
  * no uv prefix, no resolved path and a placeholder where the host goes.
  *
@@ -3581,309 +3625,133 @@ function splitFrontmatter(text) {
 }
 
 /**
- * The `tool` hook's value: a map of tool id to definition, or `{}`.
+ * Register the tool, or warn and leave it out.
  *
- * A **map**, not a registering function. `Hooks.tool` is typed
- * `{ [id: string]: ToolDefinition }`, and opencode's tool registry collects
- * plugin tools with `for (const [id, def] of Object.entries(plugin.tool ?? {}))`
- * — a function has no enumerable own entries, so a `tool: async (registry) => …`
- * hook is never called, never throws, and registers nothing. The failure is
- * silent and total: opencode starts clean, `/multi-llm` still injects, and
- * `multi_llm` is simply absent from the model's tool list, which is exactly the
- * exit-0 death rule 4 exists to prevent. Building the map eagerly here is also
- * what lets a bad surface be *reported*: there is no later hook call to report
- * from.
+ * `loadSurface` checks the schema version and a few fields, so a payload that
+ * declares the right version with the wrong shape throws a TypeError out of the
+ * builders below. They run before the transform for that reason, and under this
+ * `try`: an unregistered tool is a warned, degraded plugin, a throw out of
+ * `setup` is no plugin at all.
  *
- * `toolDescription`/`toolArgs` run inside the try for the reason the config
- * hook has one. `loadSurface` checks the schema *version* and nothing else, so a
- * payload that declares the right version with the wrong shape —
- * `argument_descriptions` absent, `tool_name` not a string — throws a TypeError
- * out of them. An
- * unregistered tool is a warned, degraded plugin; a throw out of the factory
- * takes OpenCode's whole plugin load with it.
+ * `codemode: false` puts the tool in the model's own tool list. Without it
+ * OpenCode may offer it only from inside its code-running tool.
  */
-function buildToolHook(surface, client) {
+async function registerTool(ctx, surface, disposed) {
   if (!surface) {
     warn(
       `the ${DEGRADED_TOOL_NAME} tool is not registered: the generated CLI ` +
         `surface could not be read. The package looks partial; reinstall it.`,
     )
-    return {}
+    return
   }
   try {
     const name = surface.tool_name
     if (typeof name !== "string" || !name) {
       throw new TypeError("tool_name is not a non-empty string")
     }
-    return {
-      [name]: {
-        description: toolDescription(surface),
-        args: toolArgs(surface),
-        // `ToolResult` is `string | { output, title?, metadata?, attachments? }`
-        // and opencode reads a non-string result as exactly those four keys.
-        // Handing back the raw envelope would therefore keep only its `output`
-        // — the human stdout — and drop `state`, `ok`, `next`, `anchor` and
-        // `result` on the floor, silently turning a structured contract into a
-        // prose blob (and an error branch, which has no `output` at all, into
-        // an `undefined` one). One JSON string keeps every field.
-        execute: async (args, ctx) =>
-          JSON.stringify(await execute(args, ctx, surface, client)),
-      },
+    const tool = {
+      name,
+      description: toolDescription(surface),
+      input: toolInput(surface),
+      options: { codemode: false },
+      // One JSON string: `content` is all the model is shown of a result, and
+      // it is a string or a list of text and file parts.
+      execute: async (args, context) => ({
+        content: JSON.stringify(
+          await execute(args, callFrom(ctx, context, surface, disposed), surface),
+        ),
+      }),
     }
+    await ctx.tool.transform((editor) => editor.add(tool))
   } catch (error) {
     warn(
       `the ${DEGRADED_TOOL_NAME} tool is not registered: the generated CLI ` +
         `surface is not the shape this plugin build expects. The package looks ` +
         `partial; reinstall it. ${describe(error)}`,
     )
-    return {}
   }
 }
 
-// The factory input is opencode's own `PluginInput` — `{ client, app, $,
-// directory, worktree, … }`. Destructured with a default so a host that calls
-// the factory with no argument at all (every one of this suite's `await
-// MultiLlmPlugin()` calls, and any older loader) still gets a working plugin:
-// `client` is then `undefined`, `resolveSessionModel` returns null, and the run
-// resolves its runner exactly as it did before this existed (rule 4).
-export const MultiLlmPlugin = async ({ client } = {}) => {
-  // Read once at load. A null surface degrades the plugin rather than crashing
-  // OpenCode; `execute` reports it, and the command still injects.
-  const surface = loadSurface()
-
+/**
+ * OpenCode's tool context as what `execute` runs on, and the one place the
+ * two shapes meet:
+ *
+ *   `signal`    — aborts when the call is cancelled.
+ *   `disposed`  — aborts when this plugin instance is unloaded.
+ *   `progress`  — the relay's channel (`relayProgress`).
+ *   `facts`     — `{ anchor, model }` of the calling session (`sessionFacts`).
+ *   `authorize` — resolves when the call may start something, else rejects.
+ *
+ * READING `signal` IS THE FIRST THING DONE, because reading it is what asks for
+ * a cooperative stop. When the user interrupts, the host then waits about 5 s
+ * for this call's own result, which names the run and the abort command; a tool
+ * that never read it is cut at once. `opencode run` gives the same 5 s when it
+ * is stopped by a signal (measured on 2.6.7).
+ */
+function callFrom(ctx, context, surface, disposed) {
+  const signal = context.signal
   return {
-    config: async (cfg) => {
-      try {
-        injectCommand(cfg, surface)
-      } catch (error) {
-        // Never throw at plugin init. A hook that throws is logged and
-        // swallowed by OpenCode anyway, and the alternative is a degraded
-        // plugin that looks identical to a working one.
-        warn(`could not inject /${COMMAND_NAME}: ${describe(error)}`)
-      }
-    },
-
-    tool: buildToolHook(surface, client),
-
-    // The stop, on the tool's own line (fix round 16): see `stopTitle`.
-    "tool.execute.after": async (input, output) => {
-      try {
-        titleTheStop(input, output, surface)
-      } catch (error) {
-        warn(`could not title the stop on the tool part: ${describe(error)}`)
-      }
-    },
+    signal,
+    disposed,
+    progress: (update) => context.progress(update),
+    facts: () => sessionFacts(ctx, context, surface),
+    // The host itself applies a `deny` rule to the tool, by not offering it, and
+    // leaves an `ask` rule to the tool. One resource, `*`: a rule about this
+    // tool is about all of it.
+    authorize: (args) =>
+      ctx.permission.assert({
+        sessionID: context.sessionID,
+        agent: context.agent,
+        action: surface.tool_name,
+        resources: ["*"],
+        save: ["*"],
+        metadata: { ...args },
+        source: { type: "tool", messageID: context.messageID, id: context.id },
+      }),
   }
 }
 
 /**
- * The tool part's title when a call ends at a stop, or null.
+ * The plugin, for one directory OpenCode has a session in.
  *
- * OpenCode racing run 6 (fix round 16): implement stopped at T006, the result
- * held the stop and `resume_command`, and the session's free model never wrote
- * its reply — it sat idle for 28 minutes until it was killed, so the user got
- * nothing. A plugin tool's title is the one thing opencode shows of a tool
- * call without the model: `opencode run` prints it on the tool's own line
- * (`⚙ multi_llm <title>`, in place of the call's arguments) the moment the call
- * returns and `--format json` carries it as `state.title` (measured offline
- * on 1.18.34 with a stub provider and a model that never replies; the TUI's
- * tool header reads the same title, which was not measured). `tool.execute.after` is where a plugin sets it;
- * `execute` keeps returning one JSON string.
- *
- * Only a finished stop is titled: a failed or needs-human result that carries
- * a `resume_command` or a `no_command_reason` (a run left alive, a handoff or
- * an abort report carries neither). Every word is the surface's `stop_title`
- * or the result's own: the run's last error line (`result.error`, the line the
- * exit-3 `message` quotes) and `resume_command`.
- *
- * Fix round 17: the error line carries a task title from tasks.md and the
- * runner's own summary, so both parts are shown without control characters
- * (`plainTitleText`: an ANSI sequence could erase or rewrite the tool line,
- * the resume command included), and the error line is cut at the surface's
- * `max_line` characters, ending in its `cut`; the resume command is appended
- * after it and never cut.
+ * Returns the cleanup the host runs when it unloads this instance: a config
+ * reload, the plugin being removed, the server stopping. It ends this instance's
+ * watching (the poll child, the event subscription) and never a detached run,
+ * which outlives the plugin by design and is watched again by its id.
  */
-function stopTitle(outcome, surface) {
-  const text = surface?.stop_title
-  if (!text || typeof text.template !== "string") return null
-  if (!outcome || typeof outcome !== "object" || outcome.ok !== false) return null
-  const command =
-    typeof outcome.resume_command === "string" && plainTitleText(outcome.resume_command)
-      ? plainTitleText(outcome.resume_command)
-      : null
-  if (!command && typeof outcome.no_command_reason !== "string") return null
-  const raw = outcome.result?.error
-  const own = typeof raw === "string" ? plainTitleText(raw) : ""
-  const line = own ? capTitleLine(own, text) : text.no_line
-  if (typeof line !== "string") return null
-  let title = text.template.split("{line}").join(line)
-  if (command && typeof text.resume === "string") {
-    title += text.resume.split("{command}").join(command)
-  }
-  return title
-}
-
-/**
- * `value` as one plain line for a tool title: whitespace runs one space, and
- * no C0 or C1 control, DEL, or bidirectional override or isolate left (the
- * set `cli_common.plain_line` removes from the result's `error`).
- */
-function plainTitleText(value) {
-  return String(value)
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (ch) =>
-      /[\t\n\v\f\r\u0085]/.test(ch) ? " " : "",
-    )
-    .replace(/\s+/g, " ")
-    .trim()
-}
-
-/** Characters a cut never ends on before its mark (`text_clip.DANGLING`). */
-const TITLE_DANGLING = new Set(Array.from(" \t,;:.!?/\\|&+=*-\u2013\u2014\u00b7"))
-/** Bracket pairs a cut closes again after its mark, and the marks that toggle. */
-const TITLE_PAIRS = { "(": ")", "[": "]", "{": "}", "\u201c": "\u201d" }
-const TITLE_CLOSING = Object.fromEntries(
-  Object.entries(TITLE_PAIRS).map(([opener, closer]) => [closer, opener]),
-)
-const TITLE_TOGGLES = new Set(['"', "`"])
-const titleSpace = (ch) => /\s/u.test(ch)
-const titleWord = (ch) => /[\p{L}\p{N}]/u.test(ch)
-
-/**
- * The marks `chars` opens and never closes, outermost first, as
- * `[index, mark]` (`text_clip.unclosed`): brackets pair by kind, `"` and
- * backticks toggle, and a `'` counts only where it cannot be an apostrophe.
- */
-function unclosedMarks(chars) {
-  const stack = []
-  const close = (mark) => {
-    for (let depth = stack.length - 1; depth >= 0; depth--) {
-      if (stack[depth][1] === mark) {
-        stack.length = depth
-        return true
-      }
-    }
-    return false
-  }
-  chars.forEach((ch, index) => {
-    if (Object.hasOwn(TITLE_PAIRS, ch)) stack.push([index, ch])
-    else if (Object.hasOwn(TITLE_CLOSING, ch)) close(TITLE_CLOSING[ch])
-    else if (TITLE_TOGGLES.has(ch)) {
-      if (!close(ch)) stack.push([index, ch])
-    } else if (ch === "'") {
-      const before = index ? chars[index - 1] : " "
-      const after = index + 1 < chars.length ? chars[index + 1] : " "
-      if (stack.some(([, mark]) => mark === "'") && !titleSpace(before) && !titleWord(after)) {
-        close("'")
-      } else if (!titleWord(before) && !titleSpace(after)) {
-        stack.push([index, ch])
-      }
-    }
-  })
-  return stack
-}
-
-/**
- * `line` cut to the surface's `max_line` characters, ending in its `cut`.
- *
- * Fix round 22 (live run 9, #4): the same rule as the dispatcher's
- * `text_clip.clip`, which cuts every other preview of the model's words: at a
- * word boundary (a token longer than a third of the room is cut inside), no
- * separator before the mark, and every bracket or quote the kept part opened
- * closed again after it. It was a bare cut mid-word.
- */
-function capTitleLine(line, text) {
-  const max = text.max_line
-  if (!Number.isInteger(max) || max <= 0) return line
-  const chars = Array.from(line)
-  if (chars.length <= max) return line
-  const cut = typeof text.cut === "string" ? text.cut : ""
-  let room = max - Array.from(cut).length
-  while (room > 0) {
-    let kept = chars.slice(0, room)
-    if (!titleSpace(chars[room])) {
-      for (let index = kept.length - 1; index >= 0; index--) {
-        if (titleSpace(kept[index])) {
-          if (3 * index >= 2 * room) kept = kept.slice(0, index)
-          break
-        }
-      }
-    }
-    let stack
-    for (;;) {
-      while (kept.length && TITLE_DANGLING.has(kept[kept.length - 1])) kept.pop()
-      stack = unclosedMarks(kept)
-      if (stack.length && stack[stack.length - 1][0] === kept.length - 1) {
-        kept.pop()
-        continue
-      }
-      break
-    }
-    if (!kept.length) return cutTitleInside(chars, max, cut)
-    const closers = stack.slice().reverse().map(([, mark]) => TITLE_PAIRS[mark] ?? mark)
-    const clipped = kept.join("") + cut + closers.join("")
-    const length = Array.from(clipped).length
-    if (length <= max) return clipped
-    room -= length - max
-  }
-  return Array.from(cut).slice(0, max).join("")
-}
-
-/**
- * `chars` cut inside within `max`, for a head the word-boundary cut left
- * nothing of (`text_clip._cut_inside`, fix round 23: a line of openers was
- * cut to the bare mark): the first characters that fit beside the mark and
- * the closers of what they open, a trailing separator dropped unless that
- * leaves nothing.
- */
-function cutTitleInside(chars, max, cut) {
-  let room = max - Array.from(cut).length
-  while (room > 0) {
-    const head = chars.slice(0, room)
-    let kept = head.slice()
-    while (kept.length && TITLE_DANGLING.has(kept[kept.length - 1])) kept.pop()
-    if (!kept.length) {
-      kept = head.slice()
-      while (kept.length && titleSpace(kept[kept.length - 1])) kept.pop()
-    }
-    if (!kept.length) break
-    const closers = unclosedMarks(kept).reverse().map(([, mark]) => TITLE_PAIRS[mark] ?? mark)
-    const clipped = kept.join("") + cut + closers.join("")
-    const length = Array.from(clipped).length
-    if (length <= max) return clipped
-    // Each character dropped takes at most one closer with it.
-    room -= Math.floor((length - max + 1) / 2)
-  }
-  return Array.from(cut).slice(0, max).join("")
-}
-
-/** `tool.execute.after`: title this tool's stop, leave every other call alone. */
-function titleTheStop(input, output, surface) {
-  if (!surface || input?.tool !== surface.tool_name) return
-  if (!output || typeof output.output !== "string") return
-  let outcome
+async function setup(ctx) {
+  // Read once. A null surface degrades the plugin rather than losing it.
+  const surface = loadSurface()
+  const unload = new AbortController()
+  await registerTool(ctx, surface, unload.signal)
   try {
-    outcome = JSON.parse(output.output)
-  } catch {
-    return
+    const command = readCommand()
+    // Subscribed before the command exists, so no update can slip between.
+    watchForAHiddenCommand(ctx, surface, command, unload.signal).catch((error) => {
+      if (!unload.signal.aborted) {
+        warn(`could not watch for a command of the same name: ${describe(error)}`)
+      }
+    })
+    await registerCommand(ctx, command)
+  } catch (error) {
+    warn(`could not register /${COMMAND_NAME}: ${describe(error)}`)
   }
-  const title = stopTitle(outcome, surface)
-  if (title) output.title = title
+  return () => unload.abort(UNLOADED)
 }
-
 
 /**
  * The whole contract: `runCall`'s result, bounded to what the host shows of a
  * tool result whole (`boundResult`). Returns; never throws.
  */
-async function execute(args, ctx, surface, client) {
-  return boundResult(await runCall(args, ctx, surface, client))
+async function execute(args, ctx, surface) {
+  return boundResult(await runCall(args, ctx, surface))
 }
 
 /** The whole contract, in one function. Returns; never throws. */
-async function runCall(args, ctx, surface, client) {
+async function runCall(args, ctx, surface) {
   try {
     const env = { ...process.env }
-    const anchor = resolveAnchor(ctx)
+    const { anchor, model: sessionModel } = await ctx.facts()
 
     args = withAbsentQuestion(args)
     const checked = validateArgs(args, surface)
@@ -3891,6 +3759,15 @@ async function runCall(args, ctx, surface, client) {
       return { state: "error", ok: false, anchor, message: checked.error }
     }
     const row = checked.mode
+
+    if (!anchor) {
+      return finishOutcome({
+        state: "needs-human",
+        ok: false,
+        message: surface.anchor_unresolved.split("{probed}").join(
+          "the session's location and the plugin's own"),
+      }, checked, surface)
+    }
 
     const uv = findUv(surface, env)
     if (!uv) {
@@ -3902,7 +3779,7 @@ async function runCall(args, ctx, surface, client) {
         state: "needs-human",
         ok: false,
         anchor,
-        message: uvMissingText(surface),
+        message: uvMissingText(surface, env),
       }, checked, surface)
     }
     // Propagate the binary the preflight approved, so the detached worker
@@ -3918,12 +3795,17 @@ async function runCall(args, ctx, surface, client) {
     // The session's own model, on the environment the launcher AND every poll
     // run with — the detached worker inherits it through `utils/detach.py`'s
     // `child_env`, which copies `os.environ`. The variable's name is generated
-    // (Python owns it); this file only supplies the value, and only when the
-    // lookup succeeded, so an unanswered lookup is byte-for-byte the old
-    // behaviour rather than an empty variable the ladder has to special-case.
-    const sessionModel = await resolveSessionModel(client, ctx)
+    // (Python owns it); this file only supplies the value. One the server was
+    // started with is another session's, so it is removed when this session's
+    // model is unknown: unset is what the ladder reads as "the host did not say".
     const sessionModelEnv = surface.dispatcher?.session_model_env
-    if (sessionModel && sessionModelEnv) env[sessionModelEnv] = sessionModel
+    if (sessionModelEnv) {
+      if (sessionModel) env[sessionModelEnv] = sessionModel
+      else delete env[sessionModelEnv]
+    }
+
+    const refused = await permissionRefusal(args, ctx, anchor)
+    if (refused) return finishOutcome(refused, checked, surface)
 
     const values = {
       // The word as sent, so an alias reaches the dispatcher unexpanded.
@@ -3939,27 +3821,22 @@ async function runCall(args, ctx, surface, client) {
       extraFlags: checked.extraFlags ?? args.extra_flags,
     }
 
-    // What the relay has already said, and what it did: see `relayMemory`,
-    // where both halves of "per call" are written down — not per module (this
-    // module outlives the session's every tool call), and deliberately not per
-    // *run* either, so a mechanical continuation inherits it and its identical
-    // roster stays unrepeated. Created here rather than inside the loop because
-    // *this* is the frame that reads it back onto the answer.
-    const relayState = relayMemory()
+    const tally = relayTally()
     const outcome = await runWorkflow({
-      row, values, surface, ctx, client, env, uv, anchor, relayState,
+      row, values, surface, ctx, env, uv, anchor, tally,
     })
     handBackTyped(outcome, values, surface)
     attachCommitBlocks(outcome, values, surface)
-    // Numbers, not a sentence (`relayCounts`): what the mid-run channel was
+    // Numbers, not a sentence (`relayProgress`): what the mid-run channel was
     // asked to do, on the one surface a user can hand back.
-    const relays = relayCounts(relayState)
-    if (relays) outcome.relays = relays
+    outcome.relays = { ...tally }
 
     // The core instructions and the three resolved verb sentences, for a call
     // whose mode *and* whose outcome leave the model work after the dispatcher
     // returns — the predicate below implements both halves of that sentence.
-    if (outcome.ok && rowNeedsInstructions(row, outcome, surface)) {
+    if (
+      outcome.ok && !ctx.disposed?.aborted && rowNeedsInstructions(row, outcome, surface)
+    ) {
       const fetched = await fetchInstructions({
         row, surface, ctx, env, uv, anchor,
       })
@@ -4028,6 +3905,51 @@ async function runCall(args, ctx, surface, client) {
 }
 
 /**
+ * Null when the call may start something, else the result that says why not.
+ *
+ * Asked once, before the first child of the call. Under OpenCode's default rules
+ * the answer is yes with nobody asked. The refusal is a result rather than a
+ * rethrown error (rule 4), so the model reads that nothing ran; the host's
+ * reason is a sentence for a `deny` rule, a reply with feedback and a run that
+ * cannot ask, and is empty for a plain "no".
+ */
+async function permissionRefusal(args, ctx, anchor) {
+  const stops = [ctx.signal, ctx.disposed].filter(Boolean)
+  const ended = () => {
+    if (ctx.signal?.aborted) return cancelledReport(anchor)
+    return ctx.disposed?.aborted ? unloadedReport(anchor) : null
+  }
+  if (ended()) return ended()
+  let stopAsking = null
+  try {
+    await new Promise((resolve, reject) => {
+      // Cancelled or unloaded while the question is open: the answer no longer
+      // matters, and may never come.
+      stopAsking = reject
+      for (const stop of stops) stop.addEventListener("abort", stopAsking, { once: true })
+      Promise.resolve(ctx.authorize(args)).then(resolve, reject)
+    })
+  } catch (error) {
+    if (ended()) return ended()
+    const said = isNonEmptyString(error?.message) ? error.message.trim() : ""
+    return {
+      state: "needs-human",
+      ok: false,
+      reason: "permission refused",
+      anchor,
+      message:
+        `Permission for this tool call was refused, so nothing was run. ` +
+        (said ? `${said} ` : `The user declined it. `) +
+        `Do not send it again or reach the dispatcher another way: tell the ` +
+        `user, and stop.`,
+    }
+  } finally {
+    for (const stop of stops) stop.removeEventListener("abort", stopAsking)
+  }
+  return ended()
+}
+
+/**
  * The two things every outcome past argument validation owes the model.
  *
  * A failed or needs-human result says explicitly what the user can run
@@ -4042,11 +3964,12 @@ async function runCall(args, ctx, surface, client) {
  * Every sentence is the surface's; a surface lacking one only loses that
  * sentence.
  *
- * Two results get no reason (2026-10-05): one that names a run and no `exit`
- * (`abortAndReport`, `orphanReport`: the run outlived the call, so "did not
- * finish" is not yet true), and a `status`/`abort` call whose output shows a
- * re-spelled command re-invoking a phase (`showsAPhaseCommand`), which the
- * reason would contradict.
+ * Three results get no reason: one that names a run, or says one may be going,
+ * and no `exit` (`abortAndReport`, `orphanReport`, `unnamedLaunchReport`: the
+ * run outlived the call, so "did not finish" is not yet true); a call a reload
+ * stopped before it ran anything, which is simply sent again; and a
+ * `status`/`abort` call whose output shows a re-spelled command re-invoking a
+ * phase (`showsAPhaseCommand`), which the reason would contradict.
  */
 function finishOutcome(outcome, checked, surface) {
   return wayForwardFirst(finishFields(outcome, checked, surface))
@@ -4056,9 +3979,11 @@ function finishFields(outcome, checked, surface) {
   if (outcome.ok !== false) return outcome
   outcome.user_next_step = null
   if (outcome.resume_command) return outcome
-  const live = !!outcome.run_id && (outcome.exit ?? null) === null
+  const live = (!!outcome.run_id || !!outcome.run_may_be_live) &&
+    (outcome.exit ?? null) === null
   const report = !!checked?.mode && !checked.mode.phase
-  if (live || (report && showsAPhaseCommand(outcome, surface))) return outcome
+  if (live || outcome.reason === UNLOADED) return outcome
+  if (report && showsAPhaseCommand(outcome, surface)) return outcome
   if (typeof surface?.no_command_reason === "string") {
     outcome.no_command_reason = surface.no_command_reason
   }
@@ -4080,12 +4005,12 @@ const WAY_FORWARD_KEYS = [
 ]
 
 /**
- * The calls a result hands back, led after those when set (fix round 8): a
- * stopped watch's way forward is its `abort_command`, a running one's its
- * `next`, and a needs-human result's `options` trailed `result`, `output` and
- * `stderr`. A null one keeps its place.
+ * The calls a result hands back, led after those when set: a stopped watch's
+ * way forward is its `abort_command`, a running one's its `next`, a launch
+ * stopped before it named its run its `status_command`, and a needs-human
+ * result's its `options`. A null one keeps its place.
  */
-const HANDED_BACK_LEAD_KEYS = ["next", "abort_command", "options"]
+const HANDED_BACK_LEAD_KEYS = ["next", "abort_command", "status_command", "options"]
 
 /** The keys placed last: the long instructions text. */
 const LAST_KEYS = ["instructions"]
@@ -4129,10 +4054,9 @@ function wayForwardFirst(outcome) {
 
 /**
  * The most bytes a tool result may serialize to. opencode cuts a tool result
- * over its `tool_output.max_bytes` (51,200 by default) and keeps whole lines
- * from the head, and this result is one JSON line, so a result over the cap
- * shows the model none of itself, its way forward included; the room below the
- * default is a margin (docs/development/hosts.md, "Host-neutral instruction
+ * over its `tool_output.max_bytes` (51,200 by default) in the middle, and this
+ * result is one JSON line, so a result over the cap reaches the model as broken
+ * JSON with a hole where some key was; the room below the default is a margin (docs/development/hosts.md, "Host-neutral instruction
  * core").
  */
 const RESULT_MAX_BYTES = 48 * 1024
@@ -4232,7 +4156,7 @@ function boundResult(outcome) {
     }
     const kept = {}
     for (const key of ["ok", "state", ...WAY_FORWARD_KEYS, ...HANDED_BACK_LEAD_KEYS,
-      "exit", "run_id", "log", "anchor"]) {
+      "exit", "run_id", "run_may_be_live", "log", "anchor"]) {
       if (key in outcome) kept[key] = outcome[key]
     }
     kept.message = clipMiddle(String(outcome.message ?? ""), 2048, "message")
@@ -4301,14 +4225,14 @@ const __testing = {
   SKILL_DIR,
   attachCommitBlocks,
   composeDispatcherArgv,
+  commandText,
   composeSpawnArgv,
-  capTitleLine,
   expandHome,
   findUv,
   handBackTyped,
   flagMatches,
-  injectCommand,
   isMechanical,
+  LAUNCH_GRACE_MS,
   loadSurface,
   nextAsToolCall,
   normalizePlan,
@@ -4326,31 +4250,29 @@ const __testing = {
   redactCommand,
   respellerFor,
   typedPlan,
-  relayCounts,
-  relayMemory,
+  modelSpec,
+  readCommand,
   relayProgress,
+  relayTally,
   reservedHit,
   resolveAnchor,
-  resolveSessionModel,
   rowNeedsInstructions,
   runChild,
+  sessionFacts,
   resolveMode,
   splitFrontmatter,
   splitPosix,
   terminalResult,
-  toastHoldMs,
-  toastMessage,
   toolArgs,
   toolDescription,
+  toolInput,
+  UNLOADED,
+  unnamedLaunchReport,
   uvMissingText,
   validateArgs,
   wayForwardFirst,
   withAbsentQuestion,
 }
 
-// Hung on the factory rather than exported, because opencode calls every export
-// of this module as a plugin factory and refuses the whole module over one that
-// is not a function (rule 3). Function properties are not exports, so the test
-// suite reaches these through a plain `import` and the loader never sees them.
-MultiLlmPlugin.execute = execute
-MultiLlmPlugin.__testing = __testing
+// `execute` and `__testing` are the suite's; the loader reads neither (rule 3).
+export default { id: COMMAND_NAME, setup, execute, __testing }

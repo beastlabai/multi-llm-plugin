@@ -4,13 +4,13 @@ The gate must probe the host the repository claims to support, so the binary
 comes under the bump discipline rather than beside it
 (plans/opencode-plugin-publish.md, step 0, "Give the CI probe a pinned OpenCode
 binary"): the version is read through ``read_pins()`` and refused unless every
-pin agrees; the install is ``opencode-ai`` and its platform packages alone,
+pin agrees; the install is ``@opencode/cli`` and its platform packages alone,
 copied out of the container lockfile with their ``resolved`` and ``integrity``
 values, put down by ``npm ci --ignore-scripts`` under a scratch prefix against
 the single registry; and the installed ``--version`` must equal the pin before
 anything is handed to the probe.
 
-No install script runs: ``opencode-ai``'s ``postinstall`` executes the binary it
+No install script runs: ``@opencode/cli``'s ``postinstall`` executes the binary it
 links, and falls back to fetching and executing an unverified one. After ``npm
 ci`` and before anything runs, what npm left is checked (``verify_installed``):
 npm's own record of the install lists only the subset's packages, from the
@@ -78,9 +78,9 @@ def repo_copy(tmp_path):
     return root
 
 
-#: What ``opencode-ai``'s ``bin/opencode.exe`` is when its install script did
+#: What ``@opencode/cli``'s ``bin/opencode.exe`` is when its install script did
 #: not run (measured): a shell script that says so and exits 1.
-PLACEHOLDER = (b'echo "Error: opencode-ai\'s postinstall script was not run." >&2\n'
+PLACEHOLDER = (b'echo "Error: @opencode/cli\'s postinstall script was not run." >&2\n'
                b"exit 1\n")
 
 
@@ -148,7 +148,7 @@ class TestTheSubset:
         _, scratch = bump.install_subset(LOCK, PIN)
         keys = set(scratch["packages"]) - {""}
         assert keys == {WRAPPER_KEY} | _platform_keys()
-        assert len(keys) > 2, "opencode-ai ships per-platform binaries"
+        assert len(keys) > 2, "@opencode/cli ships per-platform binaries"
         # ...and the container lockfile carries much more, which stays out.
         assert len(set(LOCK["packages"]) - {""}) > len(keys)
 
@@ -229,13 +229,27 @@ class TestTheVersionAssertion:
         assert capsys.readouterr().out == ""
 
     @pytest.mark.skipif(os.name == "nt", reason="a POSIX shell script stands in for the binary")
+    @pytest.mark.parametrize("printed, read", [
+        ("opencode v2.6.7", "2.6.7"),
+        ("opencode v2.6.7-beta.1", "opencode v2.6.7-beta.1"),
+        ("", ""),
+    ])
+    def test_the_real_reader_reads_opencodes_own_version_line(self, tmp_path, printed, read):
+        """A pre-release or other output is handed back whole, so it can equal
+        no pin."""
+        binary = tmp_path / "opencode"
+        binary.write_text(f"#!/bin/sh\necho '{printed}'\n", encoding="utf-8")
+        binary.chmod(0o755)
+        assert bump._read_version(str(binary)) == read
+
+    @pytest.mark.skipif(os.name == "nt", reason="a POSIX shell script stands in for the binary")
     def test_the_real_reader_runs_the_binary_in_an_isolated_home(self, tmp_path, capsys):
         seen = tmp_path / "seen.json"
         script = (
             "#!/bin/sh\n"
             f"printf '{{\"home\": \"%s\", \"autoupdate\": \"%s\", \"arg\": \"%s\"}}' "
             f"\"$HOME\" \"$OPENCODE_DISABLE_AUTOUPDATE\" \"$1\" > '{seen}'\n"
-            "echo 0.0.1\n").encode()
+            "echo 'opencode v0.0.1'\n").encode()
 
         def npm_ci(prefix, _url):
             _lay_out(prefix, content=script)
@@ -299,7 +313,7 @@ class TestTheScratchPrefix:
         assert seen["cwd"] == str(prefix)
         assert f"--prefix={prefix}" in seen["argv"]
         assert "--ignore-scripts" in seen["argv"], (
-            "opencode-ai's install script would run a binary before verify_installed")
+            "@opencode/cli's install script would run a binary before verify_installed")
         assert seen["timeout"] == bump.NPM_CI_BUDGET_S
 
 
@@ -337,7 +351,7 @@ class TestWhatNpmCiLeft:
         (prefix / WRAPPER_KEY / "bin" / "opencode.exe").write_bytes(b"anything at all\n")
         matched = self._verify(prefix, scratch)
         assert matched["binary"] == str(_platform_binary(prefix, key))
-        assert "/.bin/" not in matched["binary"] and WRAPPER_KEY not in matched["binary"]
+        assert "/.bin/" not in matched["binary"] and f"{WRAPPER_KEY}/" not in matched["binary"]
 
     def test_the_install_scripts_order_decides(self, tmp_path):
         prefix, scratch, first = self._prefix(tmp_path)
@@ -402,7 +416,7 @@ class TestWhatNpmCiLeft:
 
     def test_a_directory_npm_did_not_record_is_refused(self, tmp_path):
         prefix, scratch, _ = self._prefix(tmp_path)
-        (prefix / "node_modules" / "opencode-linux-x64-dropped").mkdir()
+        (prefix / "node_modules" / "opencode-dropped").mkdir()
         with pytest.raises(bump.BumpError, match="does not list"):
             self._verify(prefix, scratch)
 
@@ -463,26 +477,28 @@ class TestTheInstallScriptsOrder:
     is made here."""
 
     @pytest.mark.parametrize("system, arch, avx2, musl, expected", [
-        ("linux", "x86_64", True, False, ["opencode-linux-x64", "opencode-linux-x64-baseline",
-                                          "opencode-linux-x64-musl",
-                                          "opencode-linux-x64-baseline-musl"]),
-        ("linux", "x86_64", False, False, ["opencode-linux-x64-baseline", "opencode-linux-x64",
-                                           "opencode-linux-x64-baseline-musl",
-                                           "opencode-linux-x64-musl"]),
-        ("linux", "x86_64", True, True, ["opencode-linux-x64-musl",
-                                         "opencode-linux-x64-baseline-musl",
-                                         "opencode-linux-x64", "opencode-linux-x64-baseline"]),
-        ("linux", "x86_64", False, True, ["opencode-linux-x64-baseline-musl",
-                                          "opencode-linux-x64-musl",
-                                          "opencode-linux-x64-baseline", "opencode-linux-x64"]),
-        ("linux", "aarch64", False, False, ["opencode-linux-arm64", "opencode-linux-arm64-musl"]),
-        ("linux", "aarch64", False, True, ["opencode-linux-arm64-musl", "opencode-linux-arm64"]),
-        ("darwin", "x86_64", True, False, ["opencode-darwin-x64", "opencode-darwin-x64-baseline"]),
-        ("darwin", "x86_64", False, False, ["opencode-darwin-x64-baseline",
-                                            "opencode-darwin-x64"]),
-        ("darwin", "arm64", False, False, ["opencode-darwin-arm64"]),
-        ("win32", "AMD64", True, False, ["opencode-windows-x64", "opencode-windows-x64-baseline"]),
-        ("win32", "ARM64", False, False, ["opencode-windows-arm64"]),
+        ("linux", "x86_64", True, False, ["@opencode/cli-linux-x64", "@opencode/cli-linux-x64-baseline",
+                                          "@opencode/cli-linux-x64-musl",
+                                          "@opencode/cli-linux-x64-baseline-musl"]),
+        ("linux", "x86_64", False, False, ["@opencode/cli-linux-x64-baseline", "@opencode/cli-linux-x64",
+                                           "@opencode/cli-linux-x64-baseline-musl",
+                                           "@opencode/cli-linux-x64-musl"]),
+        ("linux", "x86_64", True, True, ["@opencode/cli-linux-x64-musl",
+                                         "@opencode/cli-linux-x64-baseline-musl",
+                                         "@opencode/cli-linux-x64", "@opencode/cli-linux-x64-baseline"]),
+        ("linux", "x86_64", False, True, ["@opencode/cli-linux-x64-baseline-musl",
+                                          "@opencode/cli-linux-x64-musl",
+                                          "@opencode/cli-linux-x64-baseline", "@opencode/cli-linux-x64"]),
+        ("linux", "aarch64", False, False, ["@opencode/cli-linux-arm64", "@opencode/cli-linux-arm64-musl"]),
+        ("linux", "aarch64", False, True, ["@opencode/cli-linux-arm64-musl", "@opencode/cli-linux-arm64"]),
+        ("darwin", "x86_64", True, False, ["@opencode/cli-darwin-x64", "@opencode/cli-darwin-x64-baseline"]),
+        ("darwin", "x86_64", False, False, ["@opencode/cli-darwin-x64-baseline",
+                                            "@opencode/cli-darwin-x64"]),
+        ("darwin", "arm64", False, False, ["@opencode/cli-darwin-arm64"]),
+        ("win32", "AMD64", True, False, ["@opencode/cli-windows-x64", "@opencode/cli-windows-x64-baseline"]),
+        ("win32", "ARM64", False, False, ["@opencode/cli-windows-arm64",
+                                          "@opencode/cli-windows-x64-baseline",
+                                          "@opencode/cli-windows-x64"]),
     ])
     def test_the_order_per_machine(self, system, arch, avx2, musl, expected):
         assert bump.platform_candidates(system, arch, avx2=avx2, musl=musl) == expected
@@ -499,7 +515,7 @@ class TestTheInstallScriptsOrder:
                     assert set(order) <= names, (system, arch, sorted(set(order) - names))
 
     def test_this_machine_has_a_choice(self):
-        assert bump.platform_candidates()[0].startswith("opencode-")
+        assert bump.platform_candidates()[0].startswith("@opencode/cli-")
 
 
 class TestNoVersionOfItsOwn:

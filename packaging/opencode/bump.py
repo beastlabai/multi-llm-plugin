@@ -14,14 +14,14 @@ the newest release is the floor, so moving below it is a deliberate act. It
 does, in order, and writes nothing until the network steps succeeded:
 
 1. finds an ``opencode`` binary of that version: the installed one when it
-   already is that version, else ``npm install opencode-ai@<v>`` under a
+   already is that version, else ``npm install @opencode/cli@<v>`` under a
    scratch prefix (never a global install);
 2. resolves the container's ``package-lock.json`` for it with
    ``npm install --package-lock-only`` on a scratch copy, refusing a resolution
    that moved any package but opencode's own;
 3. re-captures the fixtures offline from that binary ($0, no model call, no
    provider: a localhost stub): ``tests/fixtures/opencode/capture/run.sh``,
-   ``auth_list_capture.py`` and ``debug_config_capture.py``, and deletes the
+   ``auth_list_capture.py`` and ``config_layers_capture.py``, and deletes the
    previous release's captures (git history keeps them);
 4. rewrites every pin in :data:`PINS` plus the lockfile, and re-renders the
    documents generated from ``hosts/capabilities.yaml``.
@@ -31,7 +31,7 @@ captures, so a red test is the release's change to review, not noise. The
 container image and the recorded CLI surface are rebuilt and re-seeded by hand
 (printed at the end), as ``make e2e-lock-update`` leaves them.
 
-``check`` asks npm for ``opencode-ai``'s latest version: exit 0 when it is the
+``check`` asks npm for ``@opencode/cli``'s latest version: exit 0 when it is the
 pin, 1 when npm has a newer one (printing the bump command), 2 when npm could not
 be asked.
 
@@ -40,11 +40,11 @@ probes (row 7), on the laptop and in CI alike, and it is under this file's
 discipline on purpose: it reads the version through :func:`read_pins` and names
 none of its own, so a bump moves what the gate tests with everything else. It
 refuses unless every pin agrees, writes a scratch manifest and lockfile holding
-only ``opencode-ai`` and its platform packages, copied from the container
+only ``@opencode/cli`` and its platform packages, copied from the container
 lockfile's entries with their ``resolved`` and ``integrity`` values, and runs
 ``npm ci --ignore-scripts`` there against the single registry (``Makefile``
 ``OPENCODE_REGISTRY``), so npm refuses any tarball whose hash differs from the
-committed one. Never a global install, and no install script: ``opencode-ai``'s
+committed one. Never a global install, and no install script: ``@opencode/cli``'s
 ``postinstall`` links a platform binary into the wrapper and runs it
 (``--version``), and when that fails it fetches a platform package of its own
 with no committed integrity and runs THAT, all before anything here could look
@@ -55,7 +55,7 @@ the committed integrity, and nothing else sits in ``node_modules``. The binary
 is then a verified platform package's own ``bin/opencode``, chosen in the
 order the ``postinstall`` would have tried them (:func:`platform_candidates`);
 the wrapper's ``bin/opencode.exe``, and the ``.bin/opencode`` link to it, stay
-``opencode-ai``'s placeholder script ("postinstall was not run") and are never
+``@opencode/cli``'s placeholder script ("postinstall was not run") and are never
 used. That binary's ``--version``, read in an isolated home with autoupdate
 disabled exactly as :func:`find_binary` reads it, must equal the pin, or nothing
 is printed but the refusal. Its absolute path is the last stdout line, and the
@@ -89,8 +89,10 @@ REPO = Path(__file__).resolve().parents[2]
 SKILL = Path("skills") / "multi-llm"
 FIXTURES = SKILL / "tests" / "fixtures" / "opencode"
 CONTAINER = SKILL / "tests" / "container"
-NPM_PACKAGE = "opencode-ai"
+NPM_PACKAGE = "@opencode/cli"
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
+#: ``opencode --version``'s whole output (measured on 2.6.7: ``opencode v2.6.7``).
+VERSION_LINE_RE = re.compile(r"opencode v(\d+\.\d+\.\d+)")
 
 #: Every text pin of the supported opencode release: (name, file relative to
 #: the repo root, a pattern whose one group is the version). Each pattern must
@@ -107,19 +109,20 @@ PINS: Tuple[Tuple[str, Path, str], ...] = (
     ("adapter verified_version", SKILL / "utils" / "providers" / "opencode.py",
      r'^    verified_version = "(\d+\.\d+\.\d+)"$'),
     ("mock --version", SKILL / "tests" / "mocks" / "mock_llm.py",
-     r'^    "opencode": "(\d+\.\d+\.\d+)",$'),
+     r'^    "opencode": "opencode v(\d+\.\d+\.\d+)",$'),
     ("engines.opencode", Path("packaging") / "opencode" / "package.json",
-     r'^    "opencode": ">=(\d+\.\d+\.\d+) <2\.0\.0"$'),
+     r'^    "opencode": ">=(\d+\.\d+\.\d+) <3\.0\.0"$'),
     # The plugin SDK's types, the reference for the plugin API the source's
-    # comments rely on (`ToolContext`'s fields, the toast variant enum). Nothing
+    # comments rely on (the tool and command registration shapes, a tool
+    # call's context). Nothing
     # compiles against it and consumers never install devDependencies, but
     # package.json ships in the tarball, so a stale value publishes a plugin
     # API version older than the `engines` floor. OpenCode publishes
-    # `@opencode-ai/plugin` at every host version, so the host pin owns it,
+    # `@opencode/plugin` at every host version, so the host pin owns it,
     # exact. Moving it is half the review: diff the SDK's published types
     # between the old and new versions and recheck the source's uses of them.
     ("plugin SDK devDependency", Path("packaging") / "opencode" / "package.json",
-     r'^    "@opencode-ai/plugin": "(\d+\.\d+\.\d+)"$'),
+     r'^    "@opencode/plugin": "(\d+\.\d+\.\d+)"$'),
     ("package README floor", Path("packaging") / "opencode" / "README.md",
      r"Requires \*\*OpenCode (\d+\.\d+\.\d+) or newer\*\*"),
     ("package README best-effort line", Path("packaging") / "opencode" / "README.md",
@@ -131,7 +134,7 @@ PINS: Tuple[Tuple[str, Path, str], ...] = (
     ("docs/hosts.md install line (generated)", Path("docs") / "hosts.md",
      r"Needs opencode (\d+\.\d+\.\d+) or newer"),
     ("container package.json", CONTAINER / "package.json",
-     r'^    "opencode-ai": "(\d+\.\d+\.\d+)"$'),
+     r'^    "@opencode/cli": "(\d+\.\d+\.\d+)",?$'),
     ("cli-versions.lock row", CONTAINER / "cli-versions.lock",
      r'^  - id: opencode\n(?:    [^\n]*\n)*?    version: "(\d+\.\d+\.\d+)"$'),
 )
@@ -186,9 +189,9 @@ def write_pins(root: Path, version: str) -> List[str]:
 
 
 def _own_package(key: str) -> bool:
-    """``opencode-ai`` and the per-platform binaries it pulls in."""
+    """``@opencode/cli`` and the per-platform binaries it pulls in."""
     name = key.rsplit("node_modules/", 1)[-1]
-    return name == NPM_PACKAGE or name.startswith("opencode-")
+    return name == NPM_PACKAGE or name.startswith(f"{NPM_PACKAGE}-")
 
 
 def resolve_lock(root: Path, version: str) -> Tuple[str, str]:
@@ -227,13 +230,17 @@ def resolve_lock(root: Path, version: str) -> Tuple[str, str]:
 
 
 def _read_version(binary: str) -> str:
+    """The release ``--version`` names, or what it printed when that is not its
+    one line: a caller compares with a version, so other output never matches."""
     with tempfile.TemporaryDirectory(prefix="opencode-bump-home-") as home:
         done = subprocess.run(
             [binary, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
             env={"PATH": "/usr/bin:/bin", "HOME": home, "OPENCODE_DISABLE_AUTOUPDATE": "1"},
             timeout=60,
         )
-    return (done.stdout or "").strip()
+    text = (done.stdout or "").strip()
+    answered = VERSION_LINE_RE.fullmatch(text)
+    return answered.group(1) if answered else text
 
 
 def find_binary(version: str, scratch: Path, given: Optional[str]) -> str:
@@ -266,7 +273,7 @@ def recapture(root: Path, binary: str, version: str, scratch: Path) -> None:
     for argv in (
         [str(fixtures / "capture" / "run.sh"), "--bin", binary],
         [sys.executable, str(fixtures / "auth_list_capture.py"), "--bin", binary],
-        [sys.executable, str(fixtures / "debug_config_capture.py"), "--bin", binary],
+        [sys.executable, str(fixtures / "config_layers_capture.py"), "--bin", binary],
     ):
         print("opencode-bump: " + " ".join(Path(a).name if a.startswith(str(root)) else a for a in argv))
         subprocess.run(argv, check=True, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
@@ -274,7 +281,7 @@ def recapture(root: Path, binary: str, version: str, scratch: Path) -> None:
         if path.is_dir() and VERSION_RE.fullmatch(path.name) and path.name != version:
             shutil.rmtree(path)
     for path in fixtures.glob("*.json"):
-        stem = re.fullmatch(r"(auth_list|debug_config)\.(\d+\.\d+\.\d+)\.json", path.name)
+        stem = re.fullmatch(r"(auth_list|config_layers)\.(\d+\.\d+\.\d+)\.json", path.name)
         if stem and stem.group(2) != version:
             path.unlink()
 
@@ -322,7 +329,7 @@ def cmd_set(version: str, binary: Optional[str], root: Path = REPO,
           + ", ".join(sorted(set(old.values()))) + ")")
     print("  rewrote: " + ", ".join(sorted(set(touched))))
     print(f"  re-captured: {FIXTURES}/capture/{version}/, auth_list.{version}.json, "
-          f"debug_config.{version}.json")
+          f"config_layers.{version}.json")
     print("Next, by hand:")
     print("  1. the suite: uv run --project skills/multi-llm -- pytest skills/multi-llm/tests "
           '-m "not live and not container and not package" -p no:xdist -q')
@@ -396,7 +403,7 @@ def pinned_version(root: Path = REPO) -> str:
 
 
 def install_subset(lock: Dict, version: str, registry: Optional[str] = None) -> Tuple[Dict, Dict]:
-    """The scratch ``(package.json, package-lock.json)`` for ``opencode-ai@version`` alone.
+    """The scratch ``(package.json, package-lock.json)`` for ``@opencode/cli@version`` alone.
 
     Copied out of the container lockfile, never resolved: the wrapper's entry
     and the entry of every platform package its ``optionalDependencies`` name,
@@ -523,8 +530,8 @@ def _is_musl(system: str) -> bool:
 
 def platform_candidates(system: Optional[str] = None, arch: Optional[str] = None, *,
                         avx2: Optional[bool] = None, musl: Optional[bool] = None) -> List[str]:
-    """The platform packages ``opencode-ai``'s ``postinstall.mjs`` tries, in its
-    order (``packageNames()``, read from the pinned release): ``opencode-<os>-<arch>``,
+    """The platform packages ``@opencode/cli``'s ``postinstall.mjs`` tries, in its
+    order (``packageNames()``, read from the pinned release): ``@opencode/cli-<os>-<arch>``,
     the ``-baseline`` build first on an x64 CPU without AVX2, the ``-musl``
     builds first under musl. The install script never runs here (``npm ci
     --ignore-scripts``), so this makes its choice without executing anything it
@@ -535,7 +542,7 @@ def platform_candidates(system: Optional[str] = None, arch: Optional[str] = None
     system = _SYSTEMS.get(raw_system, raw_system)
     raw_arch = (_machine() if arch is None else arch).lower()
     arch = _ARCHES.get(raw_arch, raw_arch)
-    base = f"opencode-{system}-{arch}"
+    base = f"{NPM_PACKAGE}-{system}-{arch}"
     baseline = arch == "x64" and not (_supports_avx2(system, arch) if avx2 is None else avx2)
     if system == "linux":
         if _is_musl(system) if musl is None else musl:
@@ -551,6 +558,10 @@ def platform_candidates(system: Optional[str] = None, arch: Optional[str] = None
         return [base, f"{base}-musl"]
     if arch == "x64":
         return [f"{base}-baseline", base] if baseline else [base, f"{base}-baseline"]
+    if system == "windows" and arch == "arm64":
+        # Windows on ARM64 runs the x64 build under emulation.
+        x64 = f"{NPM_PACKAGE}-{system}-x64"
+        return [base, f"{x64}-baseline", x64]
     return [base]
 
 
@@ -684,7 +695,7 @@ def _npm_ci(prefix: Path, registry: str) -> None:
     machine's npm 10 and the publish job's pinned npm 11), while a command-line
     prefix is the root outright.
 
-    ``--ignore-scripts``: ``opencode-ai``'s ``postinstall`` runs the binary it
+    ``--ignore-scripts``: ``@opencode/cli``'s ``postinstall`` runs the binary it
     links, and when that fails fetches an unverified one and runs that, before
     :func:`verify_installed` could refuse anything. The binary is chosen
     afterwards, from the verified platform packages, instead.

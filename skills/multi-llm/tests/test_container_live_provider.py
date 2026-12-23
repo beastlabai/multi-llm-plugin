@@ -149,19 +149,16 @@ LIVE_MODEL_OVERRIDES: dict[str, dict[str, str]] = {
                "job is not to discover which aliases OpenRouter expands.",
     },
     "opencode": {
-        # MOVED 2026-10-02 from `openrouter/deepseek/deepseek-v4-flash-0731` by
-        # the model policy (host_matrix.yaml MODEL POLICY): the baked models.dev
-        # catalogue (`/opt/mllm/rig/home_seed/opencode/.cache/opencode/models.json`,
-        # read in mllm-e2e:local that day) lists `deepseek/deepseek-v4.1-flash`
-        # under `openrouter`. The `why` below is the history of the old pin.
+        # The host lane's model policy (host_matrix.yaml MODEL POLICY). The `why`
+        # below is the history of the old pin, `deepseek-v4-flash-0731`.
         "slug": "openrouter/deepseek/deepseek-v4.1-flash",
         "why": "`models[0]` is `opencode/big-pickle` — opencode's OWN zen "
                "backend, which authenticates against opencode.ai and not with "
                "this lane's key. This slug is not invented for the lane: it is "
                "`models[7]` of the same shipped list, i.e. a spec the product "
                "already ships, and its `openrouter/` half selects opencode's "
-               "BUILT-IN provider, whose models.dev entry (baked into the "
-               "image's own warm tree) declares `env: [OPENROUTER_API_KEY]` and "
+               "BUILT-IN provider, whose catalogue entry (compiled into the "
+               "binary) declares `env: [OPENROUTER_API_KEY]` and "
                "`api: https://openrouter.ai/api/v1`. That is the whole "
                "credential and endpoint wiring for this row — opencode routes "
                "itself.",
@@ -278,8 +275,8 @@ LIVE_CREDENTIAL_ALIASES: dict[str, tuple[str, ...]] = {
 #:
 #: `--no-seed` is all-or-nothing, and for these two rows all-or-nothing is the
 #: wrong resolution: codex cannot reach any endpoint without the `config.toml`
-#: that names it, and opencode cannot START without the 67 MB cold-start tree the
-#: image bakes into its seed. What each of them must NOT carry onto this lane is
+#: that names it, and opencode's seed is a tree the image's own links complete
+#: (`seed_links`). What each of them must NOT carry onto this lane is
 #: the one file holding the stub's fake session key.
 SEED_DROP: dict[str, dict[str, str]] = {
     "codex": {
@@ -303,23 +300,20 @@ SEED_DROP: dict[str, dict[str, str]] = {
             "file is `{\"openrouter\": {\"type\": \"api\", \"key\": "
             "\"{{stub_session_key}}\"}}` — the same provider key this row's "
             "model resolves under, so on this lane a rendered stub value would "
-            "be the credential opencode prefers over the environment. (It "
+            "be the credential opencode prefers over the environment: OpenCode "
+            "2 imports the file into its database when it creates one. (It "
             "carries an unsubstitutable token too, so the row would skip before "
             "it could fail.) Dropped, opencode falls through to the env var its "
-            "own baked models.dev catalogue names for the provider: "
+            "own catalogue names for the provider: "
             "`env: [OPENROUTER_API_KEY]`."
         ),
         ".config/opencode/opencode.json": (
-            "THE STUB PROVIDER BLOCK: an `@ai-sdk/openai-compatible` provider "
-            "literally named `stub`, at `{{base_url}}` with apiKey "
+            "THE STUB PROVIDER BLOCK: an openai-compatible provider literally "
+            "named `stub`, at `{{base_url}}` with apiKey "
             "`{{stub_session_key}}`, offering one model `stub-model`. The live "
-            "row's model is `openrouter/deepseek/deepseek-v4-flash-0731`, which "
-            "selects opencode's built-in `openrouter` provider instead, so the "
-            "block is dead weight whose only live effect would be the "
-            "unrenderable key token. What the row keeps from the seed is the "
-            "part that matters: the baked node_modules and the 4 MB "
-            "`.cache/opencode/models.json`, without which a fresh opencode "
-            "npm-installs 63 MB before it answers anything."
+            "row's model is an `openrouter/…` one, which selects opencode's "
+            "built-in `openrouter` provider instead, so the block is dead weight "
+            "whose only live effect would be the unrenderable key token."
         ),
     },
 }
@@ -424,12 +418,10 @@ ENDPOINT_IN_ENV: dict[str, str] = {
     "opencode": (
         "opencode OWNS THE ROUTING on this row. The model is "
         "`openrouter/deepseek/...`, whose provider half resolves against the "
-        "baked models.dev catalogue — `api: https://openrouter.ai/api/v1`, "
+        "catalogue compiled into the binary — `api: https://openrouter.ai/api/v1`, "
         "`env: [OPENROUTER_API_KEY]` — so there is no base URL for a config file "
         "to carry, and the row's only seeded config (the stub provider block) is "
-        "dropped by SEED_DROP. The catalogue itself does name the endpoint, but "
-        "it lives under `.cache/`, which the guards skip as a vendor artifact, "
-        "so passing on it would be an accident rather than a check."
+        "dropped by SEED_DROP."
     ),
 }
 
@@ -623,17 +615,12 @@ REFUSED_EGRESS: dict[str, dict[str, str]] = {
     },
     "opencode": {
         "github.com":
-            "AN UPDATE CHECK, AND ITS OWN OPT-OUT WAS TRIED AND MEASURED NOT TO "
-            "STOP IT. opencode 1.18.18 queried `github.com` 3 times on the "
-            "control run and 6 times on a run with `OPENCODE_DISABLE_AUTOUPDATE=1` "
-            "added — the variable is real (it is in the binary's env schema "
-            "beside OPENCODE_DISABLE_SHARE and OPENCODE_ALWAYS_NOTIFY_UPDATE) "
-            "and setting it changed nothing, which is why this row does NOT set "
-            "it: a variable that demonstrably does nothing is a dead "
-            "declaration, and dead declarations are how a containment set drifts "
-            "without anything going red. `DO_NOT_TRACK` is set image-wide and "
-            "asserted by name in OPT_OUTS. The resolver returns NXDOMAIN, the "
-            "run is unaffected, and an ALLOW decision here still fails a5.",
+            "AN UPDATE CHECK. opencode 1.18.18 queried `github.com` on every run, "
+            "with `OPENCODE_DISABLE_AUTOUPDATE=1` and without it. The image sets "
+            "that variable now (OPT_OUTS asserts it) and 2.x has not been measured "
+            "on this lane, so the name stays allowed to be ASKED: the resolver "
+            "returns NXDOMAIN, the run is unaffected, and an ALLOW decision here "
+            "still fails a5.",
     },
     "gemini": {
         "github.com":
@@ -1054,7 +1041,7 @@ NO_MODEL_ECHO: dict[str, str] = {
         "step-start / tool / text / step-finish, and the only provider-shaped "
         "field is `metadata.openrouter`, the provider key with no model id "
         "under it. stderr is EMPTY, because the adapter pins "
-        "`--print-logs --log-level ERROR` and a healthy run logs nothing; the "
+        "`--print-logs --log-level error` and a healthy run logs nothing; the "
         "model id (`modelID=deepseek/deepseek-v4-flash-0731`) appears only in "
         "those ERROR-level log lines, i.e. only on a run that FAILED — which is "
         "why MODEL_ECHO_ON_STDERR would not help this row and is not used for "
@@ -1199,17 +1186,15 @@ OPT_OUTS: dict[str, tuple[str, ...]] = {
     # OPENCODE_DISABLE_MODELS_FETCH is the image's, and this lane inherits the
     # image ENV directly (unlike the provider lane, where wrapper.py rebuilds the
     # child env from scratch and the row's `env_extra` has to repeat it). It is a
-    # NETWORK opt-out rather than a telemetry one — it stops the 3.6 MB models.dev
+    # NETWORK opt-out rather than a telemetry one — it stops the models.dev
     # refresh, which is exactly the fetch this row must not need, because its
-    # provider and model resolve from the catalogue baked into the seed.
-    # DO_NOT_TRACK is asserted too: the 1.18.18 binary carries the string, and the
-    # image sets it. The bundle's other candidates (OPENCODE_DISABLE_AUTOUPDATE,
-    # OPENCODE_DISABLE_SHARE, OPENCODE_AUTO_SHARE) are NOT set and are not
-    # asserted: the image installs opencode from npm with no self-update path, and
-    # `opencode run` shares nothing by default. If the DNS log shows otherwise
-    # that is a finding, and the finding belongs in REFUSED_EGRESS with its
+    # provider and model resolve from the catalogue compiled into the binary.
+    # OPENCODE_DISABLE_AUTOUPDATE and DO_NOT_TRACK are the image's too. The
+    # sharing switches are NOT set and are not asserted: `opencode run` shares
+    # nothing by default. If the DNS log shows otherwise that is a finding, and the finding belongs in REFUSED_EGRESS with its
     # measurement rather than in a variable set on a hunch.
-    "opencode": ("OPENCODE_DISABLE_MODELS_FETCH", "DO_NOT_TRACK"),
+    "opencode": ("OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_AUTOUPDATE",
+                 "DO_NOT_TRACK"),
 
     # ONE VARIABLE COVERING FOUR OPT-OUTS, plus the image's DO_NOT_TRACK (12
     # occurrences in the 2.1.232 bundle). CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC

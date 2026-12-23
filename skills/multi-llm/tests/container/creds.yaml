@@ -31,6 +31,9 @@ allowlist:
     - source: ~/.codex/auth.json
       dest: /run/creds/codex/auth.json
       mode: ro
+  # OpenCode 2 keeps credentials in its database and imports this file when it
+  # creates one, so it still exists only on a machine that ran 1.x. Without it a
+  # `--creds fallback` opencode row has nothing to copy in.
   opencode:
     - source: ~/.local/share/opencode/auth.json
       dest: /run/creds/opencode/auth.json

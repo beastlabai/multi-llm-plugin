@@ -12,13 +12,18 @@ everything that decides whether a green row 7 means what it says:
   and both still write the evidence;
 * the evidence's shape on a pass and on a failure, and a no-commit project that
   fails as strictly as a committed one would;
-* ``plugin[]`` only ever names the extracted directory, never a ``.tgz``;
-* the readers: ``debug config``'s command check, the two-sided tool-call
-  assessment, the lockfile origin read, the bounded runner's session kill, and
-  the generated stub scenario against the real stub server on loopback.
+* ``plugins`` only ever names the extracted directory, never a ``.tgz``;
+* the command: invoked on a private server and read as the prompt that reached
+  the real stub, with every way it can be wrong reported;
+* ``GET /api/config`` carries credentials in plaintext: a canary key never
+  reaches a result, an exception, a stream or a file, on a good answer, a
+  malformed one, a timeout and an error status;
+* the readers: the two-sided tool-call assessment, the lockfile origin read, the
+  bounded runner's session kill, and the generated stub scenario against the
+  real stub server on loopback.
 
-Fakes stand in for OpenCode throughout (a fake ``opencode`` script for the
-version refusal on POSIX). No model, no network beyond 127.0.0.1, no spend.
+Fakes stand in for OpenCode throughout (POSIX scripts: one for the version
+refusal, one that serves the few API routes the probe asks). No model, no network beyond 127.0.0.1, no spend.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -138,10 +144,10 @@ def _steps(**overrides):
         tarball_facts=lambda path: {"path": str(path), "integrity": "sha512-fake",
                                     "digest": "d" * 64, "sha256": "s" * 64},
         discover=lambda binary, root: [{"setting": "npm_config_registry", "honoured": True,
-                                        "requests": 1, "fell_back_to": [], "elapsed_s": 0.1}],
+                                        "requests": 1, "elapsed_s": 0.1}],
         project=_fake_project(),
-        installed_from=lambda dirs, cache, reg: {"lockfiles": ["config/opencode/package-lock.json"],
-                                                 "packages": 3, "origins": [reg], "foreign": []},
+        installed_from=lambda cache, reg: {"lockfiles": ["cache/opencode/npm/x/1/package-lock.json"],
+                                           "packages": 3, "origins": [reg], "foreign": []},
     )
     base.update(overrides)
     return probe.Steps(**base)
@@ -206,7 +212,7 @@ class TestIsolation:
     def test_the_only_opencode_settings_are_the_probes_own(self, tmp_path):
         env = self._iso(tmp_path).env
         assert {k for k in env if k.upper().startswith("OPENCODE")} == {
-            "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH"}
+            "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_LOG_LEVEL"}
         assert env["OPENCODE_DISABLE_AUTOUPDATE"] == "1"
 
     def test_every_config_selecting_name_is_recorded_and_no_value_is(self, tmp_path):
@@ -366,12 +372,12 @@ class TestTheEvidence:
     def test_an_installer_that_ignores_npm_config_registry_fails_the_row(self, tmp_path):
         code, evidence = _run(tmp_path, steps=_steps(discover=lambda b, r: [
             {"setting": "npm_config_registry", "honoured": False, "requests": 0,
-             "fell_back_to": ["https://elsewhere.invalid"], "elapsed_s": 1.0}]))
+             "elapsed_s": 1.0}]))
         assert code == 1
         assert any("did not honour npm_config_registry" in f for f in evidence["failures"])
 
     def test_a_package_from_another_registry_fails_the_row(self, tmp_path):
-        code, evidence = _run(tmp_path, steps=_steps(installed_from=lambda d, c, r: {
+        code, evidence = _run(tmp_path, steps=_steps(installed_from=lambda c, r: {
             "lockfiles": ["x"], "packages": 1, "origins": ["https://elsewhere.invalid"],
             "foreign": ["https://elsewhere.invalid/pkg/-/pkg-1.0.0.tgz"]}))
         assert code == 1
@@ -410,7 +416,7 @@ def _fake_drive(no_commit_status_fails: bool):
         args = stub.scenario["scripted_tool_call"]["arguments"]
         assert args["mode"] == mode
         config = json.loads((project / "opencode.json").read_text())
-        skill = os.path.join(config["plugin"][0], "skills", "multi-llm")
+        skill = os.path.join(config["plugins"][0], "skills", "multi-llm")
         argv = ["uv", "run", "--frozen", "--no-dev", "--project", skill, "--", "python",
                 os.path.join(skill, "multi_llm.py"), mode]
         if mode == "init":
@@ -432,19 +438,27 @@ def _fake_drive(no_commit_status_fails: bool):
     return drive
 
 
+def _command_result(**overrides):
+    """An ``invoke_command`` result in which everything held."""
+    result = {"listed": True, "registered": True, "matches_payload": True,
+              "arguments_verbatim": True, "instructions_match": True, "token_left": False,
+              "placeholder_left": False, "skill_paths": [], "skill_paths_inside": True,
+              "plugin_specs": [], "plugin_state": [], "plugin_is_payload": False,
+              "shadowed_by_config": False, "error": None}
+    return {**result, **overrides}
+
+
 @pytest.fixture
 def faked_opencode(monkeypatch, tmp_path):
     package = _fake_package(tmp_path / "payload")
 
-    def debug_config(binary, env, cwd, diag, **_kw):
-        config = json.loads((cwd / "opencode.json").read_text())
-        body = probe.expected_template(Path(config["plugin"][0]), build.SKILL_DIR_PLACEHOLDER)
-        return probe.DebugConfig(None, {
-            "plugin": [f"file://{config['plugin'][0]}"],
-            "command": {"multi-llm": {"template": body, "description": "d"}}}, None)
+    def invoke_command(binary, env, project, stub, *, package_dir, spec, **_kw):
+        config = json.loads((project / "opencode.json").read_text())
+        assert config["plugins"] == [spec] == [str(package_dir)]
+        return _command_result(plugin_specs=[spec], plugin_is_payload=True)
 
     monkeypatch.setattr(probe, "StubModel", _FakeStub)
-    monkeypatch.setattr(probe, "read_debug_config", debug_config)
+    monkeypatch.setattr(probe, "invoke_command", invoke_command)
     iso = probe.isolated_env(tmp_path / "env", binary=str(tmp_path / "pin" / "opencode"),
                              registry=SINGLE, inherited={"PATH": os.environ.get("PATH", "")})
     probe.materialize(iso)
@@ -488,8 +502,21 @@ class TestOneProject:
         entry, _ = probe.run_project("committed", tmp_path, iso, package, "opencode",
                                      SURFACE, tmp_path / "diag")
         config = json.loads((Path(entry["project"]) / "opencode.json").read_text())
-        assert config["plugin"] == [str(package)]
-        assert not any(spec.endswith(".tgz") for spec in config["plugin"])
+        assert config["plugins"] == [str(package)]
+        assert not any(spec.endswith(".tgz") for spec in config["plugins"])
+
+    def test_a_wrong_command_fails_the_project_naming_the_command(self, faked_opencode, tmp_path,
+                                                                  monkeypatch):
+        package, iso = faked_opencode
+        monkeypatch.setattr(probe, "drive_scripted_call", _fake_drive(False))
+        monkeypatch.setattr(probe, "invoke_command", lambda *_a, **_k: _command_result(
+            matches_payload=False, arguments_verbatim=False))
+        entry, failures = probe.run_project("committed", tmp_path, iso, package, "opencode",
+                                            SURFACE, tmp_path / "diag")
+        assert entry["ok"] is False and entry["command_registered"] is False
+        assert entry["command_inside_payload"] is False
+        assert any("as typed" in f for f in failures)
+        assert any("not the extracted payload alone" in f for f in failures)
 
     def test_a_tool_that_ran_another_skill_dir_fails(self, faked_opencode, tmp_path, monkeypatch):
         package, iso = faked_opencode
@@ -537,7 +564,7 @@ class TestOneProject:
 
 
 # --------------------------------------------------------------------------- #
-# plugin[] and the debug-config check
+# plugins, and what a private server says
 # --------------------------------------------------------------------------- #
 
 class TestNeverATarballInPlugin:
@@ -554,42 +581,234 @@ class TestNeverATarballInPlugin:
 
     def test_the_directory_is_the_one_entry(self, tmp_path):
         config = probe.opencode_config(tmp_path, "http://127.0.0.1:1/v1")
-        assert config["plugin"] == [str(tmp_path)]
-        assert config["provider"]["stub"]["options"]["baseURL"] == "http://127.0.0.1:1/v1"
-
-    def test_a_tgz_that_opencode_resolved_is_not_the_payload(self, tmp_path):
-        package = _fake_package(tmp_path)
-        verdict = probe.check_command({"plugin": [f"file://{package}/x.tgz"]}, package)
-        assert verdict["plugin_is_payload"] is False
+        assert config["plugins"] == [str(tmp_path)]
+        assert config["providers"]["stub"]["settings"]["baseURL"] == "http://127.0.0.1:1/v1"
 
 
+#: A credential as ``GET /api/config`` returns one: in plaintext, in several places.
+CANARY = "sk-canary-0123456789abcdef"
+
+#: ``opencode serve``, as far as the probe asks it: ``FAKE`` in its environment
+#: is a JSON object saying how it misbehaves. Its command submits
+#: ``FAKE["submit"]`` to the model as OpenCode does (a title request first, then
+#: the turn with its tools), with ``<ARGS>`` standing for the argument text.
+FAKE_SERVER = """
+import base64, json, os, sys, time, urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+FAKE = json.loads(os.environ["FAKE"])
+assert sys.argv[1] == "serve" and os.environ["OPENCODE_PASSWORD"], sys.argv
+if FAKE.get("dies"):
+    print("boom", file=sys.stderr); sys.exit(7)
+AUTH = "Basic " + base64.b64encode(b"opencode:" + os.environ["OPENCODE_PASSWORD"].encode()).decode()
+CONFIG = json.load(open("opencode.json")) if os.path.exists("opencode.json") else {}
+LAYERS = [{"type": "directory", "path": "/cfg"},
+          {"type": "document", "path": os.path.abspath("opencode.json"), "info": {
+              "plugins": CONFIG.get("plugins", []) + FAKE.get("more_plugins", []),
+              "commands": FAKE.get("commands", {}),
+              "providers": {"p": {"settings": {"apiKey": "%(canary)s"}}}}}]
+
+def turn(text):
+    url = CONFIG["providers"]["stub"]["settings"]["baseURL"] + "/chat/completions"
+    title = {"model": "m", "messages": [{"role": "user", "content": "title"}]}
+    main = {"model": "m", "messages": [{"role": "system", "content": "sys"},
+                                       {"role": "user", "content": text}],
+            "tools": [{"type": "function", "function": {"name": "multi_llm"}}]}
+    for body in (title, main):
+        urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(),
+                                                      {"Content-Type": "application/json"}), timeout=10).read()
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_a): pass
+    def answer(self, status, body):
+        raw = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.send_response(status); self.send_header("Content-Length", str(len(raw)))
+        self.end_headers(); self.wfile.write(raw)
+    def do_GET(self):
+        if self.headers.get("Authorization") != AUTH: return self.answer(401, {})
+        if self.path == "/api/config":
+            how = FAKE.get("config")
+            if how == "malformed": return self.answer(200, '[{"apiKey": "%(canary)s"')
+            if how == "shape": return self.answer(200, {"apiKey": "%(canary)s"})
+            if how == "status": return self.answer(500, {"message": "%(canary)s"})
+            if how == "timeout": time.sleep(FAKE["sleep"]); return
+            return self.answer(200, LAYERS)
+        if self.path == "/api/plugin":
+            return self.answer(200, {"data": [{"id": "opencode.agent", "source": {"type": "builtin"},
+                "state": {"status": "active"}}] + [{"id": "multi-llm", "source": {"type": "local", "path": p},
+                "state": FAKE.get("state", {"status": "active"})} for p in CONFIG.get("plugins", [])]})
+        if self.path == "/api/command":
+            return self.answer(200, {"data": [{"name": n} for n in FAKE.get("listed", ["multi-llm"])]})
+        self.answer(404, {})
+    def do_POST(self):
+        if self.headers.get("Authorization") != AUTH: return self.answer(401, {})
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/session": return self.answer(200, {"data": {"id": "ses_1"}})
+        if FAKE.get("refuses"): return self.answer(404, {"message": "%(canary)s"})
+        assert self.path == "/api/session/ses_1/command" and body["name"] == "multi-llm", self.path
+        if FAKE["submit"] is not None: turn(FAKE["submit"].replace("<ARGS>", body["text"]))
+        self.send_response(204); self.end_headers()
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+print(f"server listening on http://127.0.0.1:{server.server_address[1]}", flush=True)
+server.serve_forever()
+""" % {"canary": CANARY}
+
+posix_script = pytest.mark.skipif(os.name == "nt", reason="a POSIX script stands in for opencode")
+
+
+@pytest.fixture
+def private(tmp_path, monkeypatch):
+    """A payload, a project and a fake ``opencode``: ``invoke(**fake)`` runs the
+    probe's own command check on them against the real stub server."""
+    monkeypatch.setattr(probe, "KILL_GRACE_S", 1)
+    package = _fake_package(tmp_path)
+    binary = tmp_path / "bin" / "opencode"
+    binary.parent.mkdir()
+    binary.write_text(f"#!{sys.executable}\n{FAKE_SERVER}", encoding="utf-8")
+    binary.chmod(0o755)
+    project = tmp_path / "project"
+    project.mkdir()
+    token = build.SKILL_DIR_PLACEHOLDER
+
+    class Private:
+        root = tmp_path
+        diag = tmp_path / "diag"
+        good = f"<ARGS>\n\n{probe.expected_template(package, token).strip()}"
+
+        @staticmethod
+        def env(**fake):
+            return {"PATH": os.environ["PATH"], "FAKE": json.dumps(fake)}
+
+        def invoke(self, *, budget_s=20, **fake):
+            fake.setdefault("submit", self.good)
+            with probe.StubModel(probe.text_scenario("t"), self.diag, "command",
+                                 facts=probe.command_facts(package, token)) as stub:
+                probe.write_project_config(project, package, stub.base_url)
+                return probe.invoke_command(str(binary), self.env(**fake), project, stub,
+                                            package_dir=package, spec=str(package), diag=self.diag,
+                                            label="command", budget_s=budget_s)
+
+        def state(self, **fake):
+            probe.write_project_config(project, package, "http://127.0.0.1:1/v1")
+            return probe.read_plugin_state(str(binary), self.env(**fake), project, self.diag,
+                                           "state", str(package))
+
+    Private.package, Private.binary, Private.project = package, str(binary), project
+    return Private()
+
+
+@posix_script
 class TestTheCommandCheck:
-    def test_the_payloads_body_resolved_against_the_payload_passes(self, tmp_path):
-        package = _fake_package(tmp_path)
-        template = probe.expected_template(package, build.SKILL_DIR_PLACEHOLDER)
-        verdict = probe.check_command({"plugin": [f"file://{package}"],
-                                       "command": {"multi-llm": {"template": template}}}, package)
-        assert verdict["registered"] and verdict["matches_payload"]
-        assert not verdict["token_left"] and verdict["plugin_is_payload"]
-        assert verdict["skill_paths_inside"]
+    """``/multi-llm`` invoked on a private server, graded on what the model got."""
 
-    def test_an_unresolved_token_is_reported(self, tmp_path):
-        package = _fake_package(tmp_path)
-        verdict = probe.check_command(
-            {"command": {"multi-llm": {"template": "run {SKILL_DIR}/multi_llm.py"}}}, package)
-        assert verdict["token_left"] and not verdict["matches_payload"]
+    def test_the_typed_arguments_a_blank_line_and_the_payloads_instructions_pass(self, private):
+        command = private.invoke()
+        assert probe.command_problems(command) == []
+        assert command["registered"] and command["matches_payload"] and command["plugin_is_payload"]
+        assert command["plugin_specs"] == [str(private.package)]
+        assert command["plugin_state"] == [{"id": "multi-llm", "source": "local", "version": None,
+                                            "target": str(private.package), "status": "active"}]
 
-    def test_a_path_outside_the_payload_is_reported(self, tmp_path):
-        package = _fake_package(tmp_path)
-        verdict = probe.check_command(
-            {"command": {"multi-llm": {"template": "uv run --project /opt/other/skills/multi-llm"}}},
-            package)
-        assert verdict["skill_paths"] == ["/opt/other/skills/multi-llm"]
-        assert not verdict["skill_paths_inside"]
+    @pytest.mark.parametrize("change, said", [
+        (lambda good: good.replace("<ARGS>\n\n", "<ARGS>\n"), "not joined by one blank line"),
+        (lambda good: good.replace("<ARGS>", "Arguments: <ARGS>"), "as typed"),
+        (lambda good: good.replace("<ARGS>", " ".join(probe.COMMAND_ARGUMENTS.split())), "as typed"),
+        (lambda good: "<ARGS>\n\nsome other shim's instructions", "not the payload's own"),
+        (lambda good: good + " {SKILL_DIR}/multi_llm.py", "unresolved skill-dir token"),
+        (lambda good: good + " $ARGUMENTS", "$ARGUMENTS placeholder"),
+    ])
+    def test_every_other_prompt_is_a_problem_that_says_which_part(self, private, change, said):
+        problems = probe.command_problems(private.invoke(submit=change(private.good)))
+        assert any(said in p for p in problems), problems
 
-    def test_no_command_is_not_registered(self, tmp_path):
-        verdict = probe.check_command({"command": {}}, _fake_package(tmp_path))
-        assert not verdict["registered"]
+    def test_a_command_opencode_does_not_list_or_refuses_is_not_registered(self, private):
+        assert not private.invoke(listed=["init"])["registered"]
+        refused = private.invoke(refuses=True)
+        assert not refused["registered"]
+        assert refused["error"].endswith("answered HTTP 404")
+
+    def test_a_prompt_that_never_reaches_the_model_is_a_problem(self, private):
+        command = private.invoke(submit=None, budget_s=1)
+        assert command["registered"] and not command["matches_payload"]
+        assert "never reached the model" in command["error"]
+
+    def test_a_plugin_opencode_refused_is_not_the_payload(self, private):
+        command = private.invoke(state={"status": "failed", "error": CANARY, "ref": "err_1"})
+        assert not command["plugin_is_payload"]
+        assert "'failed'" in command["error"] and CANARY not in json.dumps(command)
+
+    def test_a_second_plugin_is_not_the_payload_alone(self, private):
+        assert not private.invoke(more_plugins=["/elsewhere/plugin"])["plugin_is_payload"]
+
+    def test_a_config_files_command_of_the_same_name_is_reported(self, private):
+        command = private.invoke(commands={"multi-llm": {"template": "x"}})
+        assert any("hides the plugin's" in p for p in probe.command_problems(command))
+
+    def test_a_path_outside_the_payload_is_reported(self, private):
+        body = private.package / "dist" / "command.md"
+        body.write_text("run /opt/other/skills/multi-llm now\n", encoding="utf-8")
+        command = private.invoke(submit="<ARGS>\n\nrun /opt/other/skills/multi-llm now")
+        assert command["matches_payload"]
+        assert command["skill_paths"] == ["/opt/other/skills/multi-llm"]
+        assert any("outside the payload" in p for p in probe.command_problems(command))
+
+
+@posix_script
+class TestTheResolvedConfigIsNeverWrittenDown:
+    """The fake answers ``GET /api/config`` with a credential in it."""
+
+    def _nowhere(self, private, *texts):
+        for text in texts:
+            assert CANARY not in text
+        for path in private.root.rglob("*"):
+            if path.is_file() and str(path) != private.binary:
+                assert CANARY.encode() not in path.read_bytes(), path
+
+    def test_a_good_answer_is_reduced_to_names_and_paths(self, private, capsys):
+        state = private.state(commands={"review": {"template": CANARY}}, more_plugins=[
+            {"package": "@acme/p", "options": {"token": CANARY}},
+            f"git+https://user:{CANARY}@git.example/p.git"])
+        assert state.error is None and state.active
+        assert state.config == {
+            "documents": [str(private.project / "opencode.json")],
+            "plugin_specs": [str(private.package), "@acme/p", "git+https://git.example/p.git"],
+            "command_names": ["review"]}
+        self._nowhere(private, repr(state), *capsys.readouterr())
+
+    @pytest.mark.parametrize("config, said", [
+        ("malformed", "answered no JSON"), ("shape", "did not answer a list"),
+        ("status", "answered HTTP 500"), ("timeout", "did not answer within"),
+    ])
+    def test_a_bad_answer_is_named_and_never_quoted(self, private, monkeypatch, capsys, config, said):
+        monkeypatch.setattr(probe.PrivateServer.request, "__defaults__", (None, 1))
+        fake = {"config": config, "sleep": 3}
+        state = private.state(**fake)
+        assert said in state.error and "GET /api/config" in state.error
+        command = private.invoke(**fake)
+        assert said in command["error"]
+        self._nowhere(private, repr(state), json.dumps(command), *capsys.readouterr())
+
+    @pytest.mark.parametrize("config", ["malformed", "shape", "status"])
+    def test_the_exceptions_own_traceback_does_not_quote_it(self, private, config):
+        with probe.PrivateServer(private.binary, private.env(config=config), private.project,
+                                 private.diag, "raw") as server:
+            with pytest.raises(probe.ProbeError) as caught:
+                probe.reduce_config(server.request("GET", "/api/config"))
+        rendered = "".join(traceback.format_exception(caught.type, caught.value, caught.tb))
+        assert CANARY not in rendered and server._password not in rendered
+
+    def test_a_server_that_dies_names_its_exit(self, private):
+        assert "exited 7 before it listened" in private.state(dies=True).error
+
+    def test_the_server_is_gone_and_its_password_was_never_written(self, private):
+        with probe.PrivateServer(private.binary, private.env(), private.project, private.diag,
+                                 "raw") as server:
+            pid, password = server._proc.pid, server._password
+            assert server.request("GET", "/api/plugin")["data"]
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        assert all(password.encode() not in p.read_bytes()
+                   for p in private.root.rglob("*") if p.is_file())
 
 
 # --------------------------------------------------------------------------- #
@@ -597,7 +816,7 @@ class TestTheCommandCheck:
 # --------------------------------------------------------------------------- #
 
 def _tool_event(output, status="completed", call_id="c1"):
-    return {"type": "tool_use", "part": {"tool": TOOL, "callID": call_id,
+    return {"type": "tool_use", "part": {"tool": TOOL, "id": call_id,
                                          "state": {"status": status, "output": output,
                                                    "input": {"mode": "init"}}}}
 
@@ -689,25 +908,24 @@ class TestGradeCall:
 
 class TestInstalledFrom:
     def test_every_resolved_url_is_read_and_foreign_ones_named(self, tmp_path):
-        config = tmp_path / "config" / "opencode"
-        config.mkdir(parents=True)
-        (config / "package-lock.json").write_text(json.dumps({"packages": {
-            "": {"dependencies": {}},
-            "node_modules/@opencode-ai/plugin": {"resolved": f"{SINGLE}/@opencode-ai/plugin/-/p.tgz"},
-            "node_modules/zod": {"resolved": "https://mirror.invalid/zod/-/zod.tgz"},
-        }}))
         cache = tmp_path / "cache" / "opencode"
-        spec_dir = cache / "packages" / "some-spec"
-        spec_dir.mkdir(parents=True)
-        (spec_dir / "package-lock.json").write_text(json.dumps({"packages": {
-            "node_modules/x": {"resolved": f"{SINGLE}/x/-/x.tgz"}}}))
-        found = probe.installed_from([config], cache, SINGLE)
-        assert found["packages"] == 3 and len(found["lockfiles"]) == 2
+        for index, (package, url) in enumerate([
+                ("opencode-multi-llm", f"{SINGLE}/opencode-multi-llm/-/p.tgz"),
+                ("zod", "https://mirror.invalid/zod/-/zod.tgz")]):
+            root = cache / "npm" / f"{package}@1" / f"17{index}"
+            (root / "node_modules" / package).mkdir(parents=True)
+            (root / "package-lock.json").write_text(json.dumps({"packages": {
+                "": {"dependencies": {}}, f"node_modules/{package}": {"resolved": url}}}))
+            # A lockfile a package ships says nothing about where IT came from.
+            (root / "node_modules" / package / "package-lock.json").write_text(json.dumps({
+                "packages": {"node_modules/dev": {"resolved": "https://dev.invalid/d.tgz"}}}))
+        found = probe.installed_from(cache, SINGLE)
+        assert found["packages"] == 2 and len(found["lockfiles"]) == 2
         assert found["origins"] == sorted([SINGLE, "https://mirror.invalid"])
         assert found["foreign"] == ["https://mirror.invalid/zod/-/zod.tgz"]
 
     def test_no_lockfile_reads_as_none(self, tmp_path):
-        assert probe.installed_from([tmp_path], None, SINGLE)["lockfiles"] == []
+        assert probe.installed_from(tmp_path / "missing", SINGLE)["lockfiles"] == []
 
 
 class TestRegistryCandidates:
@@ -732,12 +950,42 @@ class TestRegistryCandidates:
         assert "npm_config_registry" not in env
         assert url in (iso.home / ".bunfig.toml").read_text()
 
-    def test_the_recorder_records_package_gets_but_not_model_posts(self):
+    def test_the_recorder_records_package_gets(self):
         with probe.RecordingRegistry() as recorder:
             with pytest.raises(urllib.error.HTTPError):
-                urllib.request.urlopen(recorder.url + "/@opencode-ai%2fplugin", timeout=5)
-            assert recorder.package_requests() == ["/@opencode-ai%2fplugin"]
+                urllib.request.urlopen(recorder.url + "/opencode-multi-llm", timeout=5)
+            assert recorder.package_requests() == ["/opencode-multi-llm"]
             assert recorder.package_requests(since=1) == []
+
+    @pytest.mark.parametrize("listed, asks, honoured", [
+        (False, True, True), (True, False, False), (False, False, None)])
+    def test_honoured_refused_elsewhere_and_inconclusive(self, tmp_path, monkeypatch, listed, asks,
+                                                         honoured):
+        """OpenCode asking the recorder is the answer; the plugin failing with
+        the recorder never asked means another registry refused it."""
+        class Server:
+            def __init__(self, _binary, env, _cwd, _diag, _label):
+                self.url = env["npm_config_registry"]
+
+            def __enter__(self):
+                if asks:
+                    with pytest.raises(urllib.error.HTTPError):
+                        urllib.request.urlopen(self.url + "opencode-multi-llm", timeout=5)
+                return self
+
+            def __exit__(self, *_exc):
+                return None
+
+        monkeypatch.setattr(probe, "PrivateServer", Server)
+        monkeypatch.setattr(probe, "_loaded_plugins", lambda _server: (
+            {"target": probe.DISCOVERY_SPEC, "status": "failed"},) if listed else ())
+        found = probe.discover_registry_settings(str(tmp_path / "opencode"), tmp_path / "d",
+                                                 candidates=("npm_config_registry",), budget_s=0.5,
+                                                 inherited={"PATH": os.environ["PATH"]})
+        assert [(f["setting"], f["honoured"]) for f in found] == [("npm_config_registry", honoured)]
+        config = json.loads((tmp_path / "d" / "npm_config_registry" / "config" / "opencode" /
+                             "opencode.json").read_text())
+        assert config["plugins"] == [probe.DISCOVERY_SPEC]
 
 
 # --------------------------------------------------------------------------- #
@@ -817,7 +1065,9 @@ class TestTheScenarioArmsTheRealStub:
                 {"role": "tool", "tool_call_id": call["id"], "content": result}]})
             assert "returned" in second["choices"][0]["message"]["content"]
             title = _chat(stub.base_url, {"model": "m", "messages": [
-                {"role": "user", "content": "Generate a short title (four words or less)"}]})
+                {"role": "system", "content": "You name conversations so the user can find them "
+                                              "later in a list of past sessions."},
+                {"role": "user", "content": "<message>Run the tool.</message>"}]})
             assert title["choices"][0]["message"]["content"] == "Row seven probe"
             entries = stub.entries()
         verdict = probe.assess_call([_tool_event(result, call_id="call_row7_test")], entries,

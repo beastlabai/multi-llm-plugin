@@ -152,7 +152,7 @@ class TestFinalMessage:
     def test_opencode_takes_the_text_parts_after_the_last_tool_use(self):
         stream = _opencode_stream([
             ("text", {"type": "text", "text": "narration"}),
-            ("tool_use", {"type": "tool", "tool": "bash",
+            ("tool_use", {"type": "tool", "tool": "shell",
                           "state": {"status": "completed", "input": {"command": "ls"},
                                     "output": "x"}}),
             ("text", {"type": "text", "text": "final report"}),
@@ -194,22 +194,22 @@ class TestToolCalls:
     def test_opencode_tool_use_parts_name_the_tool_and_mode(self):
         outcome = {"ok": True, "user_next_step": _step("/multi-llm ")}
         stream = _opencode_stream([
-            ("tool_use", {"type": "tool", "tool": "multi_llm", "callID": "c1",
+            ("tool_use", {"type": "tool", "tool": "multi_llm", "id": "c1",
                           "state": {"status": "completed",
                                     "input": {"mode": "generate-tasks",
                                               "plan": "plans/next phase.md"},
                                     "output": json.dumps(outcome)}}),
-            ("tool_use", {"type": "tool", "tool": "bash", "callID": "c2",
+            ("tool_use", {"type": "tool", "tool": "shell", "id": "c2",
                           "state": {"status": "completed",
                                     "input": {"command": "uv run -- python /s/multi_llm.py implement x"},
                                     "output": ""}}),
-            ("tool_use", {"type": "tool", "tool": "read", "callID": "c3",
-                          "state": {"status": "completed", "input": {"filePath": "/x"},
+            ("tool_use", {"type": "tool", "tool": "read", "id": "c3",
+                          "state": {"status": "completed", "input": {"path": "/x"},
                                     "output": ""}}),
         ])
         calls = ncc.tool_calls("opencode", stream)
         assert [(c["kind"], c["name"], c["mode"]) for c in calls] == [
-            ("tool", "multi_llm", "generate-tasks"), ("shell", "bash", "implement"),
+            ("tool", "multi_llm", "generate-tasks"), ("shell", "shell", "implement"),
             ("other", "read", None)]
         assert ncc.carries_next_step(calls[0])
         assert not ncc.carries_next_step(calls[2])
@@ -320,7 +320,7 @@ class TestCopyCheck:
 def _call(index: int, kind: str, mode: str | None, carries: bool = False) -> dict:
     output = json.dumps({"ok": True, "user_next_step": _step("/multi-llm ")}) if carries \
         else json.dumps({"ok": True, "state": "running"})
-    return {"index": index, "kind": kind, "name": "multi_llm" if kind == "tool" else "bash",
+    return {"index": index, "kind": kind, "name": "multi_llm" if kind == "tool" else "shell",
             "mode": mode, "arguments": {"mode": mode}, "output": output}
 
 

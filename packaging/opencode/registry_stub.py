@@ -15,7 +15,7 @@ registry URL is then ``http://127.0.0.1:<port>``.
 (``registry_check.py``) before anything is published: the gated candidate
 tarball, served under its own name and version, so that real ``npm view``, real
 ``npm pack <spec>`` and OpenCode's bundled installer (npm's own config loader
-and Arborist, measured on 1.19.4) all resolve the spec through it exactly as
+and Arborist, measured) all resolve the spec through it exactly as
 they would through the registry. A record made against it says
 ``rehearsal: true`` and is never release evidence; ``registry_check.py``
 accepts this URL only as ``--rehearsal-registry``, only on loopback.

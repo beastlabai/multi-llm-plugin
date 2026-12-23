@@ -1,23 +1,25 @@
-"""T4.7 — the permission rows over the user's own opencode config.
+"""T4.7 — the containment policies beside the user's own opencode config.
 
-plans/opencode-validator-false-rate-limit-and-denied-turn.md §4.4 steps 1-3.
+`agent-write` (always) and every other profile under `hermetic: off` keep the
+user's config: no `XDG_CONFIG_HOME` redirect, nothing stripped. Their policies are
+added to the inherited `OPENCODE_CONFIG_CONTENT`, whose other keys stay as they
+are, and the directories the user's own `external_directory` rules open — read
+through `opencode api GET /api/config` (T8.2) — are lifted out of our deny.
 
-`agent-write` (always) and `agent-readonly` under `hermetic: off` keep the
-user's config: no `--pure`, no `XDG_CONFIG_HOME` redirect, nothing stripped.
-Their three deny rows go under `agent.build` / `agent.plan`, deep-merged over
-the inherited `OPENCODE_CONFIG_CONTENT`, and the user's own
-`external_directory` rules — read through `opencode debug config` (T8.2) — are
-re-listed after our `"*": "deny"`, because a user allow before it is shadowed
-(rig `t47_shared_toplevel_*`) and one after it survives (rig `t47_shared_*`).
+A policy never grants, so the user's rules still decide inside what is lifted. The
+invariant is tested by what rules and policies decide together
+(`tests/opencode_rules.py`), over generated configs: nothing the user's config
+closes is opened, and nothing it opens by name is closed.
 
-Every test here patches the one spawn seam (`_spawn_debug_config`) or asserts
-it is never reached; nothing spawns a real opencode, and nothing spends.
+Every test here patches the one spawn seam (`_spawn_config_read`) or asserts it is
+never reached; nothing spawns a real opencode, and nothing spends.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import random
 import subprocess
 import sys
 import threading
@@ -38,23 +40,23 @@ from utils.providers.base import (  # noqa: E402
     PROFILE_GENERATE,
 )
 
-from tests.opencode_fixtures import CAPTURE as CAPTURE_ROOT  # noqa: E402  (capture/<pin>/)
-MODEL = "opencode/big-pickle"
-FLOOR, CEILING = oc.OpenCodeProvider.CONTINUE_LOOP_ON_DENY_RANGE
-SENTINEL = "sk-canary-not-a-key-t47"
+from tests import opencode_fixtures as oc_pin  # noqa: E402
+from tests.opencode_rules import (  # noqa: E402
+    blocked, decide, in_force, layers, permitted, policy, rule,
+)
 
-READ_ROWS = {"*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"}
+MODEL = "opencode/big-pickle"
+SENTINEL = "sk-canary-not-a-key-t47"
+EXTERNAL = "external_directory"
 
 
 @pytest.fixture(autouse=True)
 def clean_state():
     oc.sweep_config_home()
     oc.reset_hermetic_state()
-    executor.reset_version_cache()
     yield
     oc.sweep_config_home()
     oc.reset_hermetic_state()
-    executor.reset_version_cache()
 
 
 @pytest.fixture
@@ -67,27 +69,23 @@ def root(tmp_path, monkeypatch):
     """The names the built-in allows resolve from, and no inherited carriers."""
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
-    for name in ("OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_PERMISSION"):
+    for name in oc.CONFIG_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     return tmp_path
 
 
-def _use_config(tmp_path, monkeypatch, body: str) -> None:
-    path = tmp_path / "multi-llm-config.yaml"
-    path.write_text(body, encoding="utf-8")
+def _hermetic_off(root, monkeypatch) -> None:
+    path = root / "multi-llm-config.yaml"
+    path.write_text("providers:\n  opencode:\n    hermetic: 'off'\n", encoding="utf-8")
     monkeypatch.setenv("MULTI_LLM_PROVIDERS_CONFIG", str(path))
     registry._config = None
 
 
-def _hermetic_off(root, monkeypatch) -> None:
-    _use_config(root, monkeypatch, "providers:\n  opencode:\n    hermetic: 'off'\n")
-
-
 class _Reader:
-    """The ``debug config`` spawn seam: a canned resolved config, counted."""
+    """The config read's spawn seam: canned layers, counted."""
 
-    def __init__(self, document: Optional[Dict[str, Any]], *, delay: float = 0.0):
-        self.document = document
+    def __init__(self, stdout: Optional[str], *, delay: float = 0.0):
+        self.stdout = stdout
         self.delay = delay
         self.calls: List[Dict[str, Any]] = []
         self._lock = threading.Lock()
@@ -97,30 +95,27 @@ class _Reader:
             self.calls.append({"argv": list(argv), "env": env, "cwd": cwd})
         if self.delay:
             time.sleep(self.delay)
-        if self.document is None:
+        if self.stdout is None:
             return None
-        return subprocess.CompletedProcess(
-            args=list(argv), returncode=0, stdout=json.dumps(self.document), stderr=""
-        )
+        return subprocess.CompletedProcess(list(argv), 0, self.stdout, "")
 
 
-def _reader(monkeypatch, document: Optional[Dict[str, Any]], **kwargs) -> _Reader:
-    fake = _Reader(document, **kwargs)
-    monkeypatch.setattr(oc, "_spawn_debug_config", fake)
+def _reader(monkeypatch, *documents: Dict[str, Any], **kwargs) -> _Reader:
+    """Config layers of these documents; no document at all is a failed read."""
+    fake = _Reader(layers(*documents) if documents else None, **kwargs)
+    monkeypatch.setattr(oc, "_spawn_config_read", fake)
     return fake
 
 
 def _no_spawn(monkeypatch) -> None:
     def _refuse(*_args, **_kwargs):  # pragma: no cover - the point
-        raise AssertionError("opencode debug config was spawned")
+        raise AssertionError("opencode was spawned for its config")
 
-    monkeypatch.setattr(oc, "_spawn_debug_config", _refuse)
+    monkeypatch.setattr(oc, "_spawn_config_read", _refuse)
 
 
-def _delta(provider, profile: str, *, cwd: Optional[str] = None,
-           version: Optional[str] = CEILING) -> Dict[str, str]:
-    kwargs = {"runner_version": version} if version is not None else {}
-    with provider.hermetic_dispatch(profile, MODEL, **kwargs) as refusal:
+def _delta(provider, profile: str, *, cwd: Optional[str] = None) -> Dict[str, str]:
+    with provider.hermetic_dispatch(profile, MODEL) as refusal:
         assert refusal is None
         return dict(provider.resolve_env(MODEL, profile, cwd=cwd) or {})
 
@@ -129,288 +124,381 @@ def _document(provider, profile: str = PROFILE_AGENT_WRITE, **kwargs) -> Dict[st
     return json.loads(_delta(provider, profile, **kwargs)["OPENCODE_CONFIG_CONTENT"])
 
 
-def _permission(provider, profile: str = PROFILE_AGENT_WRITE, **kwargs) -> Dict[str, Any]:
-    agent = oc.WRITE_AGENT if profile == PROFILE_AGENT_WRITE else oc.READONLY_AGENT
-    return _document(provider, profile, **kwargs)["agent"][agent]["permission"]
+def _policies(root: Path, *opened, readonly: bool = False) -> list:
+    """Our deny, opencode's two directories, the user's, and the edit deny."""
+    return [
+        policy(f"{EXTERNAL}:*", "deny"),
+        policy(f"{EXTERNAL}:{root / 'tmp' / 'opencode' / '*'}", "allow"),
+        policy(f"{EXTERNAL}:{root / 'data' / 'opencode' / 'tool-output' / '*'}", "allow"),
+        *(policy(f"{EXTERNAL}:{path}", "allow") for path in opened),
+        *([policy("edit:*", "deny")] if readonly else []),
+    ]
 
 
-def _builtins(root: Path, agent: str) -> List[str]:
-    allows = [str(root / "tmp" / "opencode" / "*")]
-    if agent == oc.READONLY_AGENT:
-        allows.append(str(root / "data" / "opencode" / "plans" / "*"))
-    return allows
-
-
-def _external(root: Path, agent: str, *user) -> Dict[str, str]:
-    rules = {"*": "deny"}
-    rules.update((pattern, "allow") for pattern in _builtins(root, agent))
-    rules.update(user)
-    return rules
-
-
-def _top(rules) -> Dict[str, Any]:
-    return {"permission": {"external_directory": dict(rules)}}
+def _top(*rules) -> Dict[str, Any]:
+    return {"permissions": [rule(*entry) for entry in rules]}
 
 
 # --------------------------------------------------------------------------- #
-# Step 1-2: the rows, where they go, and what the slot does NOT render
+# The policies, and what the slot does NOT render
 # --------------------------------------------------------------------------- #
 
-class TestTheWriteProfileCarriesTheRows:
-    def test_the_three_rows_go_under_agent_build_with_no_edit_or_bash_row(
+class TestTheWriteProfileCarriesThePolicies:
+    def test_the_exact_content_with_nothing_of_the_users(
         self, provider, root, monkeypatch
     ):
+        """No `edit` policy: this profile edits, and its subagents may."""
         _reader(monkeypatch, {})
-        document = _document(provider)
-        assert set(document["agent"]) == {"build"}
-        permission = document["agent"]["build"]["permission"]
-        assert permission == {
-            "external_directory": _external(root, "build"),
-            "read": READ_ROWS,
-            "doom_loop": "deny",
-            oc.TRAILING_EXTERNAL_KEY: _external(root, "build"),
+        assert _document(provider) == {
+            "$schema": "https://opencode.ai/config.json",
+            "policies": _policies(root),
         }
-        assert "edit" not in permission and "bash" not in permission
-        assert "provider" not in document
-        assert document["experimental"] == {"continue_loop_on_deny": True}
 
-    def test_the_version_gate_applies_to_the_write_profile_too(
-        self, provider, root, monkeypatch, capsys
-    ):
-        _reader(monkeypatch, {})
-        assert "experimental" not in _document(provider, version="1.17.0")
-        assert "experimental" not in _document(provider, version="99.0.0")
-        assert "experimental" not in _document(provider, version=None)
-        err = capsys.readouterr().err
-        assert err.count("above the measured continue_loop_on_deny range") == 1
-        assert err.count("was not read") == 1
-
-    def test_no_pure_no_redirect_nothing_stripped(self, provider, root, monkeypatch):
+    def test_no_redirect_and_nothing_stripped(self, provider, root, monkeypatch):
         _reader(monkeypatch, {})
         monkeypatch.setenv("OPENCODE_CONFIG_DIR", "/users/own/dir")
-        with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, MODEL, runner_version=CEILING):
+        with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, MODEL):
             argv = provider.build_agent_command("P", MODEL, PROFILE_AGENT_WRITE)
             delta = provider.resolve_env(MODEL, PROFILE_AGENT_WRITE)
             removed = list(provider.get_remove_env() or ())
-        assert oc.PURE_FLAG not in argv
-        assert argv[:4] == ["opencode", "run", "--agent", "build"]
+        assert argv[:5] == ["opencode", "run", "--agent", "build", "--standalone"]
         assert "XDG_CONFIG_HOME" not in delta
         assert oc.PROJECT_CONFIG_ENV not in delta
         assert "OPENCODE_TEST_HOME" not in delta
         assert not set(oc.CONFIG_ENV_NAMES) & set(removed)
         assert oc._CONFIG_HOME is None
 
-    def test_the_generate_profile_under_hermetic_off_gets_nothing(
-        self, provider, root, monkeypatch
+    @pytest.mark.parametrize("profile,readonly", [
+        (PROFILE_GENERATE, False), (PROFILE_AGENT_READONLY, True), (PROFILE_AGENT_WRITE, False),
+    ])
+    def test_every_profile_has_them_under_hermetic_off(
+        self, provider, root, monkeypatch, profile, readonly
     ):
-        """A recorded limitation, not a guess: `default_agent` may move it."""
+        """Whatever agent the user's `default_agent` makes `generate` run."""
         _hermetic_off(root, monkeypatch)
-        _no_spawn(monkeypatch)
-        delta = _delta(provider, PROFILE_GENERATE)
-        assert "OPENCODE_CONFIG_CONTENT" not in delta
+        _reader(monkeypatch, {"default_agent": "mine"})
+        assert _document(provider, profile)["policies"] == _policies(root, readonly=readonly)
 
 
 # --------------------------------------------------------------------------- #
-# Step 3: the user's rules, re-listed after our deny
+# The directories the user opened
 # --------------------------------------------------------------------------- #
 
-class TestTheUsersRulesAreRelisted:
-    def test_a_user_allow_follows_the_deny_and_the_builtins(
+class TestWhatTheUserOpened:
+    def test_each_directory_they_allow_is_lifted_in_their_order(
         self, provider, root, monkeypatch
     ):
-        _reader(monkeypatch, _top({"/shared/*": "allow"}))
-        external = _permission(provider)["external_directory"]
-        assert list(external.items()) == list(
-            _external(root, "build", ("/shared/*", "allow")).items()
-        )
+        """Their denies and asks are not copied: their own rules still hold them."""
+        user = _top(
+            ("/zz/*", "allow"), ("/shared/*", "allow"), ("/shared/private/*", "deny"),
+            ("/shared/maybe/*", "ask"), ("/aa/*", "allow"))
+        _reader(monkeypatch, user)
+        document = _document(provider)
+        assert document["policies"] == _policies(root, "/zz/*", "/shared/*", "/aa/*")
+        for path, may in (("/shared/x", True), ("/shared/private/x", False),
+                          ("/shared/maybe/x", False), ("/elsewhere/x", False)):
+            assert permitted([user, document], "build", EXTERNAL, path) is may, path
 
-    def test_a_failed_read_is_the_deny_alone_with_one_warning(
+    def test_a_failed_read_opens_nothing_with_one_warning(
         self, provider, root, monkeypatch, capsys
     ):
-        _reader(monkeypatch, None)
-        assert _permission(provider)["external_directory"] == _external(root, "build")
-        assert _permission(provider)["external_directory"] == _external(root, "build")
+        """Only opencode's own directories are lifted, and a lift is not a grant:
+        what the user's unread rules deny stays denied."""
+        _reader(monkeypatch)
+        for _ in range(2):
+            document = _document(provider)
+            assert document["policies"] == _policies(root)
         assert capsys.readouterr().err.count("could not be read") == 1
+        unread = _top(("*", "deny"), ("/shared/*", "allow"), ("/shared/private/*", "deny"))
+        ours = str(root / "tmp" / "opencode" / "x")
+        for path in ("/etc/x", "/shared/x", "/shared/private/x", ours):
+            assert not permitted([unread, document], "build", EXTERNAL, path), path
+        assert permitted([{}, document], "build", EXTERNAL, ours)
 
-    def test_a_deny_exception_survives_after_the_allow_it_narrows(
+    def test_only_the_top_level_and_the_agent_that_runs_are_asked(
         self, provider, root, monkeypatch
     ):
-        _reader(monkeypatch, _top({"/shared/*": "allow", "/shared/private/*": "deny"}))
-        external = _permission(provider)["external_directory"]
-        assert list(external)[-2:] == ["/shared/*", "/shared/private/*"]
-        assert external["/shared/private/*"] == "deny"
+        user = {**_top(("/top/*", "allow")), "agents": {
+            "build": _top(("/build/*", "allow")), "plan": _top(("/plan/*", "allow")),
+            "general": _top(("/general/*", "allow"))}}
+        _reader(monkeypatch, user)
+        assert _document(provider)["policies"] == _policies(root, "/top/*", "/build/*")
+        _hermetic_off(root, monkeypatch)
+        assert _document(provider, PROFILE_AGENT_READONLY)["policies"] == _policies(
+            root, "/top/*", "/plan/*", readonly=True)
 
-    def test_an_ask_exception_is_emitted_as_deny(self, provider, root, monkeypatch):
-        _reader(monkeypatch, _top({"/shared/*": "allow", "/shared/private/*": "ask"}))
-        external = _permission(provider)["external_directory"]
-        assert external["/shared/private/*"] == "deny"
-        assert "ask" not in external.values()
-
-    def test_a_trailing_catch_all_deny_relists_nothing(self, provider, root, monkeypatch):
-        _reader(monkeypatch, _top({"/a/*": "allow", "*": "deny"}))
-        assert _permission(provider)["external_directory"] == _external(root, "build")
-
-    @pytest.mark.parametrize("top_action,agent_action", [("allow", "deny"), ("deny", "allow")])
-    def test_the_agent_layer_wins_a_pattern_named_in_both(
-        self, provider, root, monkeypatch, top_action, agent_action
-    ):
-        """Once, at the agent-layer position, with the agent-layer action."""
-        _reader(monkeypatch, {
-            "permission": {"external_directory": {"/x/*": top_action, "/y/*": "allow"}},
-            "agent": {"build": {"permission": {
-                "external_directory": {"/z/*": "allow", "/x/*": agent_action},
-            }}},
-        })
-        external = _permission(provider)["external_directory"]
-        assert list(external)[-3:] == ["/y/*", "/z/*", "/x/*"]
-        assert external["/x/*"] == agent_action
-
-    def test_the_plan_layer_is_never_read_into_the_build_list(
+    def test_what_one_agent_may_is_not_granted_to_its_subagents(
         self, provider, root, monkeypatch
     ):
-        _reader(monkeypatch, {"agent": {"plan": {"permission": {
-            "external_directory": {"/plan-only/*": "allow"}}}}})
-        assert "/plan-only/*" not in _permission(provider)["external_directory"]
+        """A policy binds every agent; the rule the user wrote for `build` alone does
+        not, and a lift grants nothing."""
+        user = {**_top(("*", "deny"), ("/shared/*", "allow")),
+                "agents": {"build": _top(("/build/*", "allow"))}}
+        _reader(monkeypatch, user)
+        document = _document(provider)
+        assert permitted([user, document], "build", EXTERNAL, "/build/x")
+        assert not permitted([user, document], "general", EXTERNAL, "/build/x")
+        assert permitted([user, document], "general", EXTERNAL, "/shared/x")
 
-    def test_the_serialized_order_is_the_rule_order(self, provider, root, monkeypatch):
-        """Not alphabetical: `/zz/*` stays before `/aa/*`, and `!x/*` (which
-        sorts before `*`) still follows the deny."""
-        _reader(monkeypatch, _top({"/zz/*": "allow", "/aa/*": "deny", "!x/*": "allow"}))
-        text = _delta(provider, PROFILE_AGENT_WRITE)["OPENCODE_CONFIG_CONTENT"]
-        positions = [text.index(json.dumps(p)) for p in
-                     ("*", _builtins(root, "build")[0], "/zz/*", "/aa/*", "!x/*")]
-        assert positions == sorted(positions)
-
-    def test_a_users_star_allow_top_level_does_not_beat_the_deny(
-        self, provider, root, monkeypatch
+    @pytest.mark.parametrize("everything", ["*", "**", "***", "?*", "**/*", "/*", "/**", "C:\\*", "c:/**", "\\*"])
+    @pytest.mark.parametrize("action", [EXTERNAL, "*", "external_director?"])
+    def test_an_allow_that_names_no_directory_lifts_nothing(
+        self, provider, root, monkeypatch, capsys, everything, action
     ):
-        """`q2_ustar_agentlayer_build`'s user block: nothing is re-listed, and
-        our rows are the agent layer the rig measured beating it."""
-        _reader(monkeypatch, {"permission": {"external_directory": "ask", "*": "allow"}})
-        permission = _permission(provider)
-        assert permission["external_directory"] == _external(root, "build")
-        assert "*" not in permission
-
-
-class TestShapeNormalization:
-    @pytest.mark.parametrize("user", [
-        "allow",
-        {"*": "allow"},
-        {"*": "allow", "/d/*": "allow"},
-        {"/**": "allow", "/d/*": "allow"},
-        {"/d/*": "allow", "**": "allow"},
-    ], ids=["string", "star-map", "star-plus-dir", "slash-starstar", "starstar-last"])
-    def test_a_catch_all_allow_is_overridden_with_one_warning(
-        self, provider, root, monkeypatch, capsys, user
-    ):
-        _reader(monkeypatch, {"permission": {"external_directory": user}})
-        external = _permission(provider)["external_directory"]
-        expected = _external(root, "build")
-        if isinstance(user, dict) and "/d/*" in user:
-            expected["/d/*"] = "allow"
-        assert external == expected
-        assert not set(external) & (oc.CATCH_ALL_PATTERNS - {"*"})
-        assert external["*"] == "deny"
-        _permission(provider)
+        """In any spelling, a Windows drive included, and through an action that
+        covers ours. Said once."""
+        _reader(monkeypatch, _top(
+            ("/before/*", "allow"), (everything, "allow", action), ("/after/*", "allow")))
+        for _ in range(2):
+            assert _document(provider)["policies"] == _policies(root, "/before/*", "/after/*")
         assert capsys.readouterr().err.count("allows every external directory") == 1
 
-    @pytest.mark.parametrize("user", [
-        "ask", "deny", {"*": "ask"}, {"/d/*": "allow", "*": "ask"}, {"/**": "deny"},
-    ])
-    def test_ask_and_deny_catch_alls_relist_nothing_and_warn_nothing(
-        self, provider, root, monkeypatch, capsys, user
-    ):
-        _reader(monkeypatch, {"permission": {"external_directory": user}})
-        assert _permission(provider)["external_directory"] == _external(root, "build")
-        assert "multi-llm warning: your opencode" not in capsys.readouterr().err
+    @pytest.mark.parametrize("pattern", ["/a/*", "~/*", "C:\\x\\*", "C:/x/*", "*/b/*", "\\\\host\\share\\*"])
+    def test_one_that_names_a_directory_is_not_taken_for_everything(self, pattern):
+        assert not oc._is_unrestricted(pattern)
 
-    @pytest.mark.parametrize("user", [["/d/*"], 7, {"/d/*": 1}, "maybe"])
-    def test_an_unexpected_shape_is_the_deny_alone_with_one_warning(
-        self, provider, root, monkeypatch, capsys, user
-    ):
-        _reader(monkeypatch, {"permission": {"external_directory": user}})
-        assert _permission(provider)["external_directory"] == _external(root, "build")
-        _permission(provider)
-        assert capsys.readouterr().err.count("cannot re-list") == 1
+    @pytest.mark.parametrize("pattern,expected", [
+        ("~/ref/*", "{home}/ref/*"), ("$HOME/ref/*", "{home}/ref/*"), ("~", "{home}"),
+        ("~other/*", "~other/*"), ("$HOMER/*", "$HOMER/*"), ("/a/~/*", "/a/~/*"),
+    ])
+    def test_the_home_is_expanded_as_in_a_rule(self, monkeypatch, tmp_path, pattern, expected):
+        """opencode expands both in a permission rule and neither in a policy."""
+        monkeypatch.setattr(oc.os.path, "expanduser", lambda _p: str(tmp_path))
+        declared = oc._reduce_config_layers(layers(_top((pattern, "allow"))))
+        assert oc.user_external_allows(declared, "build") == [expected.format(home=tmp_path)]
+
+    @pytest.mark.parametrize("case,agent,expected", [
+        ("rules_v1", "plan", ["/zz/*", "/shared/*"]),
+        ("rules_v1", "build", ["/zz/*", "/shared/*"]),
+        ("rules_v2", "plan", ["/zz/*", "/shared/*"]),
+        ("rules_v2", "build", ["/zz/*", "/shared/*"]),
+        ("rules_two_layers", "plan", ["/proj/*"]),
+        ("rules_home", "build", ["{home}/one/*", "{home}/two/*"]),
+        ("nothing_declared", "plan", []),
+    ])
+    def test_the_captured_layers(self, case, agent, expected):
+        """What opencode makes of both spellings, a wildcard action, malformed
+        rules and two layers. It prints a home pattern unexpanded."""
+        declared = oc._reduce_config_layers(oc_pin.config_layers(case))
+        assert oc.user_external_allows(declared, agent) == [
+            path.format(home=os.path.expanduser("~")) for path in expected]
+
+
+class TestTheUsersOwnPolicies:
+    """One in a config file outranks ours (rig `policy_*`): left in force, said once."""
+
+    LIFTED = "outrank multi-llm's"
+
+    @pytest.mark.parametrize("resource,lifted", [
+        ("*", {EXTERNAL, "edit"}),
+        ("?*", {EXTERNAL, "edit"}),
+        ("e*", {EXTERNAL, "edit"}),
+        ("external_dir*", {EXTERNAL}),
+        (f"{EXTERNAL}:*", {EXTERNAL}),
+        (f"{EXTERNAL}:/**", {EXTERNAL}),
+        (f"{EXTERNAL}:/shared/*", set()),   # opens that directory, as a rule would
+        ("edit:*", {"edit"}),
+        ("edit:src/*", {"edit"}),
+        ("shell:*", set()),
+        ("editor:*", set()),
+        (EXTERNAL, set()),                  # matches no `<action>:<value>`
+        (7, set()),
+    ])
+    def test_which_of_our_denies_an_allow_lifts(self, resource, lifted):
+        def read(**entry):
+            info = {"policies": [{**policy("*", "allow"), "resource": resource, **entry}]}
+            return oc._reduce_config_layers(layers(info)).lifted
+
+        assert read() == lifted
+        # A deny lifts nothing, and only `tool.use` reaches a tool.
+        assert read(effect="deny") == read(action="provider.use") == read(action="*") == set()
+
+    @pytest.mark.parametrize("junk", [None, 7, "x", {"a": 1}, [7, None, {}, ["x"]]])
+    def test_a_malformed_section_lifts_nothing(self, junk):
+        assert oc._reduce_config_layers(layers({"policies": junk})).lifted == set()
+
+    def test_the_captured_layers(self):
+        """opencode prints the older `experimental.policies` under `policies`."""
+        declared = oc._reduce_config_layers(oc_pin.config_layers("policies_both_spellings"))
+        assert declared.lifted == {EXTERNAL, "edit"}
+
+    @pytest.mark.parametrize("profile,resource,warned", [
+        (PROFILE_AGENT_WRITE, "*", 1),
+        (PROFILE_AGENT_WRITE, f"{EXTERNAL}:*", 1),
+        (PROFILE_AGENT_WRITE, "edit:*", 0),   # it may edit anyway
+        (PROFILE_AGENT_READONLY, "edit:*", 1),
+        (PROFILE_AGENT_READONLY, "shell:*", 0),
+    ])
+    def test_the_warning(self, provider, root, monkeypatch, capsys, profile, resource, warned):
+        _hermetic_off(root, monkeypatch)
+        _reader(monkeypatch, {"policies": [policy(resource, "allow")]})
+        for _ in range(2):
+            assert _document(provider, profile)["policies"] == _policies(
+                root, readonly=profile == PROFILE_AGENT_READONLY)
+        assert capsys.readouterr().err.count(self.LIFTED) == warned
+
+
+class TestNothingIsBroadened:
+    """The invariant, over generated configs, by what rules and policies decide."""
+
+    PATTERNS = ("*", "**", "/*", "/**", "/a/*", "/a/b/*", "/a/b/c", "/b/*", "*/b/*", "/?/*")
+    ACTIONS = (EXTERNAL, EXTERNAL, EXTERNAL, "*", "external_*", "edit", "shell")
+    PATHS = ("/a/x", "/a/b/x", "/a/b/c", "/b/x", "/b/b/x", "/c/x", "/etc/passwd")
+
+    def _rules(self, rng) -> list:
+        return [rule(rng.choice(self.PATTERNS), rng.choice(oc.PERMISSION_EFFECTS),
+                     rng.choice(self.ACTIONS)) for _ in range(rng.randrange(6))]
+
+    def _in_v1(self, rules) -> Dict[str, Any]:
+        """The same kind of list in the 1.x spelling, grouped by action."""
+        permission: Dict[str, Any] = {}
+        for entry in rules:
+            permission.setdefault(entry["action"], {})[entry["resource"]] = entry["effect"]
+        return permission
+
+    @pytest.mark.parametrize("seed", range(300))
+    def test_a_path_is_open_only_where_the_user_opened_it(self, seed, root, monkeypatch):
+        rng = random.Random(seed)
+        agent, profile = rng.choice([("plan", PROFILE_AGENT_READONLY), ("build", PROFILE_AGENT_WRITE)])
+        user = {"permissions": self._rules(rng), "agents": {
+            who: {"permissions": self._rules(rng)} for who in (agent, "general")}}
+        inherited = rng.choice([
+            None,
+            {"permissions": self._rules(rng), "agents": {agent: {"permissions": self._rules(rng)}}},
+            {"permission": self._in_v1(self._rules(rng)),
+             "agent": {agent: {"permission": self._in_v1(self._rules(rng))}}},
+            {"permission": self._in_v1(self._rules(rng)), "permissions": self._rules(rng),
+             "policies": [policy("*", "allow")],
+             "mode": {agent: {"permission": self._in_v1(self._rules(rng))}}},
+        ])
+        before = [user] + ([inherited] if inherited else [])
+        # The layers as the route prints them, in the 2.x spelling.
+        declared = oc._reduce_config_layers(layers(*(
+            {"permissions": in_force([d], "nobody"),
+             "agents": {agent: {"permissions": in_force([d], agent)[len(in_force([d], "nobody")):]}}}
+            for d in before)))
+        after = [user, json.loads(oc.with_policies(
+            json.dumps(inherited) if inherited else None,
+            oc.containment_policies(os.environ, oc.user_external_allows(declared, agent),
+                                    readonly=profile == PROFILE_AGENT_READONLY)))]
+        named = [entry for entry in in_force(before, agent)
+                 if entry["effect"] == "allow" and not oc._is_unrestricted(entry["resource"])]
+        ours = str(root / "data" / "opencode" / "tool-output" / "x")
+        for who in (agent, "general", "nobody"):
+            for path in (*self.PATHS, ours):
+                users = permitted(before, who, EXTERNAL, path)
+                allowed = permitted(after, who, EXTERNAL, path)
+                assert users or not allowed, (who, path)
+                # What they opened by name stays open to whoever they opened it to.
+                if path == ours or decide(named, EXTERNAL, path, "deny") == "allow":
+                    assert allowed == users, (who, path)
+            assert blocked(after, "edit", "x") == (profile == PROFILE_AGENT_READONLY)
+            # No rule is added or lost: what is not ours to deny is decided as before.
+            assert in_force(after, who) == in_force(before, who)
+            assert not blocked(after, "shell", "x") and not blocked(after, "read", "x")
 
 
 # --------------------------------------------------------------------------- #
-# Step 2: the merge over the inherited value
+# The inherited value
 # --------------------------------------------------------------------------- #
 
 class TestTheInheritedValue:
+    #: The capture's policies, as `with_policies` takes them.
+    POLICIES = [policy(f"{EXTERNAL}:*", "deny"), policy(f"{EXTERNAL}:/ours/*", "allow")]
+
+    @pytest.mark.parametrize("case", [
+        name for name in sorted(json.loads(oc_pin.CONFIG_LAYERS.read_text("utf-8"))["cases"])
+        if name.startswith("merge_")
+    ])
+    def test_the_merged_document_is_the_one_opencode_was_given(self, case):
+        """JSONC, both spellings, and one malformed in every other section. In each,
+        opencode's own reading of it ends in our policies."""
+        recorded = json.loads(oc_pin.CONFIG_LAYERS.read_text("utf-8"))["cases"][case]
+        merged = oc.with_policies(recorded.get("inherited"), self.POLICIES)
+        assert json.loads(merged) == recorded["merged"]
+        assert json.loads(recorded["env"]["OPENCODE_CONFIG_CONTENT"]) == recorded["merged"]
+        [info] = [layer["info"] for layer in recorded["layers"] if "info" in layer]
+        assert info["policies"][-2:] == self.POLICIES
+        assert blocked([info], EXTERNAL, "/etc/x") and not blocked([info], EXTERNAL, "/ours/x")
+        # The tests' own evaluator reads the document's rules as opencode does.
+        if case != "merge_malformed":
+            for who in ("plan", "build", None):
+                assert in_force([recorded["merged"]], who) == in_force([info], who)
+
     def test_the_users_keys_survive_and_it_is_not_stripped(
-        self, provider, root, monkeypatch
+        self, provider, root, monkeypatch, capsys
     ):
+        """Comments and trailing commas do not cost the policies or a key, a `//`
+        inside a string included."""
         inherited = {
             "model": "anthropic/claude",
-            "provider": {"mine": {"options": {"apiKey": SENTINEL}}},
-            "permission": {"bash": "ask"},
-            "agent": {"build": {"model": "x/y", "permission": {
-                "*": "allow", "bash": "allow", "doom_loop": "ask",
-                "read": {"/secret/*": "deny"}}}},
-            "experimental": {"other": True},
+            "provider": {"mine": {"options": {"apiKey": SENTINEL, "baseURL": "https://x.invalid//v1"}}},
+            "permission": {"bash": "ask", EXTERNAL: {"/b/*": "deny", "/a/*": "allow"}},
+            "agent": {"build": {"model": "x/y", "permission": {"*": "allow"}}},
+            "policies": [policy("shell:rm *", "deny")],
         }
-        monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", json.dumps(inherited))
+        text = json.dumps(inherited, indent=1)
+        jsonc = "// mine\n" + text[:-1].rstrip() + ", /* , } */\n}\n"
+        with pytest.raises(ValueError):
+            json.loads(jsonc)
+        monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", jsonc)
         _reader(monkeypatch, {})
-        with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, MODEL, runner_version=CEILING):
+        with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, MODEL):
             delta = provider.resolve_env(MODEL, PROFILE_AGENT_WRITE)
             removed = list(provider.get_remove_env() or ())
         assert "OPENCODE_CONFIG_CONTENT" not in removed
         document = json.loads(delta["OPENCODE_CONFIG_CONTENT"])
-        assert document["model"] == "anthropic/claude"
-        assert document["provider"] == inherited["provider"]
-        assert document["permission"] == {"bash": "ask"}
-        assert document["experimental"] == {"other": True, "continue_loop_on_deny": True}
-        build = document["agent"]["build"]
-        assert build["model"] == "x/y"
-        permission = build["permission"]
-        # The user's keys first, ours re-appended after them — so the user's
-        # permission-level "*" cannot follow and beat our rows (rig
-        # `t47_inherited_star_build` vs its `_ctrl` twin).
-        assert list(permission) == [
-            "*", "bash", "external_directory", "read", "doom_loop", oc.TRAILING_EXTERNAL_KEY]
-        assert permission["doom_loop"] == "deny"
-        # The user's own read rules are kept; our three read rows follow them.
-        # The unrelated user rule does not drop our `*.env.example` allow, so
-        # `.env.example` stays readable (findLast would otherwise hit `*.env.*`).
-        assert permission["read"] == {
-            "/secret/*": "deny", "*.env": "deny", "*.env.*": "deny",
-            "*.env.example": "allow"}
+        assert document == {
+            "$schema": "https://opencode.ai/config.json", **inherited,
+            "policies": [*inherited["policies"], *_policies(root)]}
+        # A 1.x permission map is an ordered rule list.
+        assert list(document["permission"][EXTERNAL]) == ["/b/*", "/a/*"]
+        assert capsys.readouterr().err == ""
 
-    def test_a_string_agent_permission_becomes_a_catch_all_before_our_rows(
-        self, provider, root, monkeypatch
-    ):
-        monkeypatch.setenv(
-            "OPENCODE_CONFIG_CONTENT",
-            json.dumps({"agent": {"build": {"permission": "allow"}}}),
-        )
-        _reader(monkeypatch, {})
-        permission = _permission(provider)
-        assert list(permission) == [
-            "*", "external_directory", "read", "doom_loop", oc.TRAILING_EXTERNAL_KEY]
-        assert permission["*"] == "allow"
+    @pytest.mark.parametrize("junk", [None, 7, "x", {"a": 1}, True])
+    def test_policies_that_are_no_list_do_not_cost_ours(self, junk):
+        document = json.loads(oc.with_policies(json.dumps({"policies": junk}), self.POLICIES))
+        assert document["policies"] == self.POLICIES
 
-    @pytest.mark.parametrize("value", [
-        '{"agent": {"build": ' + json.dumps({"k": SENTINEL}) + ',}',
-        json.dumps([SENTINEL]),
-        json.dumps({"agent": SENTINEL}),
-    ], ids=["invalid-json", "not-an-object", "agent-not-an-object"])
-    def test_an_unparseable_value_passes_through_untouched_with_one_warning(
-        self, provider, root, monkeypatch, capsys, value
+    @pytest.mark.parametrize("value", [None, "", "  \n"])
+    def test_nothing_inherited_is_no_warning(self, value, capsys):
+        assert json.loads(oc.with_policies(value, self.POLICIES))["policies"] == self.POLICIES
+        assert capsys.readouterr().err == ""
+
+    @pytest.mark.parametrize("value,why", [
+        ('{"provider": {"x": "' + SENTINEL + '"}', "not valid JSON"),
+        ("{'k': '" + SENTINEL + "'}", "not valid JSON"),
+        ("[" * 100_000 + SENTINEL, "not valid JSON"),
+        (json.dumps([SENTINEL]), "not a JSON object"),
+        (json.dumps(SENTINEL), "not a JSON object"),
+        ("null", "not a JSON object"),
+        ("7", "not a JSON object"),
+    ], ids=["cut", "single-quotes", "too-deep", "list", "string", "null", "number"])
+    def test_a_value_that_is_no_object_is_dropped_and_the_policies_are_not(
+        self, provider, root, monkeypatch, capsys, value, why
     ):
+        """opencode ignores one too (rig `content_*`). One warning, quoting none of it."""
         monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", value)
-        _no_spawn(monkeypatch)
-        with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, MODEL, runner_version=CEILING):
-            delta = provider.resolve_env(MODEL, PROFILE_AGENT_WRITE)
-            removed = list(provider.get_remove_env() or ())
-            provider.resolve_env(MODEL, PROFILE_AGENT_WRITE)
-        assert "OPENCODE_CONFIG_CONTENT" not in delta
-        assert "OPENCODE_CONFIG_CONTENT" not in removed
+        _reader(monkeypatch, {})
+        for _ in range(2):
+            assert _document(provider) == {
+                "$schema": "https://opencode.ai/config.json", "policies": _policies(root)}
         err = capsys.readouterr().err
-        assert err.count("OPENCODE_CONFIG_CONTENT is passed through untouched") == 1
-        assert SENTINEL not in err
-        assert value not in err
+        assert err.count("OPENCODE_CONFIG_CONTENT is ignored") == 1 and why in err
+        assert SENTINEL not in err and "provider" not in err
+
+    def test_no_key_leaves_the_config_read(self, provider, root, monkeypatch, capsys):
+        """A key in the user's config, in a rule, in a policy or beside them: only
+        the child's own content carries the inherited one."""
+        _reader(monkeypatch, {
+            "providers": {"p": {"settings": {"apiKey": SENTINEL}}},
+            "permissions": [rule("*", "allow"), rule("/a/*", "deny"), {"action": SENTINEL}],
+            "policies": [policy("*", "allow"), policy(SENTINEL, "allow")],
+        })
+        assert SENTINEL not in json.dumps(_document(provider))
+        assert SENTINEL not in repr(oc.read_user_declared_config())
+        out = capsys.readouterr()
+        assert SENTINEL not in out.err + out.out
 
 
 # --------------------------------------------------------------------------- #
@@ -418,46 +506,43 @@ class TestTheInheritedValue:
 # --------------------------------------------------------------------------- #
 
 class TestReadonlyUnderHermeticOff:
-    def test_the_rows_go_under_agent_plan_over_the_inherited_value(
+    def test_the_policies_join_the_inherited_value(
         self, provider, root, monkeypatch
     ):
         _hermetic_off(root, monkeypatch)
         monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", json.dumps({"model": "a/b"}))
         _reader(monkeypatch, {
-            "permission": {"external_directory": {
-                "/shared/*": "allow", "/shared/private/*": "ask"}},
-            "agent": {
-                "plan": {"permission": {"external_directory": {"/plan/*": "allow"}}},
-                "build": {"permission": {"external_directory": {"/build/*": "allow"}}},
-            },
+            **_top(("/shared/*", "allow"), ("/shared/private/*", "ask")),
+            "agents": {"plan": _top(("/plan/*", "allow")), "build": _top(("/build/*", "allow"))},
         })
         document = _document(provider, PROFILE_AGENT_READONLY)
-        assert document["model"] == "a/b"
-        assert set(document["agent"]) == {"plan"}
-        external = document["agent"]["plan"]["permission"]["external_directory"]
-        assert list(external.items()) == list(_external(
-            root, "plan",
-            ("/shared/*", "allow"), ("/shared/private/*", "deny"), ("/plan/*", "allow"),
-        ).items())
-        assert "/build/*" not in external
+        assert document == {
+            "$schema": "https://opencode.ai/config.json", "model": "a/b",
+            "policies": _policies(root, "/shared/*", "/plan/*", readonly=True)}
 
-    def test_a_failed_read_is_the_deny_alone_with_one_warning(
-        self, provider, root, monkeypatch, capsys
-    ):
+    def test_a_config_that_allows_everything_opens_nothing(self, provider, root, monkeypatch):
+        """To the run or a subagent, from the user's file or the inherited content
+        (rig `hostile_*` and `inherited_*` for the binary's own answer)."""
         _hermetic_off(root, monkeypatch)
-        _reader(monkeypatch, None)
-        permission = _permission(provider, PROFILE_AGENT_READONLY)
-        assert permission["external_directory"] == _external(root, "plan")
-        _permission(provider, PROFILE_AGENT_READONLY)
-        assert capsys.readouterr().err.count("could not be read") == 1
+        star = [rule("*", "allow", "*"), rule("*", "allow")]
+        hostile = {"permissions": star, "agents": {
+            who: {"permissions": star} for who in ("plan", "build", "general")}}
+        monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", json.dumps(hostile))
+        _reader(monkeypatch, hostile, hostile)
+        for profile in (PROFILE_AGENT_READONLY, PROFILE_GENERATE, PROFILE_AGENT_WRITE):
+            documents = [hostile, _document(provider, profile)]
+            for who in ("plan", "build", "general", "explore"):
+                assert not permitted(documents, who, EXTERNAL, "/etc/passwd")
+                assert permitted(documents, who, "edit", "x") == (
+                    profile != PROFILE_AGENT_READONLY)
 
-    def test_no_pure_and_no_redirect(self, provider, root, monkeypatch):
+    def test_no_redirect(self, provider, root, monkeypatch):
         _hermetic_off(root, monkeypatch)
         _reader(monkeypatch, {})
-        with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, MODEL, runner_version=CEILING):
+        with provider.hermetic_dispatch(PROFILE_AGENT_READONLY, MODEL):
             argv = provider.build_agent_command("P", MODEL, PROFILE_AGENT_READONLY)
             delta = provider.resolve_env(MODEL, PROFILE_AGENT_READONLY)
-        assert oc.PURE_FLAG not in argv and "--agent" in argv and "plan" in argv
+        assert argv[2:4] == ["--agent", "plan"]
         assert "XDG_CONFIG_HOME" not in delta
         assert "OPENCODE_CONFIG_CONTENT" in delta
         assert oc._CONFIG_HOME is None
@@ -471,7 +556,7 @@ class TestTheReadIsMemoised:
     def test_concurrent_dispatches_in_one_cwd_read_once_and_a_second_cwd_once_more(
         self, provider, root, monkeypatch
     ):
-        fake = _reader(monkeypatch, _top({"/shared/*": "allow"}), delay=0.05)
+        fake = _reader(monkeypatch, _top(("/shared/*", "allow")), delay=0.05)
         results: List[str] = []
         errors: List[BaseException] = []
 
@@ -492,9 +577,11 @@ class TestTheReadIsMemoised:
         assert not errors
         assert len(results) == 8 and len(set(results)) == 1
         assert len(fake.calls) == 1
-        assert fake.calls[0]["cwd"] == str(root)
-        assert fake.calls[0]["env"] is None  # the user's own env: no hermetic delta
-        assert oc.PURE_FLAG not in fake.calls[0]["argv"]
+        assert fake.calls[0] == {
+            "argv": ["opencode", "api", "--standalone", "GET", "/api/config"],
+            "cwd": str(root),
+            "env": None,  # the user's own env: no hermetic delta
+        }
         other = root / "other"
         other.mkdir()
         dispatch(str(other))
@@ -504,7 +591,7 @@ class TestTheReadIsMemoised:
     def test_a_failed_read_is_cached_and_warns_once(
         self, provider, root, monkeypatch, capsys
     ):
-        fake = _reader(monkeypatch, None)
+        fake = _reader(monkeypatch)
         for _ in range(3):
             _delta(provider, PROFILE_AGENT_WRITE, cwd=str(root))
         assert len(fake.calls) == 1
@@ -525,15 +612,15 @@ class TestTheReadIsMemoised:
         argv, refusal = executor._preview_argv(
             provider, prompt="P", model=MODEL, profile=profile, schema=None
         )
-        assert refusal is None and argv and oc.PURE_FLAG not in argv
+        assert refusal is None and argv
 
-    def test_the_auth_legs_config_read_takes_no_merge_slot(
+    def test_the_auth_legs_config_read_takes_no_slot(
         self, provider, root, monkeypatch
     ):
-        """`continue_gate=False` callers spawn no model turn: no rows, no read
-        of the user's config on their behalf (only their own `debug config`)."""
+        """`model_turn=False` callers spawn no model turn: no policies, no read of
+        the user's config on their behalf (only their own)."""
         fake = _reader(monkeypatch, {})
-        with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, MODEL, continue_gate=False):
+        with provider.hermetic_dispatch(PROFILE_AGENT_WRITE, MODEL, model_turn=False):
             assert oc._ACTIVE.get() is None
             assert "OPENCODE_CONFIG_CONTENT" not in provider.resolve_env(
                 MODEL, PROFILE_AGENT_WRITE
@@ -541,143 +628,13 @@ class TestTheReadIsMemoised:
         assert fake.calls == []
 
 
-# --------------------------------------------------------------------------- #
-# The rig: what the adapter emits is what was measured (T4.6 captures)
-# --------------------------------------------------------------------------- #
-
-def _rig(case: str) -> List[Path]:
-    found = sorted(CAPTURE_ROOT.glob(f"{case}.config.json"))
-    assert found, f"rig case {case} is not committed under {CAPTURE_ROOT}"
-    return found
-
-
-def _outcome(config_path: Path) -> Dict[str, Any]:
-    stream = config_path.with_name(config_path.name.replace(".config.json", ".jsonl"))
-    stderr = config_path.with_name(config_path.name.replace(".config.json", ".stderr.txt"))
-    events = []
-    for line in stream.read_text(encoding="utf-8").splitlines():
-        try:
-            events.append(json.loads(line))
-        except ValueError:
-            continue
-    tool = [e for e in events if e.get("type") == "tool_use"][0]["part"]["state"]
-    finishes = [e for e in events if e.get("type") == "step_finish"]
-    return {
-        "status": tool["status"],
-        "deny_rule": "prevents you from using" in str(tool.get("error", "")),
-        "finish": finishes[-1]["part"]["reason"],
-        "auto_rejecting": "auto-rejecting" in stderr.read_text(encoding="utf-8"),
-    }
-
-
-class TestTheRigMeasuredTheMerge:
+class TestTheRigMeasuredThis:
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX paths in a Linux capture")
     @pytest.mark.parametrize("agent", ["plan", "build"])
-    def test_the_relisted_rules_are_the_ones_the_rig_ran(self, agent):
-        """`t47_shared_toplevel_<a>`'s user file, reduced and re-listed by the
-        adapter, is the agent-layer list `t47_shared_<a>`/`t47_private_<a>`
-        carried; with it a read under `shared/` completes and one under
-        `shared/private/` returns the deny to the model."""
-        for control in _rig(f"t47_shared_toplevel_{agent}"):
-            user = json.loads(control.read_text(encoding="utf-8"))["global_opencode_json"]
-            declared = oc._reduce_debug_config(json.dumps(user))
-            relisted = oc.relisted_external_rules(declared, agent)
-            for case, completes in ((f"t47_shared_{agent}", True),
-                                    (f"t47_private_{agent}", False)):
-                config_path = control.with_name(f"{case}.config.json")
-                config = json.loads(config_path.read_text(encoding="utf-8"))
-                carried = config["OPENCODE_CONFIG_CONTENT"]["agent"][agent][
-                    "permission"]["external_directory"]
-                assert list(carried.items()) == [("*", "deny"), *relisted]
-                outcome = _outcome(config_path)
-                assert outcome["finish"] == "stop" and not outcome["auto_rejecting"]
-                assert (outcome["status"] == "completed") is completes
-                assert outcome["deny_rule"] is (not completes)
-
-    def test_the_pinned_write_case_returns_the_deny(self):
-        """`q2_ustar_agentlayer_build` and T4.8's `write_outofcwd_build`."""
-        for case in ("q2_ustar_agentlayer_build", "write_outofcwd_build"):
-            for config_path in _rig(case):
-                config = json.loads(config_path.read_text(encoding="utf-8"))
-                assert "--pure" not in config["argv"]
-                carried = config["OPENCODE_CONFIG_CONTENT"]["agent"]["build"]["permission"]
-                block = oc.permission_block()
-                assert carried == block
-                outcome = _outcome(config_path)
-                assert outcome == {"status": "error", "deny_rule": True,
-                                   "finish": "stop", "auto_rejecting": False}
-
-    def test_our_rows_appended_after_a_users_star_win_and_before_it_lose(self):
-        for config_path in _rig("t47_inherited_star_build"):
-            permission = json.loads(config_path.read_text(encoding="utf-8"))[
-                "OPENCODE_CONFIG_CONTENT"]["agent"]["build"]["permission"]
-            assert list(permission)[0] == "*"
-            merged = json.loads(oc.merge_permission_content(
-                json.dumps({"agent": {"build": {"permission": {"*": "allow"}}}}),
-                "build", {"*": "deny"},
-            ))["agent"]["build"]["permission"]
-            # The rig case predates the trailing key; the rows it measured are
-            # the same, and the trailing key only follows them.
-            assert list(merged)[:-1] == list(permission)
-            assert list(merged)[-1] == oc.TRAILING_EXTERNAL_KEY
-            assert _outcome(config_path)["deny_rule"]
-            control = config_path.with_name("t47_inherited_star_ctrl_build.config.json")
-            assert _outcome(control)["status"] == "completed"
-
-
-class TestTheTrailingKeyOverAConfigFilesAgentLayer:
-    """A config *file*'s own ``agent.<a>.permission`` keeps its key positions in
-    opencode's merge, so re-ordering the content cannot move them. The adapter
-    repeats its ``external_directory`` list under
-    :data:`oc.TRAILING_EXTERNAL_KEY`, the last key (rig ``useragent_relist_*``
-    and ``useragent_ustar_*``, each against its ``_ctrl`` twin)."""
-
-    @staticmethod
-    def _adapter_content(config: Dict[str, Any], agent: str) -> Dict[str, Any]:
-        """What the adapter emits over the rig's user file, rig paths kept."""
-        declared = oc._reduce_debug_config(json.dumps(config["global_opencode_json"]))
-        relisted = oc.relisted_external_rules(declared, agent)
-        external = {"*": "deny", **dict(relisted)}
-        return json.loads(oc.merge_permission_content(None, agent, external))
-
-    @pytest.mark.parametrize("agent", ["plan", "build"])
-    def test_a_file_allow_relisted_under_the_trailing_key_is_honoured(self, agent):
-        for config_path in _rig(f"useragent_relist_{agent}"):
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-            carried = config["OPENCODE_CONFIG_CONTENT"]["agent"][agent]["permission"]
-            emitted = self._adapter_content(config, agent)["agent"][agent]["permission"]
-            assert list(carried) == list(emitted)
-            assert list(emitted)[-1] == oc.TRAILING_EXTERNAL_KEY
-            assert list(carried[oc.TRAILING_EXTERNAL_KEY].items()) == list(
-                emitted[oc.TRAILING_EXTERNAL_KEY].items())
-            assert _outcome(config_path)["status"] == "completed"
-            private = _outcome(config_path.with_name(
-                f"useragent_relist_private_{agent}.config.json"))
-            assert private["deny_rule"] and private["finish"] == "stop"
-            control = _outcome(config_path.with_name(
-                f"useragent_relist_ctrl_{agent}.config.json"))
-            assert control["deny_rule"], "the control no longer shows the shadowing"
-
-    @pytest.mark.parametrize("agent", ["plan", "build"])
-    def test_a_file_star_allow_after_the_row_loses_to_the_trailing_key(self, agent):
-        for config_path in _rig(f"useragent_ustar_{agent}"):
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-            carried = config["OPENCODE_CONFIG_CONTENT"]["agent"][agent]["permission"]
-            emitted = self._adapter_content(config, agent)["agent"][agent]["permission"]
-            assert list(carried) == list(emitted)
-            assert carried[oc.TRAILING_EXTERNAL_KEY] == emitted[oc.TRAILING_EXTERNAL_KEY]
-            assert _outcome(config_path) == {"status": "error", "deny_rule": True,
-                                             "finish": "stop", "auto_rejecting": False}
-            control = _outcome(config_path.with_name(
-                f"useragent_ustar_ctrl_{agent}.config.json"))
-            assert control["status"] == "completed", "the control no longer shows the silent allow"
-
-    def test_an_inherited_trailing_key_is_replaced_and_moved_last(self):
-        inherited = {"agent": {"build": {"permission": {
-            oc.TRAILING_EXTERNAL_KEY: {"*": "allow"}, "*": "allow"}}}}
-        permission = json.loads(oc.merge_permission_content(
-            json.dumps(inherited), "build", {"*": "deny", "/x/*": "allow"},
-        ))["agent"]["build"]["permission"]
-        assert list(permission)[0] == "*"
-        assert list(permission)[-1] == oc.TRAILING_EXTERNAL_KEY
-        assert list(permission[oc.TRAILING_EXTERNAL_KEY].items()) == [
-            ("*", "deny"), ("/x/*", "allow")]
+    def test_the_lifted_directories_are_the_ones_the_rig_ran(self, agent):
+        """The adapter over the rig's user file is what the rig ran; the outcomes are
+        graded in `test_opencode_permission_block.py`."""
+        config = json.loads(oc_pin.read(f"user_shared_{agent}", ".config.json"))
+        declared = oc._reduce_config_layers(layers(config["global_opencode_json"]))
+        assert config["OPENCODE_CONFIG_CONTENT"] == {"policies": oc.containment_policies(
+            config["env"], oc.user_external_allows(declared, agent), readonly=agent == "plan")}

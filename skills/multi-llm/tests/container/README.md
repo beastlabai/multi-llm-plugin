@@ -131,7 +131,7 @@ the HTTP footprint):
 | `codex` | `$CODEX_HOME/config.toml` provider block | responses | 1 | 0.47 s |
 | `claude-code` | `ANTHROPIC_BASE_URL` + a key variable | anthropic | 2 | 1.35 s |
 | `gemini` | `GOOGLE_GEMINI_BASE_URL` (the bundled SDK's, not the CLI's) | gemini | 1 | 2.26 s |
-| `opencode` | `opencode.json` custom provider block | chat | 2 | 1.25 s |
+| `opencode` | `opencode.json` `providers` block | chat | 2 | 1.25 s |
 | `aider` | `OPENAI_API_BASE` + an `openai/*` litellm spec | chat (**non-streaming**) | 1 | 2.87 s |
 | `goose` | `GOOSE_PROVIDER` + `OPENAI_BASE_URL` | chat | 3 | 0.16 s |
 | `cline` | `~/.cline/.../providers.json` (no env var exists) | chat | 1 | 1.45 s |
@@ -557,7 +557,7 @@ stub log before reporting:
 A capped row is **never** graded against a golden — a killed CLI has no parseable
 output, so the cap can only ever cost coverage, never fabricate it.
 
-**One row points at vendor bytes instead of copying them: `seed_links`.** Every
+**Two rows point at vendor bytes instead of copying them: `seed_links`.** Every
 exec's `$HOME` is a fresh `shutil.copytree` of `home_seed/<cli>/` into a tmpfs
 (`wrapper.seed_invocation_root`), which is the right default for a few KB of
 value-free config and the wrong one for a vendor payload. omp is the case that
@@ -581,6 +581,16 @@ variable that relocates the extraction — `OMP_NATIVE_LIBRARY_PATH` only append
 to a spawned subprocess's `LD_LIBRARY_PATH`), and bytes in `home_seed/` (that
 tree is tracked on purpose, and it is copied per exec).
 
+opencode has a link for another reason: **permission to execute.** It unpacks the
+ripgrep behind its `grep` and `glob` tools, and the process daemon behind `shell`,
+into `$XDG_CACHE_HOME/opencode/bin` on first use, and every home here is a noexec
+tmpfs, where each `grep` then fails with "ripgrep execution failed" (measured on a
+noexec mount). `opencode_warmup.mjs` makes it unpack both at build time into
+`/opt/mllm/opencode-bin`, and the link points there. `entrypoint.py` applies the
+same declaration to a host's own `$HOME`. Nothing else has to be baked: the model
+catalogue and the provider package are in the binary, and a first run needs no
+network.
+
 ---
 
 ## What the host lane covers
@@ -598,7 +608,7 @@ Whether a host can be asked *without a model* is a measured, per-host fact:
 
 | Host | Credential-free listing surface |
 | --- | --- |
-| `opencode` | **yes** — `opencode debug config` emits resolved configuration as JSON, and an installed command appears under its `command` key by name |
+| `opencode` | **yes** — a private `opencode serve` lists its commands by name (`GET /api/command`), an installed command file among them |
 | `codex` | **none** — no listing subcommand exists, and `codex doctor` never names a staged skill |
 | `claude-code` | **none** — `claude doctor` explicitly "reads settings files … without a trust prompt" and was the best candidate; it does not list skills either |
 
@@ -616,9 +626,9 @@ not an enumeration) and much stronger than the only thing a credential-free run
 can honestly say, which is why both facts are recorded rather than one replacing
 the other.
 
-> `opencode debug skill` is the trap, and it looks right: it lists *skills*, our
-> shim installs as a *command*, and it exits 0 listing only a built-in. A green
-> command that proves nothing.
+> `opencode debug config` is the trap: it reads the account's shared background
+> service, starting one if there is none, and the configuration behind it holds
+> every credential in plaintext. The rig asks a server of its own.
 
 **`--creds none`, the documented-invocation row (free, and it runs today).**
 `make e2e-container-host-invocation`. The other half of the same question, and
@@ -644,18 +654,11 @@ is argument delivery, not model output.
 
 | Host | `/multi-llm …` typed into a fresh session | measured |
 | --- | --- | --- |
-| `opencode` 1.18.18 | **resolves** — shim body, `{SKILL_DIR}` substituted, `--host opencode --yes --exec-subagents`, and `--review-plan plans/<marker>.md` still adjacent | 2026-08-24 |
+| `opencode` 1.18.18, 2.6.7 | **resolves** — shim body, `{SKILL_DIR}` substituted, `--host opencode --yes --exec-subagents`, and `--review-plan plans/<marker>.md` still adjacent | 2026-08-24; 2026-12-22 (2.6.7, the same probe run outside the image) |
 | `codex` 0.146.0 | **refused** — `• Unrecognized command '/multi-llm'.` and *zero* requests sent | 2026-08-24 |
 
-The two versions in that table are **what the row ran against**, not what the
-image ships. Re-confirmed unchanged on 2026-09-18 (local run records
-`20260918T152856Z-documented-invocation-*`, not in the repo; both `pass`,
-`cli_version` 1.18.18 and 0.146.0); the pins then moved to **opencode
-1.18.31 and codex 0.155.1 on 2026-09-19**, along with fifteen of the other
-sixteen coding CLIs in the image (`aider` 0.86.2 alone is unchanged), and this
-row has not been re-run since. The verdicts above are therefore carried forward,
-not re-measured — the first credentialed run on the new image is what settles
-whether they still hold.
+The versions in that table are **what the row ran against**, not what the image
+ships.
 
 Codex's shim is discovered — the skill is advertised to the model by name inside
 `<skills_instructions>` with its `SKILL.md` locator — but a Codex *skill* is a
@@ -719,10 +722,10 @@ run this yourself:
   comma-joined list silently drops every rule containing a space *and* the ones
   around it. The grant list is read out of `SKILL.md`'s own `allowed-tools`
   frontmatter, never restated here.
-- **`opencode` gates the skill directory separately from `bash`.** `bash: allow`
-  runs `uv run --project /opt/mllm/skill …` happily and then auto-rejects a
-  *read* under the same tree (`permission requested: external_directory`), which
-  ends the run with no dispatch. The config now grants that path explicitly.
+- **`opencode` gates the skill directory separately from `shell`.** `shell: allow`
+  runs `uv run --project /opt/mllm/skill …` happily, and a *read* under the same
+  tree is checked against `external_directory`. The config denies that action in
+  general and grants this path after it (the last matching rule wins).
 
 **Re-run 2026-08-19** (local run records `20260819T150929Z-*`, not in the
 repo; 13 rows, 21:51 wall, **$0.0726** total): all three `review-plan` rows passed, and a `full` row on
@@ -828,40 +831,19 @@ up as evidence.
 `route` is a matrix-row field (`route: package`), read by the `graded` fixture
 into `harness.Row`, forwarded into the container as `--route package`, and acted
 on twice there: **no file shim is staged** — two command sources in one `$HOME`
-would leave the plugin silently overwriting the shim's entry, and the row would
+would leave the shim's command silently hiding the plugin's, and the row would
 grade an object it did not install — and the host's own `opencode.json` gets a
-`plugin[]` entry instead. Promotion is keyed on the same field, so a package run
+`plugins` entry instead. Promotion is keyed on the same field, so a package run
 can never be credited to the shim, or the reverse.
 
-**The image ships the plugin unpacked, and that is a measurement rather than a
-preference.** `opencode-multi-llm` is not published, so a registry spec has
-nothing to resolve against and this lane's egress could not fetch it if it had;
-the payload is copied into the image and named by its path. What it may *not* be
-named by is a tarball. Measured 2026-09-19 against opencode 1.18.31, four spec
-forms, each in `plugin[]` on a clean `$HOME`:
+**The image ships the plugin unpacked.** OpenCode loads package names, which this
+lane's egress could not fetch, and directories; it takes no archive from disk. So
+the payload is copied into the image and named by its path.
 
-| `plugin[]` entry | Loaded? |
-| --- | --- |
-| `<dir>` | **yes** |
-| `file://<dir>` | **yes** |
-| `<dir>/<pkg>.tgz` | **no** — the command map came back empty |
-| `file://<dir>/<pkg>.tgz` | **no** |
-
-opencode never opens the archive. A `.tgz` spec resolves to the archive's
-**containing directory**, confirmed by a fifth run with the tarball copied
-*inside* a valid package directory — that one loaded. That is the trap worth
-naming, because `npm pack` writes its tarball straight into the tree it packed:
-point `plugin[]` at `packaging/opencode/opencode-multi-llm-0.1.0.tgz` and the
-plugin loads, not because the spec works but because its directory is the staging
-tree. The same spelling anywhere else is a silent no-op.
-
-The verdict is read from a **mutated key**, never from a presence check or an
-exit code — on this route both are green whatever happened, and the debug log is
-0 bytes:
-
-```bash
-opencode debug config | jq '.command["multi-llm"] != null'
-```
+Whether it loaded is never read from the config or from an exit code: `plugins`
+lists a path whatever happened, and a plugin that registers nothing exits 0. The
+server says it (`GET /api/plugin`, a state per plugin), and the gate below proves it
+from the prompt that reached the model.
 
 **The payload carries its own skill copy, and shares the image's one
 virtualenv.** The plugin resolves its skill directory to
@@ -898,23 +880,23 @@ one per scenario, each with its own record and its own grader.
 
 | Row | What its grader establishes |
 | --- | --- |
-| `opencode-package-gate-init-status` | `command["multi-llm"]` is the payload's own `dist/command.md`, template and description recomputed from the installed bytes; the tool both legs called ran `uv run --project /opt/mllm/opencode-plugin/skills/multi-llm`, read off the tool's own argv (the template names no path to read it from); `init` succeeds, creates `.multi-llm/providers.yaml` and moves nothing outside `.multi-llm/`; `status` answers its documented result and moves nothing |
+| `opencode-package-gate-init-status` | `/multi-llm` submitted the typed arguments, a blank line and the payload's own `dist/command.md`, recomputed from the installed bytes and read as the prompt that reached the model; the tool both legs called ran `uv run --project /opt/mllm/opencode-plugin/skills/multi-llm`, read off the tool's own argv (the template names no path to read it from); `init` succeeds, creates `.multi-llm/providers.yaml` and moves nothing outside `.multi-llm/`; `status` answers its documented result and moves nothing |
 | `opencode-package-gate-detach` | the tool appends `--detach`, claims the run id the launch banner printed, and the worker runs in its own session and process group, with no opencode process on its ppid chain in any process sample taken while it was alive |
 | `opencode-package-gate-supervision` | `status --wait --run-id <claimed>` polls, non-terminal (exit 2) before terminal (exit 0), and the reported `polls` equals the polls the receipts and the process samples saw |
 | `opencode-package-gate-completion` | one terminal result naming the claimed run, its per-model `answer_*.md` under the plan's dir, nothing written outside it: neither in the hashed census before and after the leg nor in the leg's periodic workspace census, which catches a file created and removed in between. The one exception is the run's own registry entry, `.multi-llm/runs/<run_id>.json`, which has to be gone by the end |
-| `opencode-package-gate-cancellation` | `POST /session/<id>/abort` while the tool polls a claimed run with a live provider. The tool dispatches `status --abort --run-id <claimed>` while the run is still `running` with a worker alive, read at the dispatch's first 20 ms sighting. The dispatcher answers exit 0 `done`, its answer for a live run it stopped; exit 2 `nothing-to-do` (the run was already over) fails. The run records `aborted` with the dispatched abort's `aborted_by_request`, not the worker's own handler's. Nothing in the worker's group or tree survives, and the tool's report names the run and its log |
+| `opencode-package-gate-cancellation` | `POST /api/session/<id>/interrupt` while the tool polls a claimed run with a live provider turn: an `opencode run --standalone` client, the private server it started, and a request the stub is holding. The tool dispatches `status --abort --run-id <claimed>` while the run is still `running` with a worker alive, read at the dispatch's first 20 ms sighting. The dispatcher answers exit 0 `done`, its answer for a live run it stopped; exit 2 `nothing-to-do` (the run was already over) fails. The run records `aborted` with the dispatched abort's `aborted_by_request`, not the worker's own handler's. Nothing in the worker's group or tree survives, neither the client nor its server (which is in a session of its own), and the tool's report, as opencode recorded it, names the run and its log |
 
-The host is the real `opencode run --command multi-llm -- <args>` with the
+The host is a real private `opencode serve`, told to run `/multi-llm <args>`
+through its API (`opencode_session.py`; `opencode run` has no such option), with the
 payload declared in its own `opencode.json`; its model is a second stub
 (`hoststub`, port 8096) scripted to make one `multi_llm` call per leg, and the
 fan-out is the provider lane's own `opencode:stub/stub-model`. Every grader also
 checks that each dispatcher invocation ran `uv run --project
 /opt/mllm/opencode-plugin/skills/multi-llm`, so a file shim or the checkout copy
 fails it, and writes `gate-grader.json` (and `gate-observed.json`) into the
-bundle before the session-end re-emit digests it. The driver, and the two rig
-accommodations it records — a slowed provider so a run outlives a poll, and a
-`tool.execute.after` tap because opencode drops an aborted call's late return —
-are in `opencode_package_gate.py`'s docstring.
+bundle before the session-end re-emit digests it. The one rig accommodation, a fake
+provider that holds its answers (`stub_server.py --hold`) so a run outlives a poll
+and an abort lands mid-turn, is in `opencode_package_gate.py`'s docstring.
 
 The periodic workspace census (`WorkspaceWatch`) stats every file under the
 workspace every 0.25 s, sizes and mtimes only, `.git/` aside like the hashed
@@ -1085,12 +1067,10 @@ source tree would otherwise pass everything else.
 
 ### The one measured surprise worth knowing
 
-**`opencode auth list` exits 0 when logged out**, printing "0 credentials", which
-matches none of the adapter's `auth_error_patterns` — so `classify_auth_probe`
-returns `True` and `install-host opencode` reports `auth=ok` on a completely fresh
-`$HOME`. `codex` fails closed here (`Not logged in`, exit 1); opencode does not.
-A negative auth row therefore cannot expect a named `not_authenticated` refusal on
-opencode, and a green codex negative row proves nothing about it.
+**`opencode auth list` exits 0 when logged out**, printing `[]` under `--format
+json`. `codex` fails closed here (`Not logged in`, exit 1); opencode leaves the
+verdict to the reader, which is `OpenCodeProvider.classify_auth_probe`. A green codex
+negative row therefore proves nothing about opencode.
 
 ---
 

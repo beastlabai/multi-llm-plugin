@@ -270,14 +270,11 @@ class TestFxWrapperOwnsItsSeededHome:
 from .container import wrapper as wrapper_module  # noqa: E402
 
 #: What `OpenCodeProvider` emits on a hermetic `agent-readonly` slot with a
-#: built-in provider: the permission rows under the agent layer, no key.
-PERMISSION_CONTENT = json.dumps({
+#: built-in provider: the containment policies, no key.
+POLICY_CONTENT = json.dumps({
+    "policies": [{"action": "tool.use", "resource": resource, "effect": "deny"}
+                 for resource in ("external_directory:*", "edit:*")],
     "$schema": "https://opencode.ai/config.json",
-    "agent": {"plan": {"permission": {
-        "external_directory": {"*": "deny"},
-        "read": {"*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"},
-        "doom_loop": "deny"}}},
-    "experimental": {"continue_loop_on_deny": True},
 })
 SENTINEL = "SENTINEL-not-a-real-key-7f3a"
 
@@ -297,22 +294,28 @@ class TestTheOpencodeConfigContentIsCarried:
         assert "OPENCODE_CONFIG_CONTENT" in ENV_CARRY_EXACT
         assert "OPENCODE_CONFIG_CONTENT" in wrapper_module.CARRY_GUARDED_JSON
 
-    def test_the_permission_block_reaches_the_child_byte_identical(
+    def test_the_policies_reach_the_child_byte_identical(
             self, monkeypatch, tmp_path):
         env = _child_env(monkeypatch, tmp_path,
-                         OPENCODE_CONFIG_CONTENT=PERMISSION_CONTENT)
-        assert env["OPENCODE_CONFIG_CONTENT"] == PERMISSION_CONTENT
+                         OPENCODE_CONFIG_CONTENT=POLICY_CONTENT)
+        assert env["OPENCODE_CONFIG_CONTENT"] == POLICY_CONTENT
 
     def test_its_siblings_are_still_scrubbed(self, monkeypatch, tmp_path):
-        # Only the exact name: `OPENCODE_CONFIG` / `_DIR` / `OPENCODE_PERMISSION`
-        # would point the child at a config the rig does not own.
+        # Only the exact name: `OPENCODE_CONFIG` / `_DIR` would point the child at
+        # a config the rig does not own.
         env = _child_env(monkeypatch, tmp_path,
-                         OPENCODE_CONFIG_CONTENT=PERMISSION_CONTENT,
+                         OPENCODE_CONFIG_CONTENT=POLICY_CONTENT,
                          OPENCODE_CONFIG="/host/opencode.json",
-                         OPENCODE_CONFIG_DIR="/host/opencode",
-                         OPENCODE_PERMISSION='{"*": "allow"}')
-        assert not {"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR",
-                    "OPENCODE_PERMISSION"} & set(env)
+                         OPENCODE_CONFIG_DIR="/host/opencode")
+        assert not {"OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"} & set(env)
+
+    def test_the_adapters_two_switches_are_carried(self, monkeypatch, tmp_path):
+        """`OpenCodeProvider.get_env`'s own: without them a container row's
+        server logs at INFO and reads the workspace's opencode config."""
+        env = _child_env(monkeypatch, tmp_path, OPENCODE_LOG_LEVEL="error",
+                         OPENCODE_DISABLE_PROJECT_CONFIG="1")
+        assert env["OPENCODE_LOG_LEVEL"] == "error"
+        assert env["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
 
     def test_absent_stays_absent(self, monkeypatch, tmp_path):
         assert "OPENCODE_CONFIG_CONTENT" not in _child_env(monkeypatch, tmp_path)
@@ -335,7 +338,7 @@ class TestTheCarriedConfigHoldsNoKey:
 
     def test_the_shipped_shapes_pass(self):
         assert wrapper_module.carried_config_violation(
-            "OPENCODE_CONFIG_CONTENT", PERMISSION_CONTENT) is None
+            "OPENCODE_CONFIG_CONTENT", POLICY_CONTENT) is None
         # A `config_providers` block (credentials excluded by design) passes.
         provider = json.dumps({"provider": {"local": {
             "npm": "@ai-sdk/openai-compatible",
@@ -345,8 +348,8 @@ class TestTheCarriedConfigHoldsNoKey:
 
     def test_a_key_value_that_is_merely_mentioned_is_not_a_key(self):
         # Only a key NAMED apiKey is a credential slot; the word inside a
-        # permission pattern or a value (T4.7 re-lists a user's patterns as
-        # keys) is not.
+        # permission pattern (an inherited 1.x map has them as keys) or a
+        # value is not.
         doc = json.dumps({"agent": {"plan": {"permission": {
             "read": {"*apiKey*": "deny"}}}}, "note": "apiKey"})
         assert wrapper_module.carried_config_violation(
@@ -401,14 +404,14 @@ class TestTheCarriedConfigHoldsNoKey:
 class TestTheCallLogCapturesTheBlock:
     def test_the_carried_content_is_captured(self, monkeypatch, tmp_path):
         env = _child_env(monkeypatch, tmp_path,
-                         OPENCODE_CONFIG_CONTENT=PERMISSION_CONTENT)
+                         OPENCODE_CONFIG_CONTENT=POLICY_CONTENT)
         log = tmp_path / "calls.jsonl"
         monkeypatch.setenv("MLLM_CALL_LOG", str(log))
         wrapper_module.write_call_record(
             "opencode", ["opencode", "run"], env, "abc123", tmp_path / "inv")
         record = json.loads(log.read_text(encoding="utf-8"))
         assert record["captured_env"]["OPENCODE_CONFIG_CONTENT"] == \
-            PERMISSION_CONTENT
+            POLICY_CONTENT
         assert "OPENCODE_CONFIG_CONTENT" in record["child_env_names"]
 
     def test_the_capture_allowlist_names_it(self):

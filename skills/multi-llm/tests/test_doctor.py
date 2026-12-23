@@ -1005,7 +1005,7 @@ class TestDoctorDetectsAGlobalLandlockFlag:
 
 from tests import opencode_fixtures as _oc_pin  # noqa: E402
 
-_OC_DEBUG = json.loads(_oc_pin.DEBUG_CONFIG.read_text(encoding="utf-8"))["cases"]
+_OC_LAYERS = sorted(json.loads(_oc_pin.CONFIG_LAYERS.read_text(encoding="utf-8"))["cases"])
 _OC_AUTH = json.loads(_oc_pin.AUTH_LIST.read_text(encoding="utf-8"))["cases"]
 
 
@@ -1038,9 +1038,9 @@ class TestDoctorConfigOnly:
             self.reads.append({"argv": list(argv), "env": env, "timeout": timeout})
             if case is None:
                 return None
-            return _sp.CompletedProcess(list(argv), 0, _OC_DEBUG[case]["stdout"], "")
+            return _sp.CompletedProcess(list(argv), 0, _oc_pin.config_layers(case), "")
 
-        monkeypatch.setattr(self.oc, "_spawn_debug_config", spawn)
+        monkeypatch.setattr(self.oc, "_spawn_config_read", spawn)
 
     def test_a_keyless_custom_provider_is_config_only_and_named(self, monkeypatch, tmp_path):
         self._serve(monkeypatch, "custom_keyless")
@@ -1049,8 +1049,8 @@ class TestDoctorConfigOnly:
         assert row["ok"] is False
         assert "keyless" in row["detail"]
         assert "not that every runner is cleared" in row["detail"]
-        # The user-config read: no hermetic delta, no `--pure`.
-        assert self.reads[0]["argv"] == ["opencode", "debug", "config"]
+        # The user-config read: no hermetic delta.
+        assert self.reads[0]["argv"] == list(self.oc.CONFIG_READ_ARGV)
         assert self.reads[0]["env"] is None
 
     def test_user_config_only_vs_reachable_by_hermetic_validators(
@@ -1089,7 +1089,7 @@ class TestDoctorConfigOnly:
         assert row["state"] == "not-logged-in"
 
     def test_the_detail_carries_no_key(self, monkeypatch, tmp_path):
-        for case in _OC_DEBUG:
+        for case in _OC_LAYERS:
             self.oc.reset_hermetic_state()
             self._serve(monkeypatch, case)
             row = doctor._probe_auth(self.provider, 5.0, str(tmp_path), None)
@@ -1130,9 +1130,9 @@ class TestDoctorConfigOnly:
         assert isinstance(seen["env"], dict)
 
 
-@pytest.mark.debug_config
-class TestDoctorStalledDebugConfig:
-    """A `debug config` that hangs cannot blow `doctor`'s budget."""
+@pytest.mark.config_read
+class TestDoctorStalledConfigRead:
+    """A config read that hangs cannot blow `doctor`'s budget."""
 
     def test_a_sleeping_reader_returns_within_budget_as_not_logged_in(
         self, clinic, monkeypatch, capsys
@@ -1146,9 +1146,9 @@ class TestDoctorStalledDebugConfig:
         auth = _OC_AUTH["empty"]["stdout"].replace("'", "'\\''")
         _script(clinic, "opencode", (
             'case "$1 $2" in\n'
-            f'  "--version ") echo {_oc_pin.PIN} ;;\n'
+            f'  "--version ") echo "opencode v{_oc_pin.PIN}" ;;\n'
             f"  \"auth list\") printf '%s' '{auth}' ;;\n"
-            '  "debug config") exec sleep 5 ;;\n'
+            '  "api --standalone") exec sleep 5 ;;\n'
             'esac'
         ))
         xdg = clinic.parent / "oc-xdg"

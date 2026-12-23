@@ -21,7 +21,7 @@ path we chose. Discovery means the *host* enumerating the command by name, which
 is why the tier asks each host rather than inspecting the filesystem.
 
 Phase 1 measured which hosts can be asked that without a model, and the answer is
-one of three: ``opencode`` (via `opencode debug config`). ``codex`` and
+one of three: ``opencode`` (its server lists its commands). ``codex`` and
 ``claude-code`` have no such surface — both were probed, `doctor` included — so
 this tier reports them ``unavailable-without-credential`` rather than passing
 them, and says so in the census. That distinction is the whole point: "everything
@@ -211,7 +211,7 @@ class TestTheStagedCommandIsDiscoverable:
         """
         result, census, entry = discovery
         form = (entry.get("list_step") or {}).get("form")
-        if form != "debug-config":
+        if form != "command-list":
             pytest.skip(
                 f"{result.row.host}: no credential-free listing surface exists "
                 f"(measured — `doctor` included), so discovery here needs a "
@@ -930,8 +930,8 @@ def graded(request, posture, utc):
         # WHICH INSTALL ROUTE THIS ROW EXERCISES, and it has to come off the
         # matrix row: `harness.Row.route` defaults to "file", `build_run_argv`
         # forwards `--route` only when it is not that, and the entrypoint's
-        # `stage_host` branches on it to skip staging a file shim the plugin
-        # would overwrite in memory anyway. Read it here or a row authored with
+        # `stage_host` branches on it to skip staging a file shim, whose command
+        # would hide the plugin's. Read it here or a row authored with
         # `route: package` runs the FILE route under a package row's name --
         # green, and grading the wrong object.
         route=str(matrix_row.get("route") or "file"),
@@ -1271,7 +1271,7 @@ class TestDiscoveryOnTheHostsWithNoFreeSurface:
       tests all run before the first credentialed row exists — and the fix for
       that is not to make the free tier guess; it is to grade the credentialed
       evidence where it lives, which is here.
-    * It does not claim ENUMERATION. `opencode debug config` returns a list the
+    * It does not claim ENUMERATION. opencode returns a list the
       host itself compiled; this is one host, one turn, one command. The verdict
       is spelled differently for exactly that reason, and `opencode` keeps the
       stronger word.
@@ -1872,18 +1872,14 @@ class TestTheNegativeAuthRowsRefuse:
     before the first stub call, so the row must fail within seconds with zero stub
     requests rather than on its wall-clock bound.
 
-    opencode's did not when this row was first measured: a logged-out `opencode
-    auth list` exits 0 printing "0 credentials", which matched none of the
-    adapter's `auth_error_patterns`, so `classify_auth_probe` returned
-    "authenticated" and the gate simply opened. Two things have moved since and
-    neither has been re-recorded on this lane, which is why `host_matrix.yaml`
-    still records the row as `exit: unknown, provenance: unmeasured` and why an
-    unmeasured expectation is **recorded here, never asserted into a pass**:
+    opencode's own command does not fail: `auth list --format json` exits 0 and
+    prints `[]` when logged out. The verdict is ours. It has not been re-recorded
+    on this lane, which is why `host_matrix.yaml` still records the row as
+    `exit: unknown, provenance: unmeasured` and why an unmeasured expectation is
+    **recorded here, never asserted into a pass**:
 
-    * `OpenCodeProvider.classify_auth_probe` now reads the count line
-      (`_EMPTY_CREDENTIALS`): "0 credentials" with no Environment section is
-      `False`, so the preflight is expected to refuse this row
-      `not_authenticated` the way codex's does.
+    * `OpenCodeProvider.classify_auth_probe` reads the list, so the preflight is
+      expected to refuse this row `not_authenticated` the way codex's does.
     * D3 step 2 exempts models the adapter declares credential-free
       (`credential_free_models`, today exactly `opencode/big-pickle`) from that
       refusal. This row's runner is `opencode:stub/stub-model` — a
@@ -2526,7 +2522,7 @@ def _live_opencode_listing():
         pytest.skip("opencode is not installed on this lane")
     try:
         completed = subprocess.run(
-            [binary, "models"], capture_output=True, text=True, timeout=60,
+            [binary, "models", "--standalone"], capture_output=True, text=True, timeout=60,
             stdin=subprocess.DEVNULL,
         )
     except (OSError, subprocess.SubprocessError) as exc:

@@ -62,23 +62,19 @@ follow it is for a live run to show.
 
 ## OpenCode stop visibility
 
-**An OpenCode stop is on the tool's own line, which shows without the model** (fix round 16,
-OpenCode racing run 6: the free model never wrote its reply after implement's needs-human result, so
-the stop and its resume command reached nobody): the package's `tool.execute.after` hook titles a
-finished stop (a failed or needs-human result carrying `resume_command` or
-`no_command_reason`) with the surface's `stop_title` (`modes.STOP_TITLE`, additive
-within schema v5), the run's own last error line and `resume_command`; `opencode run`
-prints a plugin tool's title on the tool line the moment the call returns, `--format json`
-carries it as `state.title`, (measured offline on 1.18.34, stub provider, a model that
-never answers; the TUI's tool header reads the same title, not measured).
+**On OpenCode a stop is visible only in the tool's output and the model's reply.** OpenCode 2 gives a
+plugin no title on a tool call and no toast, so a run that needs the user cannot say so on the tool's own
+line. The result still carries it: the run's own last error line (a `cli_common.plain_line` at the source)
+and `resume_command`, above everything else the result holds. A session whose model never writes its reply
+shows the stop when the tool call is expanded, or in `multi_llm.py status <plan>`.
 
-`execute` still returns one JSON string. Since fix round 17 the title shows no control
-character (`plainTitleText`; the result line's `error` is already a
-`cli_common.plain_line` at the source, since the stop headline carries a task title from tasks.md and
-the runner's summary, and the codex tool result and `status` show it too) and cuts the
-error line at `STOP_TITLE["max_line"]` characters, never the resume command after it. A batch killed
-at its time limit after its edits landed (`TaskOutcome.ran_out_of_time`) says on that line that its edits
-are kept and that a resume dispatches it again on top of them.
+An interrupted call is recorded with the result the plugin returned, when that comes within 5 s: the run's id
+and whether its abort was confirmed, or, for a call interrupted before the launch named its run, that one may
+have started, with the `status_command` that finds it
+([Package distribution](hosts.md#package-distribution)).
+
+A batch killed at its time limit after its edits landed (`TaskOutcome.ran_out_of_time`) says on that line
+that its edits are kept and that a resume dispatches it again on top of them.
 
 ## Claude Code headless transcripts
 

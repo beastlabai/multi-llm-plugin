@@ -4,10 +4,12 @@
 usage: stub.py PORT SPEC.json LOG.jsonl
 
 SPEC keys:
-  tool       opencode tool name the first turn calls ("read" or "bash")
+  tool       opencode tool name the first turn calls ("read" or "shell")
   args       that tool's arguments
-  org_config optional; served as {"config": ...} on GET /api/config, the
-             account org-config endpoint opencode fetches for an active org
+  fail       optional; ``{"status", "body", "times"}``: the first ``times``
+             tool-bearing requests (every one when it is absent) are answered
+             with that HTTP status and JSON body; ``"body": null`` cuts the
+             stream before its finish chunk instead
   turns      optional; a scripted multi-step turn that replaces the one-call
              logic below. A tool-bearing request is answered with
              ``turns[N]``, N being the assistant messages it already carries
@@ -15,6 +17,9 @@ SPEC keys:
              before the calls), ``calls`` (``[{"tool", "args"}]``) and
              ``usage`` (``{"input", "output", "cached"}``). Past the end of the
              list a tool-bearing request gets ``final`` (with ``final_usage``).
+  child      optional; ``{"marker", "turns"}``: a request whose first user
+             message holds the marker is a subagent's, and gets these turns.
+             Its log line says ``"child": true``
   final      optional; the closing text (default ``FINAL ANSWER``)
 
 Turn logic (the same one the investigation used):
@@ -25,7 +30,9 @@ Turn logic (the same one the investigation used):
     ``stop``).
 So a turn that reaches a second tool-bearing request is a turn whose tool
 result went back to the model. Every POST is logged to LOG with the tool
-results it carried, which is how "the deny returned to the model" is read.
+results it carried and the tool each answers, which is how "the deny returned to
+the model" is read, and the only place a subagent's own outcomes are: `run`
+prints the parent's.
 """
 import itertools
 import json
@@ -36,6 +43,7 @@ PORT = int(sys.argv[1])
 SPEC = json.load(open(sys.argv[2]))
 LOG = sys.argv[3]
 _n = itertools.count()
+_failed = itertools.count()
 
 
 def _log(rec):
@@ -56,12 +64,6 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path.startswith("/api/config"):
-            _log({"GET": self.path, "x-org-id": self.headers.get("x-org-id"),
-                  "bearer": bool(self.headers.get("authorization"))})
-            if "org_config" in SPEC:
-                return self._json({"config": SPEC["org_config"]})
-            return self._json({}, 404)
         _log({"GET": self.path})
         self._json({"data": [{"id": "m", "object": "model"}]})
 
@@ -70,9 +72,25 @@ class H(BaseHTTPRequestHandler):
         has_tools = bool(body.get("tools"))
         msgs = body.get("messages", [])
         tool_results = [m for m in msgs if m.get("role") == "tool"]
+        calls = {c["id"]: c["function"] for m in msgs for c in m.get("tool_calls") or []}
+        child = SPEC.get("child")
+        first = next((m for m in msgs if m.get("role") == "user"), {})
+        is_child = bool(child and has_tools and child["marker"] in json.dumps(first.get("content")))
         i = next(_n)
-        _log({"i": i, "path": self.path, "tools": has_tools, "nmsgs": len(msgs),
+        _log({"i": i, "path": self.path, "tools": has_tools, "child": is_child, "nmsgs": len(msgs),
+              "tool_calls": [calls.get(m.get("tool_call_id")) for m in tool_results],
               "tool_results": [str(m.get("content")) for m in tool_results]})
+        fail = SPEC.get("fail")
+        if fail and has_tools and next(_failed) < fail.get("times", float("inf")):
+            if fail["body"] is not None:
+                return self._json(fail["body"], fail["status"])
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            cut = {"id": "cut", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": [
+                {"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]}
+            self.wfile.write(b"data: " + json.dumps(cut).encode() + b"\n\n")
+            return None
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.end_headers()
@@ -86,10 +104,11 @@ class H(BaseHTTPRequestHandler):
         final = SPEC.get("final", "FINAL ANSWER")
         if "turns" in SPEC:
             step = sum(1 for m in msgs if m.get("role") == "assistant")
+            turns = child["turns"] if is_child else SPEC["turns"]
             if not has_tools:  # the session-title request
                 turn = {"text": final}
-            elif step < len(SPEC["turns"]):
-                turn = SPEC["turns"][step]
+            elif step < len(turns):
+                turn = turns[step]
             else:
                 turn = {"text": final, "usage": SPEC.get("final_usage")}
             u = turn.get("usage")

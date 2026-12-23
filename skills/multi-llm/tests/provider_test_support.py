@@ -59,33 +59,41 @@ def _oc_event(event_type, **fields):
 #: A vendor `error` event carrying a 429, in the shape `describe_failure` reads.
 OC_429_EVENT = _oc_event(
     "error", timestamp=1, sessionID="ses_0",
-    error={"name": "APIError", "data": {
-        "message": "Rate limit exceeded", "statusCode": 429, "isRetryable": True,
-    }},
+    error={"type": "provider.rate-limit", "message": "Rate limit exceeded", "status": 429},
 )
 
 
 #: A `--print-logs` stderr line for a real opencode 429.
 OC_429_STDERR = (
-    'timestamp=x level=ERROR message=failed '
-    'error="AI_APICallError: Too Many Requests" statusCode=429\n'
+    'timestamp=x level=ERROR run=0 message="Failed to drain Session" '
+    'cause="AI.Error: Too Many Requests"\n'
 )
 
 
-#: T2.4: every committed opencode capture, graded through `classify_failure`
-#: before T2.1/T4.3 (identity `vendor_text`, no structural check) and after.
-#: One cell moves: the b38de8bb denied turn, from `rate_limited` to
-#: `runner_error`. `stdout`/`stderr` name fixture files (or carry literal
+#: T2.4: every parser capture of the rig, graded through `classify_failure` with
+#: the base haystack (identity `vendor_text`, no sentence of opencode's own) and
+#: with the adapter's. Three kinds of cell move: a tool output or a recovered
+#: `retry` that quotes a rate limit is no verdict, and an unresolved model
+#: reference is one. `stdout`/`stderr` name fixture files (or carry literal
 #: synthetic text); `None` is an empty stream.
 OC_GRADED_CAPTURES = (
-    # id,                       stdout,                                   stderr,                                    exit, before,          after
-    ("auth_error",             ("rig", "auth_error"),                    ("rig", "auth_error.stderr"),             1,    "auth_failed",   "auth_failed"),
-    ("invalid_model",          ("rig", "invalid_model"),                 ("rig", "invalid_model.stderr"),          1,    "invalid_model", "invalid_model"),
-    ("run_review",             ("rig", "run_review"),                    ("rig", "run_review.stderr"),             0,    None,            None),
-    ("denied_turn",            ("rig", "denied_turn"),                   ("rig", "denied_turn.stderr"),            0,    "rate_limited",  "runner_error"),
-    ("continue_loop_on_deny",  ("rig", "s41_cont_read"),                 ("rig", "s41_cont_read.stderr"),          0,    None,            None),
-    ("synthetic 429 event",    ("literal", OC_429_EVENT),                None,                                      1,    "rate_limited",  "rate_limited"),
-    ("synthetic 429 stderr",   None,                                     ("literal", OC_429_STDERR),                1,    "rate_limited",  "rate_limited"),
+    # id,                    stdout,                     stderr,                            exit, base,            adapter
+    ("run_review",          ("rig", "run_review"),      ("rig", "run_review.stderr"),      0,    None,            None),
+    ("rejected_turn",       ("rig", "rejected_turn"),   ("rig", "rejected_turn.stderr"),   0,    "rate_limited",  None),
+    ("question",            ("rig", "question"),        ("rig", "question.stderr"),        0,    None,            None),
+    ("subagent_plan",       ("rig", "subagent_plan"),   ("rig", "subagent_plan.stderr"),   0,    None,            None),
+    ("retry_recovered",     ("rig", "retry_recovered"), ("rig", "retry_recovered.stderr"), 0,    "rate_limited",  None),
+    ("auth_error",          ("rig", "auth_error"),      ("rig", "auth_error.stderr"),      1,    "auth_failed",   "auth_failed"),
+    ("quota_error",         ("rig", "quota_error"),     ("rig", "quota_error.stderr"),     1,    "rate_limited",  "rate_limited"),
+    ("retry_exhausted",     ("rig", "retry_exhausted"), ("rig", "retry_exhausted.stderr"), 1,    "rate_limited",  "rate_limited"),
+    ("cut_stream",          ("rig", "cut_stream"),      ("rig", "cut_stream.stderr"),      1,    None,            None),
+    ("error_envelope",      ("rig", "error_envelope"),  ("rig", "error_envelope.stderr"),  1,    None,            None),
+    ("no_credential",       ("rig", "no_credential"),   ("rig", "no_credential.stderr"),   1,    None,            "invalid_model"),
+    ("invalid_model",       ("rig", "invalid_model"),   ("rig", "invalid_model.stderr"),   1,    None,            "invalid_model"),
+    ("invalid_variant",     ("rig", "invalid_variant"), ("rig", "invalid_variant.stderr"), 1,    None,            "invalid_model"),
+    ("bare_model",          ("rig", "bare_model"),      ("rig", "bare_model.stderr"),      1,    "invalid_model", "invalid_model"),
+    ("synthetic 429 event", ("literal", OC_429_EVENT),  None,                              1,    "rate_limited",  "rate_limited"),
+    ("synthetic 429 stderr", None,                      ("literal", OC_429_STDERR),        1,    "rate_limited",  "rate_limited"),
 )
 
 

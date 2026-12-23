@@ -1126,7 +1126,7 @@ def row_helpers(row: Row) -> list[str]:
     codex package probes) build their `Row` by hand and name a runner without
     a helper, so `/work/homes/<runner>` was never seeded. That is not inert:
     `install-host --check` row 5 preflights the configured runner, and on
-    opencode `auth list` against an empty home prints `0 credentials` — a
+    opencode `auth list` against an empty home lists no credential — a
     CORRECT refusal of a runner whose stub provider block and stored
     credential were never placed. Measured 2026-09-25 on opencode 1.18.32:
     every discovery and documented-invocation row failed row 5

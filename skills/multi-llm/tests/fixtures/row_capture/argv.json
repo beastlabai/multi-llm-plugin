@@ -31,11 +31,12 @@
   "opencode": [
     "opencode",
     "run",
+    "--standalone",
     "--format",
     "json",
     "--print-logs",
     "--log-level",
-    "ERROR",
+    "error",
     "--model",
     "stub/stub-model",
     "PROMPT_PLACEHOLDER"

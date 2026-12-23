@@ -518,7 +518,7 @@ amount and pass through uncompared. Where a provider differs:
 | gemini | no suffix and no per-run control: define a custom alias with a `thinkingConfig` under `modelConfigs.customAliases` in `~/.gemini/settings.json` (or the project's `.gemini/settings.json`) and list the alias as the model | stays in the name |
 | codex | `-c model_reasoning_effort=<level>` | `max` is advertised per model by `codex debug models` (`supported_reasoning_levels`); `none`/`minimal` are accepted on the wire but advertised by no catalog entry, so pass one only when you mean it |
 | grok | `--reasoning-effort <level>` | per-model support varies |
-| opencode | `run --variant <name>` (names are provider-specific) | resolved or ignored server-side; one model that hangs on a variant is declared in the adapter and loses the suffix with a warning |
+| opencode | `--model <model>#<effort>` (names are model-specific) | opencode refuses the model, and that reviewer fails within seconds; one model that hung on an effort is declared in the adapter and loses the suffix with a warning |
 | kilocode | `run --variant <name>` | **ignored silently**: variants are per model and drift, so check each one against `tests/fixtures/kilocode/model_variants.json` |
 | cline | `--thinking <level>` (does not touch the saved default) | cline exits 1; `xhigh` may be downgraded to `high` on some backends |
 | goose | `GOOSE_THINKING_EFFORT` in the child's environment (goose has no flag) | ignored silently, as is any effort for an OpenRouter model goose does not class as reasoning-capable |
@@ -549,7 +549,7 @@ bound on the true floor, so a flag verified on one recent build is gated per
 flag (the CLI's own `--help`, read once per process) rather than by raising
 the floor. The key is written out on opencode, shipped empty (no ceiling),
 because opencode's npm `latest` has been a prerelease: e.g.
-`max_version_exclusive: "2.0.0"` refuses every slot on 2.0.0 and later.
+`max_version_exclusive: "3.0.0"` refuses every slot on 3.0.0 and later.
 
 ### claude-code keys
 
@@ -613,27 +613,32 @@ deleted.
 ### opencode keys
 
 - **`hermetic: on | auto | off`**. `on` and `auto` run opencode under an
-  empty, run-scoped `XDG_CONFIG_HOME` plus `--pure`, and move
-  `OPENCODE_TEST_HOME` there too, so neither your
-  `~/.config/opencode/opencode.json`, `~/.opencode/` nor the user-level skills
-  under `~/.claude/skills` change the model, agent or permissions a dispatch
-  uses. `XDG_DATA_HOME` (stored logins, `opencode auth list`) and
+  empty, run-scoped `XDG_CONFIG_HOME` with project config switched off, and
+  move `OPENCODE_TEST_HOME` there too, so neither your
+  `~/.config/opencode/opencode.json`, a project's `opencode.json` or
+  `.opencode/`, plugins, nor the user-level skills under `~/.claude/skills`
+  change the model, agent or permissions a dispatch uses. `XDG_DATA_HOME` (stored logins, `opencode auth list`) and
   `XDG_CACHE_HOME` (the model catalog) are kept. It applies to fan-out, `ask`
-  and `agent-readonly` slots; `agent-write` inherits your config. The cost: an
+  and `agent-readonly` slots; `agent-write` inherits your config. Either way
+  the run is kept out of files outside the project
+  ([what a reviewer may touch](hosts.md#what-to-expect)). The cost: an
   MCP server opencode starts also sees the empty config home; `off` restores
   inheritance for that case. Quote the value: YAML 1.1 reads a bare `on` or
   `off` as a boolean.
 - **`config_providers`** is a verbatim opencode `provider` map, without
-  credentials (those stay in `auth.json`). A hermetic run cannot see a provider
+  credentials (those stay in opencode's own store). A hermetic run cannot see a provider
   defined only in your own opencode config, so declare it here; a slot naming
   an undeclared one is refused before spawn rather than failing to resolve the
   model. Built-in providers need nothing here. A declared provider passes the
-  login preflight wherever its key lives: in `auth.json` under its id, in an
+  login preflight wherever its key lives: stored under its id, in an
   `{env:VAR}` reference resolved in the dispatch's own environment (so
   `env_allowlist` applies), or nowhere (a keyless local server); the preflight
-  reads `opencode debug config` before refusing. A built-in provider
+  reads opencode's resolved config (`opencode api --standalone GET
+  /api/config`, kept in memory) before refusing. A built-in provider
   overridden without a key, or with an `{env:VAR}` that is unset, is still
   refused.
+- **`~/.config/opencode/config.json` is not read by opencode 2.** Rename it to
+  `opencode.json`; `doctor` and `--init` say so when you have one.
 - **`opencode/*` models** are opencode Zen's server-side catalog: models.dev
   marks one deprecated and `opencode models` stops listing it, with no opencode
   release involved. `opencode/nemotron-3-ultra-free` went that way by
