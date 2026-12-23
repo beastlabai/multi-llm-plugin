@@ -1,0 +1,589 @@
+{
+  "candidate_digest": "8ac011fa5c77951f8e0b1e897129975397c7545982f6c3fc6774804c6479d554",
+  "exported_at": "20261223T145528Z",
+  "host_version": "2.6.7",
+  "image": {
+    "id": "sha256:e5e2b1f78f5facd7606fd40d32d1f8f1a2937b41da33af37dc8c8f83b5d10252",
+    "installed_versions": {
+      "base_image": {
+        "amd64_manifest_digest": "sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96",
+        "debian_version": "12.15",
+        "digest": "sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8",
+        "ref": "docker.io/library/node:24-bookworm-slim"
+      },
+      "clis": [
+        {
+          "binary": "fx",
+          "enforced": true,
+          "exit": 0,
+          "expected": "0.0.20",
+          "id": "fx",
+          "install": "archive",
+          "installed": "0.0.20",
+          "status": "ok"
+        },
+        {
+          "binary": "junie",
+          "enforced": true,
+          "exit": 0,
+          "expected": "26.12.1",
+          "id": "junie",
+          "install": "archive",
+          "installed": "26.12.1",
+          "status": "ok"
+        },
+        {
+          "binary": "hermes",
+          "enforced": true,
+          "exit": 0,
+          "expected": "1.0.4",
+          "id": "hermes",
+          "install": "archive",
+          "installed": "1.0.4",
+          "status": "ok"
+        },
+        {
+          "binary": "codex",
+          "enforced": true,
+          "exit": 0,
+          "expected": "0.177.4",
+          "id": "codex",
+          "install": "npm",
+          "installed": "0.177.4",
+          "status": "ok"
+        },
+        {
+          "binary": "claude",
+          "enforced": true,
+          "exit": 0,
+          "expected": "2.1.347",
+          "id": "claude-code",
+          "install": "npm",
+          "installed": "2.1.347",
+          "status": "ok"
+        },
+        {
+          "binary": "gemini",
+          "enforced": true,
+          "exit": 0,
+          "expected": "0.73.0",
+          "id": "gemini",
+          "install": "npm",
+          "installed": "0.73.0",
+          "status": "ok"
+        },
+        {
+          "binary": "opencode",
+          "enforced": true,
+          "exit": 0,
+          "expected": "2.6.7",
+          "id": "opencode",
+          "install": "npm",
+          "installed": "2.6.7",
+          "status": "ok"
+        },
+        {
+          "binary": "cline",
+          "enforced": true,
+          "exit": 0,
+          "expected": "3.0.76",
+          "id": "cline",
+          "install": "npm",
+          "installed": "3.0.76",
+          "status": "ok"
+        },
+        {
+          "binary": "kilocode",
+          "enforced": true,
+          "exit": 0,
+          "expected": "7.8.40",
+          "id": "kilocode",
+          "install": "npm",
+          "installed": "7.8.40",
+          "status": "ok"
+        },
+        {
+          "binary": "kimi",
+          "enforced": true,
+          "exit": 0,
+          "expected": "2.10.0",
+          "id": "kimi",
+          "install": "npm",
+          "installed": "2.10.0",
+          "status": "ok"
+        },
+        {
+          "binary": "copilot",
+          "enforced": true,
+          "exit": 0,
+          "expected": "1.0.126",
+          "id": "copilot",
+          "install": "npm",
+          "installed": "1.0.126",
+          "status": "ok"
+        },
+        {
+          "binary": "qwen",
+          "enforced": true,
+          "exit": 0,
+          "expected": "0.30.1",
+          "id": "qwen-code",
+          "install": "npm",
+          "installed": "0.30.1",
+          "status": "ok"
+        },
+        {
+          "binary": "pi",
+          "enforced": true,
+          "exit": 0,
+          "expected": "1.10.0",
+          "id": "pi",
+          "install": "npm",
+          "installed": "1.10.0",
+          "status": "ok"
+        },
+        {
+          "binary": "dsh",
+          "enforced": true,
+          "exit": 0,
+          "expected": "0.3.0-rc.2",
+          "id": "dsh",
+          "install": "npm",
+          "installed": "0.3.0-rc.2",
+          "status": "ok"
+        },
+        {
+          "binary": "aider",
+          "enforced": true,
+          "exit": 0,
+          "expected": "0.86.2",
+          "id": "aider",
+          "install": "pypi",
+          "installed": "0.86.2",
+          "status": "ok"
+        },
+        {
+          "binary": "vibe",
+          "enforced": true,
+          "exit": 0,
+          "expected": "3.2.3",
+          "id": "vibe",
+          "install": "pypi",
+          "installed": "3.2.3",
+          "status": "ok"
+        },
+        {
+          "binary": "goose",
+          "enforced": true,
+          "exit": 0,
+          "expected": "1.63.0",
+          "id": "goose",
+          "install": "archive",
+          "installed": "1.63.0",
+          "status": "ok"
+        },
+        {
+          "binary": "grok",
+          "enforced": true,
+          "exit": 0,
+          "expected": "1.0.112",
+          "id": "grok",
+          "install": "download",
+          "installed": "1.0.112",
+          "status": "ok"
+        },
+        {
+          "binary": "muse",
+          "enforced": true,
+          "exit": 0,
+          "expected": "1.4.28-R10562.1",
+          "id": "muse",
+          "install": "download",
+          "installed": "1.4.28-R10562.1",
+          "status": "ok"
+        },
+        {
+          "binary": "cursor-agent",
+          "enforced": true,
+          "exit": 0,
+          "expected": "2026.12.14-b001b4d",
+          "id": "cursor-agent",
+          "install": "archive",
+          "installed": "2026.12.14-b001b4d",
+          "status": "ok"
+        },
+        {
+          "binary": "agy",
+          "enforced": true,
+          "exit": 0,
+          "expected": "1.5.31",
+          "id": "agy",
+          "install": "archive",
+          "installed": "1.5.31",
+          "status": "ok"
+        },
+        {
+          "binary": "omp",
+          "enforced": true,
+          "exit": 0,
+          "expected": "19.6.1",
+          "id": "omp",
+          "install": "download",
+          "installed": "19.6.1",
+          "status": "ok"
+        }
+      ],
+      "mode": "pinned",
+      "path_shape": [
+        {
+          "binary": "fx",
+          "id": "fx",
+          "path": "/opt/mllm/bin/fx",
+          "status": "ok"
+        },
+        {
+          "binary": "junie",
+          "id": "junie",
+          "path": "/opt/mllm/bin/junie",
+          "status": "ok"
+        },
+        {
+          "binary": "hermes",
+          "id": "hermes",
+          "path": "/opt/mllm/bin/hermes",
+          "status": "ok"
+        },
+        {
+          "binary": "codex",
+          "id": "codex",
+          "path": "/opt/mllm/bin/codex",
+          "status": "ok"
+        },
+        {
+          "binary": "claude",
+          "id": "claude-code",
+          "path": "/opt/mllm/bin/claude",
+          "status": "ok"
+        },
+        {
+          "binary": "gemini",
+          "id": "gemini",
+          "path": "/opt/mllm/bin/gemini",
+          "status": "ok"
+        },
+        {
+          "binary": "opencode",
+          "id": "opencode",
+          "path": "/opt/mllm/bin/opencode",
+          "status": "ok"
+        },
+        {
+          "binary": "cline",
+          "id": "cline",
+          "path": "/opt/mllm/bin/cline",
+          "status": "ok"
+        },
+        {
+          "binary": "kilocode",
+          "id": "kilocode",
+          "path": "/opt/mllm/bin/kilocode",
+          "status": "ok"
+        },
+        {
+          "binary": "kimi",
+          "id": "kimi",
+          "path": "/opt/mllm/bin/kimi",
+          "status": "ok"
+        },
+        {
+          "binary": "copilot",
+          "id": "copilot",
+          "path": "/opt/mllm/bin/copilot",
+          "status": "ok"
+        },
+        {
+          "binary": "qwen",
+          "id": "qwen-code",
+          "path": "/opt/mllm/bin/qwen",
+          "status": "ok"
+        },
+        {
+          "binary": "pi",
+          "id": "pi",
+          "path": "/opt/mllm/bin/pi",
+          "status": "ok"
+        },
+        {
+          "binary": "dsh",
+          "id": "dsh",
+          "path": "/opt/mllm/bin/dsh",
+          "status": "ok"
+        },
+        {
+          "binary": "aider",
+          "id": "aider",
+          "path": "/opt/mllm/bin/aider",
+          "status": "ok"
+        },
+        {
+          "binary": "vibe",
+          "id": "vibe",
+          "path": "/opt/mllm/bin/vibe",
+          "status": "ok"
+        },
+        {
+          "binary": "goose",
+          "id": "goose",
+          "path": "/opt/mllm/bin/goose",
+          "status": "ok"
+        },
+        {
+          "binary": "grok",
+          "id": "grok",
+          "path": "/opt/mllm/bin/grok",
+          "status": "ok"
+        },
+        {
+          "binary": "muse",
+          "id": "muse",
+          "path": "/opt/mllm/bin/muse",
+          "status": "ok"
+        },
+        {
+          "binary": "cursor-agent",
+          "id": "cursor-agent",
+          "path": "/opt/mllm/bin/cursor-agent",
+          "status": "ok"
+        },
+        {
+          "binary": "agy",
+          "id": "agy",
+          "path": "/opt/mllm/bin/agy",
+          "status": "ok"
+        },
+        {
+          "binary": "omp",
+          "id": "omp",
+          "path": "/opt/mllm/bin/omp",
+          "status": "ok"
+        }
+      ],
+      "platform": "linux/amd64",
+      "toolchain": [
+        {
+          "binary": "node",
+          "enforced": true,
+          "exit": 0,
+          "expected": "24.24.0",
+          "id": "node",
+          "install": "base",
+          "installed": "24.24.0",
+          "status": "ok"
+        },
+        {
+          "binary": "npm",
+          "enforced": true,
+          "exit": 0,
+          "expected": "11.21.3",
+          "id": "npm",
+          "install": "base",
+          "installed": "11.21.3",
+          "status": "ok"
+        },
+        {
+          "binary": "uv",
+          "enforced": true,
+          "exit": 0,
+          "expected": "0.13.5",
+          "id": "uv",
+          "install": "download",
+          "installed": "0.13.5",
+          "status": "ok"
+        },
+        {
+          "binary": "python3",
+          "enforced": false,
+          "exit": 0,
+          "expected": "3.11.2",
+          "id": "python3",
+          "install": "base",
+          "installed": "3.11.2",
+          "status": "ok"
+        },
+        {
+          "binary": "git",
+          "enforced": false,
+          "exit": 0,
+          "expected": "2.39.5",
+          "id": "git",
+          "install": "base",
+          "installed": "2.39.5",
+          "status": "ok"
+        },
+        {
+          "binary": "ps",
+          "enforced": false,
+          "exit": 0,
+          "expected": "4.0.2",
+          "id": "procps",
+          "install": "base",
+          "installed": "4.0.2",
+          "status": "ok"
+        }
+      ]
+    },
+    "opencode_installed": "2.6.7",
+    "payload_digest": "8ac011fa5c77951f8e0b1e897129975397c7545982f6c3fc6774804c6479d554",
+    "tag": "mllm-e2e:opencode-gate"
+  },
+  "kind": "opencode-release-gate",
+  "posture": {
+    "pass": true,
+    "posture_yaml_matches_head": true,
+    "posture_yaml_sha256": "629628c3a232a2c2ab8066e900f27c1311bb6223974644a2ea95609196a026c7",
+    "scenarios": {
+      "opencode-package-gate-cancellation": {
+        "host_captured": true,
+        "inside": true,
+        "mismatches": []
+      },
+      "opencode-package-gate-completion": {
+        "host_captured": true,
+        "inside": true,
+        "mismatches": []
+      },
+      "opencode-package-gate-detach": {
+        "host_captured": true,
+        "inside": true,
+        "mismatches": []
+      },
+      "opencode-package-gate-init-status": {
+        "host_captured": true,
+        "inside": true,
+        "mismatches": []
+      },
+      "opencode-package-gate-supervision": {
+        "host_captured": true,
+        "inside": true,
+        "mismatches": []
+      }
+    }
+  },
+  "registry": "https://registry.npmjs.org",
+  "rehearsal": false,
+  "row8": {
+    "ran": "local",
+    "run_id": "20261223T145318Z",
+    "since": "20261223T145318Z"
+  },
+  "rows": {
+    "1": "pass",
+    "2": "pass",
+    "3": "pass",
+    "4": "pass",
+    "5": "pass",
+    "5b": "pass",
+    "6": "pass",
+    "7": "pass",
+    "8": "pass",
+    "9": "pass"
+  },
+  "scenarios": [
+    {
+      "graded": true,
+      "grader": "grade_init_status",
+      "image_id": "sha256:e5e2b1f78f5facd7606fd40d32d1f8f1a2937b41da33af37dc8c8f83b5d10252",
+      "outcome": "pass",
+      "pass": true,
+      "record": "20261223T145318Z-opencode-package-gate-init-status.json",
+      "row": "opencode-package-gate-init-status",
+      "run_id": "20261223T145318Z",
+      "scenario": "init-status",
+      "session": "457aa57e85cc4dd19e163df483ad9f37",
+      "verify_record": {
+        "exit": 0,
+        "output": "verify-record: MATCH \u2014 29 files, aggregate af07d09a4a8576a9\u2026",
+        "verdict": "MATCH"
+      }
+    },
+    {
+      "graded": true,
+      "grader": "grade_detach",
+      "image_id": "sha256:e5e2b1f78f5facd7606fd40d32d1f8f1a2937b41da33af37dc8c8f83b5d10252",
+      "outcome": "pass",
+      "pass": true,
+      "record": "20261223T145318Z-opencode-package-gate-detach.json",
+      "row": "opencode-package-gate-detach",
+      "run_id": "20261223T145318Z",
+      "scenario": "detach",
+      "session": "457aa57e85cc4dd19e163df483ad9f37",
+      "verify_record": {
+        "exit": 0,
+        "output": "verify-record: MATCH \u2014 40 files, aggregate 841b566a3a72803d\u2026",
+        "verdict": "MATCH"
+      }
+    },
+    {
+      "graded": true,
+      "grader": "grade_supervision",
+      "image_id": "sha256:e5e2b1f78f5facd7606fd40d32d1f8f1a2937b41da33af37dc8c8f83b5d10252",
+      "outcome": "pass",
+      "pass": true,
+      "record": "20261223T145318Z-opencode-package-gate-supervision.json",
+      "row": "opencode-package-gate-supervision",
+      "run_id": "20261223T145318Z",
+      "scenario": "supervision",
+      "session": "457aa57e85cc4dd19e163df483ad9f37",
+      "verify_record": {
+        "exit": 0,
+        "output": "verify-record: MATCH \u2014 40 files, aggregate bbad4fa99c503135\u2026",
+        "verdict": "MATCH"
+      }
+    },
+    {
+      "graded": true,
+      "grader": "grade_completion",
+      "image_id": "sha256:e5e2b1f78f5facd7606fd40d32d1f8f1a2937b41da33af37dc8c8f83b5d10252",
+      "outcome": "pass",
+      "pass": true,
+      "record": "20261223T145318Z-opencode-package-gate-completion.json",
+      "row": "opencode-package-gate-completion",
+      "run_id": "20261223T145318Z",
+      "scenario": "completion",
+      "session": "457aa57e85cc4dd19e163df483ad9f37",
+      "verify_record": {
+        "exit": 0,
+        "output": "verify-record: MATCH \u2014 40 files, aggregate 0106a9f43be890df\u2026",
+        "verdict": "MATCH"
+      }
+    },
+    {
+      "graded": true,
+      "grader": "grade_cancellation",
+      "image_id": "sha256:e5e2b1f78f5facd7606fd40d32d1f8f1a2937b41da33af37dc8c8f83b5d10252",
+      "outcome": "pass",
+      "pass": true,
+      "record": "20261223T145318Z-opencode-package-gate-cancellation.json",
+      "row": "opencode-package-gate-cancellation",
+      "run_id": "20261223T145318Z",
+      "scenario": "cancellation",
+      "session": "457aa57e85cc4dd19e163df483ad9f37",
+      "verify_record": {
+        "exit": 0,
+        "output": "verify-record: MATCH \u2014 35 files, aggregate 034d0b6c4d43e92c\u2026",
+        "verdict": "MATCH"
+      }
+    }
+  ],
+  "schema": 1,
+  "session": "457aa57e85cc4dd19e163df483ad9f37",
+  "sha": "f127f6d8bf79861b6c823e936cc954a0928105fa",
+  "tag": "opencode-v0.1.18",
+  "tarball": {
+    "file_count": 343,
+    "integrity": "sha512-3RBHPnqawpv8Z9SNPHlULqAXauqrUbgCyjAYPHUyUdVWgx+J3f/9NuUmbVun1atNL3BZ587STO2l0g0Tmtl8vA==",
+    "name": "opencode-multi-llm-0.1.18.tgz",
+    "sha256": "d3c61a97bb52e563588419738fc2a2294986e108a93d102a66529015f3340343"
+  },
+  "version": "0.1.18"
+}
