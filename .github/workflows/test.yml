@@ -37,7 +37,11 @@ jobs:
     # then hit its 180-minute cap at 99% while still passing tests (Ubuntu 42,
     # macOS 80 on the same push), and Windows runner speed varies a lot from run
     # to run. Hence 240: still well short of six hours, with room for that spread.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 240 || 120 }}
+    #
+    # macOS followed in 2026-12: passing runs took 107 to 119 min, and four were
+    # cut at its 120-minute cap (at 87% on 2026-12-23, on a slow runner, with two
+    # failures the cancelled job never named). Hence 180.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 240 || matrix.os == 'macos-latest' && 180 || 120 }}
     steps:
       # Actions are pinned by commit SHA, not by tag, for the reason the publish
       # workflow spells out: `@v4`/`@v5` are mutable refs the action owner can

@@ -8463,7 +8463,8 @@ class TestCheckRouteDetection:
         assert (route.resolved, route.outdated, route.missing_entry) == (False, False, missing)
         result = self._check(home)
         row = result.row(host_install.ROW_PRESENT)
-        assert not row.ok and str(missing) in row.detail and "older" not in row.detail
+        assert not row.ok and str(missing) in row.detail
+        assert not re.search(r"\bolder\b", row.detail)  # macOS: /private/var/folders/...
         assert "install-host" not in row.fix
         if installed:
             copy = home / ".cache" / "opencode" / "npm" / spec
