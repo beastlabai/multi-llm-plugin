@@ -765,7 +765,10 @@ class TestOpenCodeAuthList:
     @pytest.mark.parametrize("stdout", [
         "", "not json", "0 credentials", "null", "{}", '{"connections": []}', "[1]", "[null]",
         '[{"id": "x"}]', '[{"id": "x", "connections": []}]', '[{"id": "x", "connections": "y"}]',
-        '[{"id": "x", "connections": [{}]}]', '[{"id": "x", "connections": [1]}]', "[" * 100000,
+        '[{"id": "x", "connections": [{}]}]', '[{"id": "x", "connections": [1]}]',
+        # An id of its own: pytest puts the id in an environment variable, and
+        # Windows takes no more than 32,767 characters in one.
+        pytest.param("[" * 100000, id="too-deep"),
         *(json.dumps([{**entry, "connections": [{"type": "env"}]}])
           for entry in ({}, {"id": None}, {"id": 7}, {"id": ""}, {"id": "  "}, {"id": ["x"]},
                         {"id": {"a": 1}}, {"id": True})),

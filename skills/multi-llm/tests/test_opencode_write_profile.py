@@ -468,7 +468,7 @@ class TestTheInheritedValue:
     @pytest.mark.parametrize("value,why", [
         ('{"provider": {"x": "' + SENTINEL + '"}', "not valid JSON"),
         ("{'k': '" + SENTINEL + "'}", "not valid JSON"),
-        ("[" * 100_000 + SENTINEL, "not valid JSON"),
+        ("[" * 30_000 + SENTINEL, "not valid JSON"),  # Windows: 32,767 at most in a variable
         (json.dumps([SENTINEL]), "not a JSON object"),
         (json.dumps(SENTINEL), "not a JSON object"),
         ("null", "not a JSON object"),

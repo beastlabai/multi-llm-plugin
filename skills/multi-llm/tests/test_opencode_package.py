@@ -2102,7 +2102,8 @@ class TestUvPreflight:
 _STUB_SITECUSTOMIZE = '''\
 import os, runpy, sys, traceback
 
-script = os.environ.get("MLLM_STUB_SCRIPT")
+# Taken out of the environment: a Python the script starts is not the stub.
+script = os.environ.pop("MLLM_STUB_SCRIPT", None)
 if script:
     # What a shebang script gets on POSIX: UTF-8 (the plugin decodes utf8) and a
     # bare "\\n" (Windows would write "\\r\\n" into the pipe).
