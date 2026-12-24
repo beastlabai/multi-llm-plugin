@@ -82,8 +82,8 @@ opencode plugin list
 found the package and could not load it, most often because it is a version for
 1.x. Right after a restart the list is empty while OpenCode is still loading, so
 run it again after about 15 seconds. If there is still no line, it was not
-installed: the version does not exist on npm, or the first start had no network. The exit code of `opencode run` is 0
-either way.
+installed: the version does not exist on npm, or the first start had no network.
+The exit code of `opencode run` is 0 either way.
 
 ### `/multi-llm` runs something else
 

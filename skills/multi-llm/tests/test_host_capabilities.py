@@ -633,10 +633,15 @@ class TestConservativeResolution:
     #: by the shell tool outlived the `opencode run` that started it, and a
     #: foreground command is moved to the background after 120 s. No subagent was
     #: dispatched and nothing was asked, so `subagents` and `ask` stay documented.
-    #: No printed next command was handed to a fresh session, and no registry
-    #: install exists for 2.x, so `next_command` and `package` are documented
-    #: too. The opencode runs named below were on 1.x: they are history, and
+    #: No printed next command was handed to a fresh session, so `next_command`
+    #: is documented too. The opencode runs on 1.x named below are history, and
     #: they back no cell of the row.
+    #:
+    #: opencode 2.6.7, 2026-12-23, the first npm release for 2.x
+    #: (opencode-v0.1.18): the public install into a stock container passed all
+    #: eight first-release criteria in
+    #: records/20261223T182026Z-opencode-release-network-check.json. It promotes
+    #: `package`.
     #:
     #: codex 0.146.0 and opencode 1.18.18, 2026-08-24, the container
     #: documented-invocation row (`tests/test_container_documented_invocation.py`,
@@ -717,7 +722,7 @@ class TestConservativeResolution:
         },
         "opencode": {
             "shim", "installable", "install_paths", "reload", "arguments",
-            "detach", "multi_turn", "invocation",
+            "detach", "multi_turn", "invocation", "package",
         },
     }
 
