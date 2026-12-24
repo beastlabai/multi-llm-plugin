@@ -514,21 +514,19 @@ hosts:
     # `skills/multi-llm/pyproject.toml`, which ships inside the tarball, and
     # `test_version_source_is_singular` asserts the chain. It is the candidate.
     #
-    # NO `public_version`: that key names a version a user may pin, and none
-    # exists. Every version on npm, 0.1.17 the newest, is a plugin for opencode
-    # 1.x; 2.x refuses it ("Plugin must export a default definition with an id
-    # and an effect or setup function"). So `provenance.package` is `documented`,
-    # and the generated paragraph names a local package directory and no npm
-    # spec. The key comes back in the edit that promotes the row, with the first
-    # version whose registry record validates on 2.x. Until then that release is
-    # a "first" one to registry_record.py: there is no pin to upgrade from,
-    # which is so, because no older version loads there.
+    # `public_version` is the version the docs tell a user to pin: the last one
+    # whose public npm install was checked. It trails `version`, and moves only
+    # after a release's registry record validates. 0.1.18 is the first version
+    # for opencode 2.x. 0.1.17 and older are plugins for 1.x, and 2.x refuses
+    # them ("Plugin must export a default definition with an id and an effect or
+    # setup function").
     #
-    # The row was `verified` on 1.x, and those records stay as they are:
+    # The registry records (tests/container/records/
+    # <UTC>-opencode-release-network-check.json):
     #   0.1.1  opencode 1.19.4  20261026T175524Z   0.1.3  1.19.5  20261030T214755Z
     #   0.1.4  opencode 1.19.5  20261101T061412Z   0.1.8  1.19.5  20261112T160945Z
     #   0.1.9  opencode 1.19.5  20261115T105854Z   0.1.17 1.19.6  20261216T155154Z
-    # (tests/container/records/<UTC>-opencode-release-network-check.json).
+    #   0.1.18 opencode 2.6.7   20261223T182026Z
     #
     # `update: pinned-spec`: an exact version is never re-resolved, so moving the
     # pin is the upgrade. (`name@latest` and a range do move by themselves on
@@ -537,7 +535,8 @@ hosts:
     package:
       registry: npm
       name: opencode-multi-llm
-      version: "0.1.18"
+      version: "0.1.19"
+      public_version: "0.1.18"     # the pin the docs recommend.
       config_key: plugins          # the 1.x spelling `plugin` is still read, and
                                    # its entries load before those of `plugins`.
       provides: [command, tool]
@@ -641,7 +640,7 @@ hosts:
       reload: verified
       arguments: verified
       headless_invocation: documented
-      package: documented
+      package: verified
       invocation: verified
       # Verified on 1.x (T10, 2026-10-01): a printed command handed to a fresh
       # session dispatched the next phase. Not repeated on 2.x.

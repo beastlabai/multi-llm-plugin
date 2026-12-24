@@ -122,24 +122,29 @@ Updating, uninstalling, platform support and troubleshooting are in [docs/hosts.
 
 Needs opencode 2.6.7 or newer and `uv` on `PATH`. OpenCode 1.x is no longer supported: [move to OpenCode 2](docs/hosts.md#moving-from-opencode-1x) first (`opencode upgrade --major`).
 
-1. **Install the `/multi-llm` command** from a checkout. It writes one file, `~/.config/opencode/commands/multi-llm.md`, and an open session picks it up by itself:
+1. **Add the npm package** [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm) to the `plugins` list in `~/.config/opencode/opencode.json` (create the file if you have none). Keep the exact version:
 
-   ```bash
-   git clone https://github.com/beastlabai/multi-llm-plugin
-   SKILL="$PWD/multi-llm-plugin/skills/multi-llm"
-   uv run --frozen --no-dev --project "$SKILL" -- python "$SKILL/multi_llm.py" install-host opencode
+   ```json
+   { "plugins": ["opencode-multi-llm@0.1.18"] }
    ```
 
-2. **Run `--init` once per repository,** then use it:
+2. **Restart OpenCode** while online, then check that it loaded - a plugin that fails to load gives no error:
+
+   ```bash
+   opencode service restart
+   opencode plugin list        # "multi-llm" in the ID column = loaded
+   ```
+
+   Right after a restart the list says `No plugins found` while OpenCode is still loading. Run it again after about 15 seconds.
+
+3. **Run `--init` once per repository,** then use it:
 
    ```text
    /multi-llm --init
    /multi-llm plans/my-feature.md
    ```
 
-Keep the checkout: the command runs from it, and `git pull` updates it. After moving it, or when a pull changes the command file, run `install-host opencode` again.
-
-**The npm package** [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm) has no release for OpenCode 2 yet that has passed the check of a public install. 0.1.17 and older are plugins for 1.x, and OpenCode 2 does not load them; the first version for OpenCode 2 is 0.1.18. [docs/hosts.md](docs/hosts.md#opencode-npm-route) has the local-build route, and the same page covers [running OpenCode from a script](docs/hosts.md#opencode-in-scripts) and uninstalling.
+To update, change the version and restart. Linux is verified; macOS and Windows are untested on this route. [docs/hosts.md](docs/hosts.md#opencode-npm-route) covers installing from a checkout instead, troubleshooting and uninstalling, and the same page covers [running OpenCode from a script](docs/hosts.md#opencode-in-scripts).
 
 ### 1.4 Configure providers
 

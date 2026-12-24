@@ -111,17 +111,17 @@ Headless, with no interactive session, the command is spelled differently: `open
 /multi-llm --review-code plans/my-feature.md
 ```
 
-**`opencode` — install via npm (no release for this opencode yet)** — documented
+**`opencode` — install via npm** — verified
 
-A second route on `opencode`, and the one this documentation will recommend once it works from npm. **No published install has been verified on opencode 2.6.7 or newer yet**: a version published for an older opencode is refused at load, so do not list the package by its npm name. Until then use the `install-host` route above, or build the package from this repository and list its **directory**.
+The recommended route on `opencode`: one config edit, no shell bootstrap, and no baked path that goes stale on an update — the plugin resolves its own location at every startup.
 
-To use a local build, run `make opencode-stage` in a checkout and add the directory to the host config (`~/.config/opencode/opencode.json`):
+Add it to the host config (`~/.config/opencode/opencode.json`):
 
 ```json
-{ "plugins": ["<checkout>/packaging/opencode"] }
+{ "plugins": ["opencode-multi-llm@0.1.18"] }
 ```
 
-Needs opencode 2.6.7 or newer. A local build is upgraded by building it again and running `opencode service restart`. It provides a slash command and a model-callable tool, and you invoke it as `/multi-llm <the same arguments the Claude Code skill takes>`, or by calling the `multi_llm` tool directly.
+Needs opencode 2.6.7 or newer. Keep an exact version in the entry: it never changes by itself, and upgrading is changing it. It provides a slash command and a model-callable tool, and you invoke it as `/multi-llm <the same arguments the Claude Code skill takes>`, or by calling the `multi_llm` tool directly.
 
 Then configure providers once per repository: `/multi-llm --init` writes `<git-root>/.multi-llm/providers.yaml`, outside the package, where no upgrade touches it.
 
@@ -210,7 +210,7 @@ multi-llm needs **opencode 2.6.7 or newer**, as the host you type `/multi-llm` i
 1. **Upgrade:** `opencode upgrade --major`. A plain `opencode upgrade` stays on 1.x.
 2. **Rename `config.json`.** OpenCode 1.x also read `~/.config/opencode/config.json`. OpenCode 2 reads only `opencode.json` and `opencode.jsonc`, and says nothing about the other file, so your providers and models are simply missing. `multi_llm.py doctor`, `--init` and `install-host opencode --check` tell you when you have one.
 3. **Remove the old plugin entry.** `opencode-multi-llm` 0.1.17 and older are plugins for 1.x, and OpenCode 2 does not load them. Delete the entry from the `plugin` list of your OpenCode config.
-4. **Install the command file:** `install-host opencode` ([above](#per-host-quickstart)). If you already had it, run it again.
+4. **Install the version for OpenCode 2:** add [the npm package](#opencode-npm-route) to the `plugins` list. If you use the command file instead, run `install-host opencode` again ([above](#per-host-quickstart)).
 
 `opencode plugin list` shows which plugins OpenCode loaded: a `-` in the ID column means that one did not load.
 
@@ -245,7 +245,16 @@ kill $server
 
 ## OpenCode npm route
 
-**No release for OpenCode 2 has passed the check of a public npm install yet.** Every version of [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm) up to 0.1.17 is a plugin for OpenCode 1.x, and OpenCode 2 refuses to load it. The first version for OpenCode 2 is 0.1.18. Until this page recommends one, use `install-host opencode` or a local build.
+The README has the install steps; this section covers what they don't. The route is published: [`opencode-multi-llm`](https://www.npmjs.com/package/opencode-multi-llm) is on npm, and 0.1.18 is its first version for OpenCode 2. Every version up to 0.1.17 is a plugin for OpenCode 1.x, and OpenCode 2 refuses to load it. `install-host opencode`, the file route above, remains the alternative.
+
+**Floors.**
+- **opencode 2.6.7 or newer.** OpenCode 2 does not enforce the package's `engines` field; multi-llm's own version check refuses an older one.
+- **`uv` on `PATH`,** any version. It supplies Python 3.10 or newer itself.
+- **Platforms.** Linux is verified: 0.1.18 was installed from npm into a fresh container and checked on opencode 2.6.7. macOS and Windows are untested on this route.
+
+**First run.** The first start after an install or a version change downloads the package from npm. The first `/multi-llm` after that builds the package's Python environment. Both need the network; the second can use a warm `~/.cache/uv` instead.
+
+**Upgrade.** Change the pinned version and run `opencode service restart`. Pin a version this page or npm names: one that does not exist on npm is not installed, and OpenCode does not say so.
 
 **Local build: name the directory, never the `.tgz`.** `make opencode-package` in a checkout builds the package into `packaging/opencode/`. Add that **directory** (or a `file://` URL of it) to `~/.config/opencode/opencode.json`:
 
@@ -253,19 +262,19 @@ kill $server
 { "plugins": ["/abs/path/to/packaging/opencode"] }
 ```
 
-After building again, run `opencode service restart`. `uv` must be on `PATH`; the first `/multi-llm` builds the package's Python environment and needs the network or a warm `~/.cache/uv`.
+After building again, run `opencode service restart`.
 
-**Checking that it loaded.** `opencode plugin list` prints `multi-llm` in the ID column. A `-` there means the package was found and did not load.
+**Checking that it loaded.** `opencode plugin list` prints `multi-llm` in the ID column. A `-` there means the package was found and did not load, most often because it is a version for 1.x. Right after a restart the list is empty while OpenCode is still loading, so run it again after about 15 seconds. If there is still no line, it was not installed: npm has no such version, or the first start had no network.
 
 **One route at a time.** A `multi-llm.md` command file hides the plugin's `/multi-llm`: the file runs, the plugin's command does not, and OpenCode does not say so. The `multi_llm` tool stays available. `install-host opencode --check` reports it. To use the plugin, run `uninstall-host opencode`.
 
 **Configuration.** Once per repository, run `/multi-llm --init`. It writes `<git-root>/.multi-llm/providers.yaml`, outside the package, where no upgrade touches it.
 
-**Uninstall.** Delete the entry from the `plugins` list. Your `.multi-llm/providers.yaml` is not touched. The old 1.x downloads in `~/.cache/opencode/packages/` are not used by OpenCode 2 and can be deleted.
+**Uninstall.** Delete the entry from the `plugins` list. Your `.multi-llm/providers.yaml` is not touched. The installed copy stays in `~/.cache/opencode/npm/` until you delete it. The old 1.x downloads in `~/.cache/opencode/packages/` are not used by OpenCode 2 and can be deleted.
 
 **A `0.0.0-stage` version on npm** is npm's own placeholder from the package's first publish, not a release. Never pin it.
 
-The package's own page is [`packaging/opencode/README.md`](../packaging/opencode/README.md).
+The package's own page is [on npm](https://www.npmjs.com/package/opencode-multi-llm). [Its source in this repository](../packaging/opencode/README.md) describes the next release, and can name a version npm does not have yet.
 
 ## Linux sandboxed CLIs
 
