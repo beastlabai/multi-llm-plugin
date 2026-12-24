@@ -652,6 +652,14 @@ gate refuses this account, so their existing model IDs are retained rather
 than inferred from another provider's catalog. Grok's unauthenticated native
 listing still names 4.6; OpenRouter's 4.7 does not establish a native CLI ID.
 
+The 2026-12-24 refresh moves the menus to Claude Opus 5.6 and Sonnet 5.6, Gemini
+Helium (in place of Hydrogen) and GPT-6.x in Cursor's listing, and adds Mistral 5
+Flash (a preview) and Amazon Ergo 1.0 to Kilo's menu; neither is a default. Ergo
+publishes no variants, so it takes no suffix. The Claude default stays Fable 5.2.
+Cursor's ids come from `cursor-agent --list-models` run that day; it has no parser
+here, so no snapshot checks them. Antigravity and Muse ids are unchanged and unverified,
+and the Gemini CLI has no listing to confirm `gemini-helium`.
+
 ### Vibe agent compatibility
 
 Vibe 3 removes the `plan` agent. The adapter selects `--agent ask` and

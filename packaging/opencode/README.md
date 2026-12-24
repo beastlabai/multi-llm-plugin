@@ -13,7 +13,7 @@ made for 1.x.
 Add the plugin to your OpenCode config, `~/.config/opencode/opencode.json`:
 
 ```json
-{ "plugins": ["opencode-multi-llm@0.1.19"] }
+{ "plugins": ["opencode-multi-llm@0.1.20"] }
 ```
 
 Then `/multi-llm plans/my-feature.md` in a session.
@@ -98,7 +98,7 @@ OpenCode keeps each version in a directory of its own. Delete it while you are
 online, then start OpenCode again to install that version afresh:
 
 ```bash
-rm -rf ~/.cache/opencode/npm/opencode-multi-llm@0.1.19
+rm -rf ~/.cache/opencode/npm/opencode-multi-llm@0.1.20
 opencode service restart
 ```
 

@@ -266,7 +266,7 @@ class TestD2aGuard:
                     "gemini": [
                         "gemini-4-carbon",
                         "gemini-4-neon",
-                        "gemini-4-hydrogen",
+                        "gemini-helium",
                         "gemini-3.8-flash",
                         "gemini-3.5-flash-lite",
                         "gemini-flash-latest",
@@ -279,7 +279,7 @@ class TestD2aGuard:
                     "gemini": [
                         "gemini-4-carbon",
                         "gemini-4-neon",
-                        "gemini-4-hydrogen",
+                        "gemini-helium",
                         "gemini-3.8-flash",
                         "gemini-3.5-flash-lite",
                         "gemini-flash-latest",

@@ -535,7 +535,7 @@ hosts:
     package:
       registry: npm
       name: opencode-multi-llm
-      version: "0.1.19"
+      version: "0.1.20"
       public_version: "0.1.18"     # the pin the docs recommend.
       config_key: plugins          # the 1.x spelling `plugin` is still read, and
                                    # its entries load before those of `plugins`.

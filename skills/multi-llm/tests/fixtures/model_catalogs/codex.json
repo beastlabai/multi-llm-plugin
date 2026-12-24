@@ -1,6 +1,6 @@
 {
-  "captured": "2026-12-15",
-  "cli_version": "codex-cli 0.177.4",
+  "captured": "2026-12-24",
+  "cli_version": "codex-cli 0.180.0",
   "command": "codex debug models --bundled",
   "ids": [
     "codex-auto-review",

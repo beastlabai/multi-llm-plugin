@@ -1,15 +1,15 @@
 {
   "_provenance": {
-    "captured": "2026-12-15",
-    "cli_version": "kilocode 7.8.40",
+    "captured": "2026-12-24",
+    "cli_version": "kilocode 7.10.0",
     "commands": [
       "kilocode models openrouter --refresh --verbose",
       "kilocode models kilo --verbose"
     ],
     "credential_free": true,
     "coverage": {
-      "openrouter": "17/343",
-      "kilo": "1/412"
+      "openrouter": "21/361",
+      "kilo": "1/428"
     },
     "scope": "OpenRouter and Kilo backend model ids named in base providers.yaml (defaults.models and providers.kilocode.models). Native openai/google entries have no variant suffix; those backends are not enabled on the capture host.",
     "note": "`variants` is the per-model list `kilocode run --variant <name>` accepts. An unsupported variant is SILENTLY IGNORED by the CLI, which is why this capture exists: nothing at run time reports the mistake."
@@ -20,6 +20,7 @@
       "low",
       "max"
     ],
+    "openrouter/amazon/ergo-1.0": [],
     "openrouter/anthropic/claude-fable-5.2": [
       "high",
       "low",
@@ -27,7 +28,14 @@
       "medium",
       "xhigh"
     ],
-    "openrouter/anthropic/claude-sonnet-5.5": [
+    "openrouter/anthropic/claude-opus-5.6": [
+      "high",
+      "low",
+      "max",
+      "medium",
+      "xhigh"
+    ],
+    "openrouter/anthropic/claude-sonnet-5.6": [
       "high",
       "low",
       "max",
@@ -56,6 +64,13 @@
       "medium",
       "xhigh"
     ],
+    "openrouter/google/gemini-helium": [
+      "high",
+      "low",
+      "medium",
+      "minimal",
+      "xhigh"
+    ],
     "openrouter/meta/muse-wonder": [
       "high",
       "low",
@@ -70,6 +85,11 @@
       "max",
       "medium",
       "xhigh"
+    ],
+    "openrouter/mistralai/mistral-5-flash": [
+      "high",
+      "low",
+      "max"
     ],
     "openrouter/moonshotai/kimi-k3.1-pro": [
       "high",
