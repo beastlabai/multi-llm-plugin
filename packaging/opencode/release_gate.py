@@ -124,7 +124,6 @@ IMAGE_INSTALLED_REPORT = "/opt/mllm/lock/cli-versions.installed.json"
 _STAMP = common_gate.STAMP_RE
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 _SHA = re.compile(r"[0-9a-f]{40}")
-_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 GateError = common_gate.GateError

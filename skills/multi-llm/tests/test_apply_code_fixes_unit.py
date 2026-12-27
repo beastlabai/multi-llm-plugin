@@ -27,7 +27,6 @@ from apply_code_fixes_orchestrator import (
     format_fix_for_output,
     main,
     _parse_g_format_id,
-    _apply_edited_descriptions_to_groups,
     build_issue_to_group_map,
     find_edited_issue_descriptions,
     merge_edited_issue_descriptions,
@@ -1321,142 +1320,10 @@ class TestFilterUserSkippedGroups:
         assert count == 2
 
 
-# ── TestApplyEditedDescriptionsToGroups ──────────────────────────────
-
-class TestApplyEditedDescriptionsToGroups:
-    """Tests for _apply_edited_descriptions_to_groups helper."""
-
-    @staticmethod
-    def _make_groups():
-        """Create sample groups with suggestions for testing."""
-        return [
-            {
-                "theme": "Performance",
-                "suggestions": [
-                    {"title": "Optimize loop", "desc": "Original description 1"},
-                    {"title": "Cache results", "desc": "Original description 2"},
-                ],
-            },
-            {
-                "theme": "Security",
-                "suggestions": [
-                    {"title": "Sanitize input", "desc": "Original description 3"},
-                ],
-            },
-        ]
-
-    def test_g_format_key_applies_edit(self):
-        """G-format key like 'G1S1' should update the matching suggestion desc."""
-        groups = self._make_groups()
-        count, log = _apply_edited_descriptions_to_groups(
-            groups, {"G1S1": "Updated description"}
-        )
-        assert count == 1
-        assert groups[0]["suggestions"][0]["desc"] == "Updated description"
-        assert groups[0]["suggestions"][0].get("_description_edited") is True
-        assert groups[0]["suggestions"][0].get("_original_desc") == "Original description 1"
-
-    def test_integer_key_fallback(self, capsys):
-        """Integer string key like '2' should update group 2 suggestion 1."""
-        groups = self._make_groups()
-        count, log = _apply_edited_descriptions_to_groups(
-            groups, {"2": "New security desc"}
-        )
-        assert count == 1
-        assert groups[1]["suggestions"][0]["desc"] == "New security desc"
-        captured = capsys.readouterr()
-        assert "WARNING" in captured.err  # plain integer triggers warning
-
-    def test_invalid_key_skipped(self):
-        """Invalid/unparseable key is skipped, no changes made."""
-        groups = self._make_groups()
-        count, log = _apply_edited_descriptions_to_groups(
-            groups, {"XYZ": "Should not apply"}
-        )
-        assert count == 0
-        assert len(log) == 0
-        # Original descriptions unchanged
-        assert groups[0]["suggestions"][0]["desc"] == "Original description 1"
-
-    def test_out_of_range_indices_skipped_with_warning(self, capsys):
-        """Out-of-range group/suggestion index emits warning and skips."""
-        groups = self._make_groups()
-        count, log = _apply_edited_descriptions_to_groups(
-            groups, {"G10S1": "Out of range"}
-        )
-        assert count == 0
-        assert len(log) == 0
-        captured = capsys.readouterr()
-        assert "WARNING" in captured.err
-        assert "out of range" in captured.err
-
-    def test_out_of_range_suggestion_index_skipped_with_warning(self, capsys):
-        """Out-of-range suggestion index within a valid group emits warning."""
-        groups = self._make_groups()
-        count, log = _apply_edited_descriptions_to_groups(
-            groups, {"G1S10": "Out of range suggestion"}
-        )
-        assert count == 0
-        captured = capsys.readouterr()
-        assert "WARNING" in captured.err
-        assert "out of range" in captured.err
-
-    def test_idempotent_reapply_returns_zero(self):
-        """Re-applying the same description is a no-op (count=0)."""
-        groups = self._make_groups()
-        # First apply
-        count1, log1 = _apply_edited_descriptions_to_groups(
-            groups, {"G1S1": "Updated description"}
-        )
-        assert count1 == 1
-        # Re-apply the same text
-        count2, log2 = _apply_edited_descriptions_to_groups(
-            groups, {"G1S1": "Updated description"}
-        )
-        assert count2 == 0
-        assert len(log2) == 0
-
-    def test_edit_log_entries_match_expected_format(self):
-        """edit_log entries contain required keys with correct values."""
-        groups = self._make_groups()
-        count, log = _apply_edited_descriptions_to_groups(
-            groups, {"G2S1": "Short"}
-        )
-        assert count == 1
-        assert len(log) == 1
-        entry = log[0]
-        assert entry["id"] == "G2S1"
-        assert entry["group_index"] == 2
-        assert entry["sugg_index"] == 1
-        assert entry["title"] == "Sanitize input"
-        assert entry["original_len"] == len("Original description 3")
-        assert entry["edited_len"] == len("Short")
-
-    def test_fallback_to_group_level_desc_when_no_suggestions(self):
-        """When suggestions list is empty, edit falls back to group-level desc."""
-        groups = [
-            {
-                "theme": "Config",
-                "suggestions": [],
-                "desc": "Original group description",
-            },
-        ]
-        count, log = _apply_edited_descriptions_to_groups(
-            groups, {"G1S1": "New group description"}
-        )
-        assert count == 1
-        assert groups[0]["desc"] == "New group description"
-        assert groups[0].get("_description_edited") is True
-        assert groups[0].get("_original_desc") == "Original group description"
-        assert len(log) == 1
-        assert log[0]["group_index"] == 1
-
-
 # ── TestHTMLWorkflowIntegration ──────────────────────────────────────
 
 class TestHTMLWorkflowIntegration:
-    """Integration test: full HTML workflow through merge_selections ->
-    filter_user_skipped_groups -> _apply_edited_descriptions_to_groups."""
+    """HTML selections flow through the live loader, edit merger, and filter."""
 
     @staticmethod
     def _make_grouped_issues():
@@ -1540,93 +1407,58 @@ class TestHTMLWorkflowIntegration:
             },
         }
 
-    def test_full_html_workflow(self):
-        """End-to-end: merge_selections -> filter_user_skipped_groups ->
-        _apply_edited_descriptions_to_groups produces correct results."""
+    def test_full_html_workflow(self, tmp_path, sample_plan_file):
+        """Load real HTML selections, apply edits, then filter the selected groups."""
         grouped = self._make_grouped_issues()
         html_selections = self._make_html_selections()
-        g6_hash = grouped[5]["group_hash"]
-        g3s1_hash = grouped[2]["suggestions"][0]["suggestion_hash"]
-        g5s2_hash = grouped[4]["suggestions"][1]["suggestion_hash"]
-        g1s1_hash = grouped[0]["suggestions"][0]["suggestion_hash"]
-
-        # Step 1: merge_selections (no markdown decisions, all from HTML)
-        md_skipped_groups: set = set()
-        md_skipped_suggestions: set = set()
-        md_edited: dict = {}
-
-        skipped_group_hashes, skipped_suggestion_hashes, merged_edited = merge_selections(
-            html_selections,
-            md_skipped_groups,
-            md_skipped_suggestions,
-            md_edited,
+        html_selections.update(format_version=2, plan_path=str(sample_plan_file))
+        (tmp_path / "user_selections.json").write_text(
+            json.dumps(html_selections), encoding="utf-8"
+        )
+        orchestrator = ApplyCodeFixesOrchestrator(
+            parse_args(["--plan-file", str(sample_plan_file)])
+        )
+        orchestrator.plan_path = str(sample_plan_file)
+        orchestrator.groups = grouped
+        orchestrator.issue_to_group_map = build_issue_to_group_map(
+            str(tmp_path / "issues.json"), grouped
         )
 
-        # Verify merge output
-        assert skipped_group_hashes == {g6_hash}
-        assert skipped_suggestion_hashes == {g3s1_hash, g5s2_hash}
-        assert merged_edited == {g1s1_hash: "EDITED: Optimize with SIMD instructions"}
+        orchestrator.load_html_selections(str(tmp_path))
 
-        # Step 2: filter_user_skipped_groups
+        assert orchestrator.skipped_group_indices == {grouped[5]["group_hash"]}
+        assert orchestrator.skipped_suggestion_ids == {
+            grouped[2]["suggestions"][0]["suggestion_hash"],
+            grouped[4]["suggestions"][1]["suggestion_hash"],
+        }
+        edited = orchestrator.groups[0]["suggestions"][0]
+        assert edited["desc"] == "EDITED: Optimize with SIMD instructions"
+        assert edited["_description_edited"] is True
+        assert edited["_original_desc"] == "Optimize the inner loop"
+        assert orchestrator.edit_log == [{
+            "index": grouped[0]["suggestions"][0]["suggestion_hash"],
+            "title": "Optimize loop",
+            "original_len": len("Optimize the inner loop"),
+            "edited_len": len("EDITED: Optimize with SIMD instructions"),
+        }]
+
         filtered, user_skipped_count = filter_user_skipped_groups(
-            grouped,
-            skipped_group_hashes,
-            skipped_suggestion_hashes,
+            orchestrator.groups,
+            orchestrator.skipped_group_indices,
+            orchestrator.skipped_suggestion_ids,
             old_skipped_ids=set(),
         )
 
-        # Group 6 fully removed (1 suggestion) = 1
-        # G3S1 removed individually = 1
-        # G5S2 removed individually = 1
-        # Total skipped = 3
         assert user_skipped_count == 3
-
-        # Remaining groups: G1 (2 sugg), G2 (2 sugg), G3 (1 sugg remaining),
-        #                   G4 (1 sugg), G5 (2 sugg remaining)
-        # G6 is entirely removed
-        assert len(filtered) == 5
-
-        # G1: both suggestions survive (none individually skipped)
-        assert filtered[0]["theme"] == "Performance"
-        assert len(filtered[0]["suggestions"]) == 2
-
-        # G2: untouched
-        assert filtered[1]["theme"] == "Error handling"
-        assert len(filtered[1]["suggestions"]) == 2
-
-        # G3: G3S1 removed, G3S2 remains
-        assert filtered[2]["theme"] == "Security"
-        assert len(filtered[2]["suggestions"]) == 1
+        assert [group["theme"] for group in filtered] == [
+            "Performance", "Error handling", "Security", "Documentation", "Testing",
+        ]
+        assert [len(group["suggestions"]) for group in filtered] == [2, 2, 1, 1, 2]
         assert filtered[2]["suggestions"][0]["title"] == "Validate tokens"
-
-        # G4: untouched
-        assert filtered[3]["theme"] == "Documentation"
-        assert len(filtered[3]["suggestions"]) == 1
-
-        # G5: G5S2 removed, G5S1 and G5S3 remain
-        assert filtered[4]["theme"] == "Testing"
-        assert len(filtered[4]["suggestions"]) == 2
-        assert filtered[4]["suggestions"][0]["title"] == "Add unit tests"
-        assert filtered[4]["suggestions"][1]["title"] == "Add load tests"
-
-        # Step 3: _apply_edited_descriptions_to_groups
-        # Re-create grouped and apply edits first, then filter.
-        grouped_for_edits = self._make_grouped_issues()
-        count_applied, edit_log = _apply_edited_descriptions_to_groups(
-            grouped_for_edits, merged_edited
-        )
-
-        assert count_applied == 1
-        assert len(edit_log) == 1
-        # Edit log may use hash-based or positional ID depending on _apply implementation
-        assert edit_log[0]["title"] == "Optimize loop"
-        assert edit_log[0]["original_len"] == len("Optimize the inner loop")
-        assert edit_log[0]["edited_len"] == len("EDITED: Optimize with SIMD instructions")
-
-        # Verify the actual description was updated
-        assert grouped_for_edits[0]["suggestions"][0]["desc"] == "EDITED: Optimize with SIMD instructions"
-        assert grouped_for_edits[0]["suggestions"][0].get("_description_edited") is True
-        assert grouped_for_edits[0]["suggestions"][0].get("_original_desc") == "Optimize the inner loop"
+        assert [item["title"] for item in filtered[4]["suggestions"]] == [
+            "Add unit tests", "Add load tests",
+        ]
+        assert filtered[0]["suggestions"][0]["desc"] == edited["desc"]
 
     def test_all_suggestions_individually_skipped_removes_group(self):
         """When all suggestions in a group are individually skipped,
@@ -1681,42 +1513,41 @@ class TestHTMLWorkflowIntegration:
         assert skipped_suggestion_hashes == {"fedcba9876543210"}
         assert merged_edited == {"aabbccdd11223344": "edited text"}
 
-    def test_edited_descriptions_with_multiple_targets(self):
-        """Multiple edited descriptions are all applied correctly."""
+    def test_edited_descriptions_with_multiple_targets(self, tmp_path, sample_plan_file):
+        """The live HTML loader applies every edit to its hash-matched target."""
         grouped = self._make_grouped_issues()
-        g1s1_hash = grouped[0]["suggestions"][0]["suggestion_hash"]
-        g2s2_hash = grouped[1]["suggestions"][1]["suggestion_hash"]
-        g5s3_hash = grouped[4]["suggestions"][2]["suggestion_hash"]
-
         html_selections = {
+            "format_version": 2,
+            "plan_path": str(sample_plan_file),
             "skipped_groups": [],
             "skipped_suggestions": [],
             "edited_descriptions": {
-                g1s1_hash: "New perf description",
-                g2s2_hash: "New logging approach",
-                g5s3_hash: "Updated load test plan",
+                grouped[0]["suggestions"][0]["suggestion_hash"]: "New perf description",
+                grouped[1]["suggestions"][1]["suggestion_hash"]: "New logging approach",
+                grouped[4]["suggestions"][2]["suggestion_hash"]: "Updated load test plan",
             },
         }
-
-        _, _, merged_edited = merge_selections(
-            html_selections, set(), set(), {}
+        (tmp_path / "user_selections.json").write_text(
+            json.dumps(html_selections), encoding="utf-8"
+        )
+        orchestrator = ApplyCodeFixesOrchestrator(
+            parse_args(["--plan-file", str(sample_plan_file)])
+        )
+        orchestrator.plan_path = str(sample_plan_file)
+        orchestrator.groups = grouped
+        orchestrator.issue_to_group_map = build_issue_to_group_map(
+            str(tmp_path / "issues.json"), grouped
         )
 
-        count_applied, edit_log = _apply_edited_descriptions_to_groups(
-            grouped, merged_edited
-        )
+        orchestrator.load_html_selections(str(tmp_path))
 
-        assert count_applied == 3
-        assert len(edit_log) == 3
-
-        # Verify each edit was applied
-        assert grouped[0]["suggestions"][0]["desc"] == "New perf description"
-        assert grouped[1]["suggestions"][1]["desc"] == "New logging approach"
-        assert grouped[4]["suggestions"][2]["desc"] == "Updated load test plan"
-
-        # Verify edit log entries have the correct titles
-        titles_in_log = {entry["title"] for entry in edit_log}
-        assert titles_in_log == {"Optimize loop", "Log errors", "Add load tests"}
+        assert len(orchestrator.edit_log) == 3
+        assert orchestrator.groups[0]["suggestions"][0]["desc"] == "New perf description"
+        assert orchestrator.groups[1]["suggestions"][1]["desc"] == "New logging approach"
+        assert orchestrator.groups[4]["suggestions"][2]["desc"] == "Updated load test plan"
+        assert {entry["title"] for entry in orchestrator.edit_log} == {
+            "Optimize loop", "Log errors", "Add load tests",
+        }
 
 
 # ── TestMixedSelectionMergeIntegration ───────────────────────────────
@@ -1777,97 +1608,60 @@ class TestMixedSelectionMergeIntegration:
         stamp_stable_ids(groups)
         return groups
 
-    def test_all_skip_sources_combine_correctly(self):
-        """Markdown, HTML, and C-level skips combine with correct precedence.
-
-        Scenario:
-          - Markdown: skips group 1 (by hash)
-          - HTML: skips G2S1 (by hash), edits G5S1 (by hash)
-          - C-level skips (0-based): {2} -> skip group 3 (converted to hash)
-
-        Expected after merge + filter:
-          - G1: removed (markdown group-level skip)
-          - G2: G2S1 removed, G2S2 and G2S3 survive
-          - G3: removed (C-level skip)
-          - G4: untouched (2 suggestions)
-          - G5: untouched (2 suggestions), G5S1 desc edited
-        """
+    def test_all_skip_sources_combine_correctly(self, tmp_path, sample_plan_file):
+        """HTML skips and edits preserve the Markdown and explicit group skips."""
         grouped = self._make_grouped_issues()
         g1_hash = grouped[0]["group_hash"]
         g2s1_hash = grouped[1]["suggestions"][0]["suggestion_hash"]
         g3_hash = grouped[2]["group_hash"]
         g5s1_hash = grouped[4]["suggestions"][0]["suggestion_hash"]
-
-        # --- Simulate markdown parsing results ---
-        md_skipped_groups = {g1_hash}
-        md_skipped_suggestions: set = set()
-
-        # --- Simulate HTML selections ---
         html_selections = {
-            "plan_path": "plans/test-plan.md",
+            "format_version": 2,
+            "plan_path": str(sample_plan_file),
             "phase": "code-review",
-            "exported_at": "2026-02-25T12:00:00Z",
             "skipped_groups": [],
             "skipped_suggestions": [g2s1_hash],
             "edited_descriptions": {
                 g5s1_hash: "EDITED: Add prometheus + grafana metrics",
             },
         }
-
-        # Step 1: merge_selections unions markdown + HTML skips (additive).
-        skipped_group_hashes, skipped_suggestion_hashes, merged_edited = merge_selections(
-            html_selections,
-            md_skipped_groups,
-            md_skipped_suggestions,
-            {},
+        (tmp_path / "user_selections.json").write_text(
+            json.dumps(html_selections), encoding="utf-8"
         )
-
-        assert skipped_group_hashes == {g1_hash}, (
-            "Markdown group 1 skip should remain active; HTML skipped_groups=[] "
-            "does not erase it"
+        orchestrator = ApplyCodeFixesOrchestrator(
+            parse_args(["--plan-file", str(sample_plan_file)])
         )
-        assert skipped_suggestion_hashes == {g2s1_hash}
-        assert g5s1_hash in merged_edited
-
-        # Step 2: Apply C-level skips (0-based index 2 -> group 3 hash)
-        skipped_group_hashes.add(g3_hash)
-
-        assert skipped_group_hashes == {g1_hash, g3_hash}
-
-        # Step 3: Apply edited descriptions BEFORE filtering
-        count_applied, edit_log = _apply_edited_descriptions_to_groups(
-            grouped, merged_edited
+        orchestrator.plan_path = str(sample_plan_file)
+        orchestrator.groups = grouped
+        orchestrator.issue_to_group_map = build_issue_to_group_map(
+            str(tmp_path / "issues.json"), grouped
         )
-        assert count_applied == 1
-        assert grouped[4]["suggestions"][0]["desc"] == "EDITED: Add prometheus + grafana metrics"
+        orchestrator.skipped_group_indices = {g1_hash}
 
-        # Step 4: filter_user_skipped_groups
+        orchestrator.load_html_selections(str(tmp_path))
+
+        assert orchestrator.skipped_group_indices == {g1_hash}
+        assert orchestrator.skipped_suggestion_ids == {g2s1_hash}
+        assert len(orchestrator.edit_log) == 1
+        orchestrator.skipped_group_indices.add(g3_hash)
         filtered, user_skipped_count = filter_user_skipped_groups(
-            grouped,
-            skipped_group_hashes,
-            skipped_suggestion_hashes,
+            orchestrator.groups,
+            orchestrator.skipped_group_indices,
+            orchestrator.skipped_suggestion_ids,
             old_skipped_ids=set(),
         )
 
-        # G1 removed (2 suggestions) + G3 removed (2 suggestions) + G2S1 removed = 5
         assert user_skipped_count == 5
-
-        # Remaining: G2 (2 remaining), G4 (2), G5 (2) = 3 groups
-        assert len(filtered) == 3
-
-        # G2: G2S1 removed, G2S2 and G2S3 remain
-        assert filtered[0]["theme"] == "API changes"
-        assert len(filtered[0]["suggestions"]) == 2
-        assert filtered[0]["suggestions"][0]["title"] == "Fix pagination"
-        assert filtered[0]["suggestions"][1]["title"] == "Add versioning"
-
-        # G4 untouched
-        assert filtered[1]["theme"] == "UI polish"
-        assert len(filtered[1]["suggestions"]) == 2
-
-        # G5 untouched structurally, but description was edited
-        assert filtered[2]["theme"] == "Monitoring"
-        assert len(filtered[2]["suggestions"]) == 2
+        assert [group["theme"] for group in filtered] == [
+            "API changes", "UI polish", "Monitoring",
+        ]
+        assert [len(group["suggestions"]) for group in filtered] == [2, 2, 2]
+        assert [item["title"] for item in filtered[0]["suggestions"]] == [
+            "Fix pagination", "Add versioning",
+        ]
+        assert filtered[2]["suggestions"][0]["desc"] == (
+            "EDITED: Add prometheus + grafana metrics"
+        )
 
     def test_markdown_fallback_when_no_html(self):
         """When HTML selections are None, markdown decisions are used directly."""

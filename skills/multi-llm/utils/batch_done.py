@@ -1345,10 +1345,6 @@ def _hold_or_release_dependents(
     return held_ids
 
 
-def _logged_ids(output_dir: str, phase: Optional[str]) -> set:
-    return set(_logged_at(output_dir, phase))
-
-
 def _logged_at(output_dir: str, phase: Optional[str]) -> Dict[str, Optional[str]]:
     """``{entry id: timestamp of its newest line}`` in this phase's log."""
     scoped = _prior_changes.canonical_phase(phase)
