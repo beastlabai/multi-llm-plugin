@@ -160,6 +160,22 @@ def _fan_out(phase_dir: Path, outcomes: Dict[str, Optional[str]]) -> None:
 
 
 class TestRealOutputsValidate:
+    @pytest.mark.parametrize("outcomes,retired", [
+        ({"running": None, "finished": "done", "failed": "provider failed"}, 1),
+        ({"finished": "done", "failed": "provider failed"}, 0),
+        ({}, 0),
+    ])
+    def test_retirement_progress_matches_its_schema(self, tmp_path, outcomes, retired):
+        phase = _phase_dir(_plan(tmp_path), "review-plan")
+        _fan_out(phase, outcomes)
+        before = status_file.read_status(str(phase))
+
+        updates, changed = progress_tracker.retirement_updates(phase)
+
+        assert changed == retired
+        assert_valid(STATUS_FILE, updates, "progress")
+        assert status_file.read_status(str(phase)) == before
+
     def test_an_unknown_mode_is_refused_on_a_valid_line(self, capsys):
         code, payload, _ = _main(["no-such-mode"], capsys)
         assert code == cli_common.EXIT_NEEDS_HUMAN
@@ -445,6 +461,22 @@ PASS_THROUGH: Dict[Tuple[str, str], str] = {
     ("utils/detach.py", "progress"):
         "RunHandle.progress forwards its `**updates`; progress_keys inventories "
         "the keywords of every .progress() call and flags a `**` spread at one",
+    ("utils/detach.py", "_close_out"):
+        "forwards retirement_updates' progress via update_run.extra; "
+        "test_the_retirement_progress_builder inventories its dictionary and "
+        "test_retirement_progress_matches_its_schema validates real output",
+    ("utils/detach.py", "abort_run"):
+        "forwards the same retirement_updates dictionary checked by "
+        "test_the_retirement_progress_builder and "
+        "test_retirement_progress_matches_its_schema",
+    ("utils/detach.py", "finish"):
+        "forwards retirement_updates' tuple's first element, or an empty map; "
+        "test_the_retirement_progress_builder inventories its dictionary and "
+        "test_retirement_progress_matches_its_schema validates real output",
+    ("utils/progress_tracker.py", "retire_live_entries"):
+        "forwards retirement_updates' dictionary through update_progress; "
+        "test_the_retirement_progress_builder inventories its dictionary and "
+        "test_retirement_progress_matches_its_schema validates real output",
     ("utils/review_orchestrator_base.py", "base_round_steps"):
         "hands write_status, update_status and report_progress to the shared "
         "review lane as RoundSteps fields; every call through them is an "
@@ -537,6 +569,14 @@ class TestEveryWrittenKeyIsDeclared:
     def test_the_progress_object(self):
         _check(_found("progress_keys"), _declared(STATUS_FILE, "definitions", "progress"),
                ".status.json progress")
+
+    def test_the_retirement_progress_builder(self):
+        # The writer inventory does not follow tuple unpacking. Inventory the
+        # builder directly so the forwarding exemptions cannot hide new keys.
+        found = inventory.function_keys("utils/progress_tracker.py", "retirement_updates",
+                                        "updates")
+        _check(found, _declared(STATUS_FILE, "definitions", "progress"),
+               ".status.json retirement progress", exact=False)
 
     def test_a_fan_out_slot(self):
         _check(_found("model_entry_keys"),
@@ -898,6 +938,17 @@ class TestTheReviewedHoles:
         with pytest.raises(AssertionError, match="new_nested_field"):
             _check(found, _declared(STATUS_FILE, "definitions", "progress"),
                    ".status.json progress")
+
+    def test_a_key_added_to_retirement_cannot_hide_behind_forwarding(self):
+        anchor = "            updates = {\n"
+        corpus = self._injected("utils/progress_tracker.py", anchor, (
+            '                "new_retirement_field": True,\n'))
+        found = inventory.function_keys("utils/progress_tracker.py", "retirement_updates",
+                                        "updates", corpus_=corpus)
+        assert "new_retirement_field" in found.keys
+        with pytest.raises(AssertionError, match="new_retirement_field"):
+            _check(found, _declared(STATUS_FILE, "definitions", "progress"),
+                   ".status.json retirement progress", exact=False)
 
 
 class TestTheSchemasThemselves:

@@ -807,22 +807,26 @@ def claim_run(phase_dir: str, record: Dict[str, Any]) -> None:
     """
     # Drop the predecessor's `run` *and* `progress` wholesale: inheriting either
     # would report another run's exit code or another run's step as this one's.
-    # Both writes are one critical section — the same one `update_run`'s
-    # compare-and-set takes — so no writer, in this process or another, can
-    # observe (or write into) the momentary run-less document between them and
-    # mistake it for a dir with no owner.
+    # Retire the predecessor and publish its successor in one rename: status
+    # readers take no checkpoint mutex, so a multi-write claim would expose a
+    # run-less checkpoint and a failed final write would leave it that way.
     # The run-scoped results go with them (`RUN_SCOPED_KEYS`): the top-level
     # `state` this keeps would let a poll relay them as the new run's. So does
     # a refusal close-out, its `state` word included (`REFUSAL_STATES`,
     # `REFUSAL_KEYS`): kept, it is read as this run's refusal
     # (docs/development/runtime.md, "Status file schema").
     with checkpoint_lock(phase_dir):
-        update_status(phase_dir, {"run": None, "progress": None})
+        try:
+            document = load_status(phase_dir) or {}
+        except CheckpointUnreadable:
+            return
         retired = [*RUN_SCOPED_KEYS, *REFUSAL_KEYS]
-        if read_status(phase_dir).get("state") in REFUSAL_STATES:
+        if document.get("state") in REFUSAL_STATES:
             retired.append("state")
-        remove_status_keys(phase_dir, retired)
-        update_status(phase_dir, {"run": dict(record)})
+        for key in retired:
+            document.pop(key, None)
+        document.update(run=dict(record), progress=None)
+        write_status(phase_dir, document)
 
 
 def update_run(

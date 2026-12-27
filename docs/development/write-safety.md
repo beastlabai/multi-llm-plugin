@@ -78,6 +78,14 @@ length — **never** prompt bytes, the runner's environment or any auth value.
 
 `--dry-run-subagents` runs the whole preflight and starts **no** child (`{phase}/subagent_dry_run.json`).
 
+The pairwise admission check compares both normalized paths and existing regular files'
+`(st_dev, st_ino)` identities. Distinct hard-link names are not independent write targets:
+with concurrency enabled, two read/modify/write tasks could each report success while the
+last write erased the other's edit. `tests/test_write_hardlink_admission.py` reproduces that
+interleaving through the scheduler and verifies that the two tasks run sequentially. Files
+with identical content but distinct identities remain eligible for concurrent dispatch. This
+is a dispatch-time check; it does not lock a file against an external process replacing it.
+
 `multi_llm.py util restore-batch --phase-dir <dir> --task-id <id>` (also `--all-failed`) refuses a manifest whose `root`
 is not the phase dir's own pinned repository (`TaskSnapshot.load(expected_root=…)`, the scheduler's resume reuse
 too), writes a payload only while its bytes still hash to the manifest's `sha256_before` (and

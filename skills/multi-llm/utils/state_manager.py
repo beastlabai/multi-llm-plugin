@@ -2937,15 +2937,21 @@ class StateManager:
 
     def is_phase_skipped(self, phase: str) -> bool:
         """
-        Check if a workflow phase was explicitly skipped.
+        Check if a workflow phase is still explicitly skipped.
+
+        A started retry supersedes the historical skip, just as it
+        supersedes an earlier completion. A later explicit skip removes
+        that start through :meth:`mark_phase_skipped` and becomes effective
+        again. See docs/development/workflows.md#full-workflow-state-machine.
 
         Args:
             phase: Phase name to check
 
         Returns:
-            True if the phase has been marked as skipped
+            True if the phase has been marked skipped and has not restarted
         """
-        return phase in self.state.get("phases_skipped", {})
+        return (phase in self.state.get("phases_skipped", {})
+                and not self.is_phase_started(phase))
 
     def get_phase_skip_reason(self, phase: str) -> Optional[str]:
         """

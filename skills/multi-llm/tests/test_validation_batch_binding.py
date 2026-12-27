@@ -324,6 +324,45 @@ class TestARoundIsNeverMatchedAgainstAnotherRound:
         assert after == before
 
 
+class TestBatchReuseReadsOneRevision:
+    @pytest.mark.parametrize("first_is_current_round", [True, False])
+    def test_late_validator_replacement_cannot_change_the_hashed_batch_identity(
+        self, tmp_path, monkeypatch, first_is_current_round
+    ):
+        _plan, _out, phase_dir, tasks, _ = _bound_round(tmp_path)
+        batch = tasks["batches"][0]
+        path = _write_batch(phase_dir, batch, "invalid")
+        current = path.read_bytes()
+        foreign_batch = dict(batch, group_ids=["other-round"] * len(batch["group_ids"]))
+        _write_batch(phase_dir, foreign_batch, "valid")
+        foreign = path.read_bytes()
+        first, late = (current, foreign) if first_is_current_round else (foreign, current)
+        path.write_bytes(first)
+
+        read_bytes = Path.read_bytes
+        reads = []
+
+        def replace_after_read(candidate):
+            data = read_bytes(candidate)
+            if candidate == path:
+                reads.append(data)
+                path.write_bytes(late)
+            return data
+
+        monkeypatch.setattr(Path, "read_bytes", replace_after_read)
+        reason, note = validation_source_decision(
+            phase_dir / "validation.json", phase_dir / "grouped.json"
+        )
+
+        assert reads == [first]
+        if first_is_current_round:
+            assert reason is not None, "changed current-round verdicts must be re-merged"
+            assert "validation_batch_0.json changed" in reason
+        else:
+            assert reason is None, "foreign verdicts must not retire this round's validation"
+            assert "not re-merging" in note
+
+
 class TestTheLegacyFallback:
     def test_a_grouping_bound_file_without_batch_sha256_keeps_the_mtime_test(
         self, tmp_path
