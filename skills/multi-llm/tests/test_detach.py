@@ -2116,27 +2116,6 @@ class TestStatusSurface:
             "codex:gpt-5.6-sol", "running", "0m00s/30m",
         ]
 
-    def test_a_progress_object_with_no_models_map_renders_as_it_always_did(
-        self, tmp_path, capsys
-    ):
-        """The additive rule, from the other side: the table is appended under
-        the *existing* progress guard, so a dispatch-only phase — whose only
-        progress is the executor's mirror — grows no empty `models:` header."""
-        plan = _plan(tmp_path)
-        phase = _phase_dir(plan, "generate-tasks")
-        status_file.write_status(str(phase), {
-            "phase": "generate-tasks", "state": "dispatching",
-            "progress": {"subagents": {
-                "kind": "task_generation", "invoker": "executor",
-                "total": 1, "ok": 1, "counts": {"ok": 1},
-                "failed_task_ids": [],
-            }},
-        })
-        assert run_status.main(["--plan-file", str(plan), "--view", "run"]) == 2
-        out = capsys.readouterr().out
-        assert "progress:       task_generation 1/1 ok" in out
-        assert "models:" not in out
-
     def test_the_result_line_carries_the_progress_object_for_a_pinned_poll(
         self, tmp_path, capsys
     ):

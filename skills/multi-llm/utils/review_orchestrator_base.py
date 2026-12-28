@@ -432,16 +432,6 @@ def read_plan(plan_path: str) -> str:
         return f.read()
 
 
-def _batch_self_reported_model(batch_file: str) -> Optional[str]:
-    """A batch file's own ``metadata.model`` (its subagent's self-report), or ``None``."""
-    try:
-        with open(batch_file, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return None
-    return _self_reported_model_of(data)
-
-
 def _self_reported_model_of(data: Any) -> Optional[str]:
     """A parsed batch's own ``metadata.model``, or ``None``."""
     if not isinstance(data, dict):

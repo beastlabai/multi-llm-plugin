@@ -106,7 +106,7 @@ from utils.providers.kilocode import KiloCodeProvider  # noqa: E402
 from utils.providers.kilocode import _MAX_DIAGNOSIS_CHARS as KILOCODE_CAP  # noqa: E402
 from utils.providers.omp import OmpProvider  # noqa: E402
 from utils.providers.omp import stderr_diagnosis as omp_stderr_diagnosis  # noqa: E402
-from utils.providers.pi import PiProvider  # noqa: E402
+from utils.providers.pi import PiProvider, parse_answer_text  # noqa: E402
 from utils.providers.pi import _MAX_DIAGNOSIS_CHARS as PI_CAP  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -1018,7 +1018,7 @@ class TestParseOutputNamesTheStderr:
             result = PI.parse_output(stdout, stderr)
             if result.get("success"):
                 continue
-            bare = PI._parse_stdout(stdout)
+            bare = parse_answer_text(stdout)
 
             assert result["error"].startswith(str(bare["error"])), row
             assert result["raw"] == bare["raw"]

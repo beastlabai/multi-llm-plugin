@@ -315,15 +315,6 @@ def containment_policies(
     return policies
 
 
-def _dump_config(document: Dict[str, Any]) -> str:
-    """The one serializer for an emitted ``OPENCODE_CONFIG_CONTENT``.
-
-    Insertion order is kept: a 1.x-shaped ``permission`` map in an inherited
-    document is an ordered rule list, and sorting it would change its meaning.
-    """
-    return json.dumps(document)
-
-
 _CONFIG_HOME_LOCK = threading.RLock()
 _CONFIG_HOME: Optional[str] = None
 #: How many dispatch contexts are currently inside the shared directory. One
@@ -970,7 +961,9 @@ def with_policies(
     document.setdefault("$schema", "https://opencode.ai/config.json")
     own = document.get("policies")
     document["policies"] = [*(own if isinstance(own, list) else []), *policies]
-    return _dump_config(document)
+    # Keep insertion order: an inherited 1.x permission map is an ordered rule
+    # list, so sorting its keys would change its meaning.
+    return json.dumps(document)
 
 
 #: Project-layer config names opencode picks up while walking up from ``cwd``.
@@ -1794,7 +1787,7 @@ class OpenCodeProvider(LLMProvider):
             readonly=profile == PROFILE_AGENT_READONLY
         )
         document["$schema"] = "https://opencode.ai/config.json"
-        return _dump_config(document)
+        return json.dumps(document)
 
     # ── env / argv ────────────────────────────────────────────────────────
 

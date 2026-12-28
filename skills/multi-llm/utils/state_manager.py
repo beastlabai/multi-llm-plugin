@@ -1925,11 +1925,6 @@ class StateManager:
             logger.warning(f"Failed to migrate state from {old_state_file}: {e}")
             # Don't delete old file on failure - let user investigate
 
-    def _compute_plan_path_hash(self) -> str:
-        """Compute hash of plan PATH for state file naming (stable across content edits)."""
-        path_str = str(self.plan_path)
-        return hashlib.sha256(path_str.encode()).hexdigest()[:16]
-
     def _compute_plan_hash(self) -> str:
         """Compute hash of plan content for change detection."""
         return compute_plan_hash(self.plan_path)

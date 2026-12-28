@@ -169,7 +169,7 @@ def project_version(base: Optional[Path] = None) -> str:
     does not have; the key is a one-line string by construction.
     """
     root = Path(base) if base else SKILL_DIR
-    return _version_in((root / "pyproject.toml").read_text(encoding="utf-8"))
+    return release_history.version_in((root / "pyproject.toml").read_text(encoding="utf-8"))
 
 
 def manifest_text(version: Optional[str] = None) -> str:
@@ -562,7 +562,6 @@ def check_stamp(
 # ---------------------------------------------------------------------------
 
 TAG_PREFIX = "codex-v"
-RELEASE_REF = "release"
 DIGEST_PATH = f"{PLUGIN_RELATIVE}/{DIGEST_RELATIVE}"
 VERSION_PATH = "skills/multi-llm/pyproject.toml"
 
@@ -588,18 +587,12 @@ def _show(checkout: Path, ref: str, path: str) -> str:
         raise PayloadError(f"`git show {ref}:{path}` did not resolve: {exc}") from exc
 
 
-def _version_in(pyproject_text: str) -> str:
-    # The shared release-history check parses the same file at every tag; one
-    # parse, so the build and the check can never read two versions out of it.
-    return release_history.version_in(pyproject_text)
-
-
 def release_record(ref: str, root: Optional[Path] = None) -> Tuple[str, str]:
     """``(digest, version)`` as committed at *ref*."""
     checkout = Path(root) if root else REPO_ROOT
     return (
         _show(checkout, ref, DIGEST_PATH).strip(),
-        _version_in(_show(checkout, ref, VERSION_PATH)),
+        release_history.version_in(_show(checkout, ref, VERSION_PATH)),
     )
 
 

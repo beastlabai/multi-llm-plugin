@@ -79,7 +79,7 @@ from check_workflow_prerequisites import (
     SKIPPED_MARKER,
     SKIP_PREREQUISITES_REASON,
     build_unmet_message,
-    check_apply_suggestions_prerequisite as _shared_apply_suggestions_prerequisite,
+    check_apply_suggestions_prerequisite,
     check_apply_task_suggestions_prerequisite,
     implement_records_predate_task_list,
     record_prerequisite_skip,
@@ -149,19 +149,6 @@ def _unlanded_on_record(plan_path: Path, state: Any) -> List[str]:
             f"said applied and no file changed)."
         )
     return unlanded
-
-
-def check_apply_suggestions_prerequisite(state, plan_dir: Path) -> dict:
-    """Row 6: whether apply-suggestions still owes work before implement runs.
-
-    The gate is ``check_workflow_prerequisites``'s (D6a: the gates live there,
-    never in a thin orchestrator copy), which reads every ``validation.json``
-    shape and returns the ``valid_count``/``importance_breakdown`` the unmet
-    block below renders. The copy this used to be read only the v1 flat dict
-    and crashed on the v2 envelope (``validation.values()`` handed it an int)
-    whenever the gate was actually reached.
-    """
-    return _shared_apply_suggestions_prerequisite(state, plan_dir)
 
 
 def resolve_human_task_strategy(
@@ -2122,18 +2109,9 @@ def _kept_labels(state: StateManager, plan: Any = None) -> Dict[str, str]:
     return labels
 
 
-def _kept_named(kept: Sequence[str], labels: Dict[str, str]) -> str:
-    """The kept tasks as a resume line names them: the plain ones first (at
-    most eight), then each labelled one with what it is
-    (``task_ledger.kept_named``, the executor's and the progress
-    line's words too)."""
-
-    return kept_named(kept, labels)
-
-
 def _continued_line(kept: Sequence[str], labels: Optional[Dict[str, str]] = None) -> str:
     """The one line a continued run prints."""
-    named = _kept_named(kept, labels or {})
+    named = kept_named(kept, labels or {})
     return (
         "resume: implement started earlier and did not finish, so this run "
         f"continues it as --resume: kept {len(kept)} task(s) an earlier run "
@@ -2173,7 +2151,7 @@ def _native_kept_line(
     ]
     if not kept:
         return None
-    named = _kept_named(kept, _kept_labels(state, plan))
+    named = kept_named(kept, _kept_labels(state, plan))
     return f"resume: kept {len(kept)} task(s) an earlier run finished ({named})."
 
 
