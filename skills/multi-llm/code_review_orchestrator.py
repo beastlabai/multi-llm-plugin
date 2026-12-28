@@ -6034,7 +6034,7 @@ def _guard_phase_state(args: argparse.Namespace, plan_path: Path) -> Optional[Pi
             get_phase_dir(plan_path, 'code-review'),
             document=document_label(state_guard.state)))
     elif args.force and state_guard.is_phase_completed("code-review"):
-        state_guard.state.get("phases_completed", {}).pop("code-review", None)
+        state_guard.reopen_phase("code-review")
         if not writes_deferred:
             state_guard.save()
         if _review_lane.fanout_dry_run(args):

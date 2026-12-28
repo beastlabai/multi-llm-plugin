@@ -85,6 +85,9 @@ last write erased the other's edit. `tests/test_write_hardlink_admission.py` rep
 interleaving through the scheduler and verifies that the two tasks run sequentially. Files
 with identical content but distinct identities remain eligible for concurrent dispatch. This
 is a dispatch-time check; it does not lock a file against an external process replacing it.
+A native host may run a whole `implement` batch at once and nothing admits its tasks after that,
+so `TaskDecomposer.get_parallel_batches` forms the batches by the same rule
+(`write_safety.write_targets`), its names resolved at the scheduler's repository root.
 
 `multi_llm.py util restore-batch --phase-dir <dir> --task-id <id>` (also `--all-failed`) refuses a manifest whose `root`
 is not the phase dir's own pinned repository (`TaskSnapshot.load(expected_root=…)`, the scheduler's resume reuse

@@ -994,7 +994,8 @@ class TestApplyTaskSuggestionsPrerequisiteReadsEffectiveReviewStatus:
         state = StateManager(plan)
         state.mark_phase_skipped("review-tasks", reason="r")
         state.mark_phase_completed("review-tasks")
-        assert state.is_phase_skipped("review-tasks")  # the stale record survives
+        assert "review-tasks" in state.state["phases_skipped"]  # the old record survives
+        assert not state.is_phase_skipped("review-tasks")  # and no longer counts
         result = prereq.check_apply_task_suggestions_prerequisite(state, output_dir_path(plan))
         assert result["reason"] != "skipped (prerequisite skipped)"
         assert result["met"] is False
@@ -1340,7 +1341,7 @@ class TestUpstreamSkipNoticePrecedence:
         state.save()
         state = StateManager(plan)
         # Both records remain on file; completed must win.
-        assert state.is_phase_skipped("apply-suggestions")
+        assert "apply-suggestions" in state.state["phases_skipped"]
         assert state.is_phase_completed("apply-suggestions")
         assert prereq.upstream_skip_notices(state) == []
 

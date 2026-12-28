@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import code_review_orchestrator as cro
 from utils import review_orchestrator_base as rob
+from utils.state_manager import reopen_phase_in_state
 from utils.status_file import write_status
 
 
@@ -168,6 +169,8 @@ def _run_cro_reaggregate(
     )
     if state_record is not None:
         fake_state.state = state_record
+        fake_state.reopen_phase.side_effect = (
+            lambda phase: reopen_phase_in_state(state_record, phase))
     report = MagicMock(return_value="# report\n")
 
     with contextlib.ExitStack() as stack:

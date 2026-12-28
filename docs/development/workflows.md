@@ -247,6 +247,16 @@ it pending). `upstream_skip_notices` follows the same rule: a phase that was ski
 completed prints no `[PREREQUISITE_SKIPPED_UPSTREAM …]` notice. `--full` never proceeds past a
 failed task generation.
 
+**A skip counts only until the phase runs again.** `StateManager.is_phase_skipped` is false while a
+start is on record (`mark_phase_started`) and once a completion newer than the skip is, stale or
+not (`skip_superseded_in_state`): otherwise an implement repeated after a completed
+`apply-code-fixes` staled that completion, the first cycle's skip counted again, and a resume
+passed the new review's fixes over. `reopen_phase` (`--force`, a round handed out for validation
+again, a restarted commit round, a deferred full check) drops the skip its completion had
+superseded, since nothing else on file dates it. A date that is missing or does not parse, and a
+tie, leave the skip counting; so does a phase skipped and never run since
+(`tests/test_phase_restart_after_skip.py`).
+
 `full` owns no workflow phase but does own a run dir (`{plan}/full/`) for
 `--detach`'s `.status.json`, log and lock.
 

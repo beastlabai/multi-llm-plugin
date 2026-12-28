@@ -723,8 +723,7 @@ def reopen_phase_for_validation(
     plan = Path(plan_path)
     with metrics.state_file_lock(output_dir_path(plan.resolve()) / "state.json"):
         reopened = get_or_create_state(plan)
-        phases = reopened.state.get("phases_completed")
-        if isinstance(phases, dict) and phases.pop(phase_name, None):
+        if reopened.reopen_phase(phase_name):
             reopened.save()
     update_status(str(phase_dir), {"state": "validation_pending"})
 
@@ -8173,7 +8172,7 @@ async def _review_orchestration(
     if state_guard.is_phase_completed(phase_name) and not args.force:
         sys.exit(report_already_completed(phase_name, phase_dir))
     elif args.force and state_guard.is_phase_completed(phase_name):
-        state_guard.state.get("phases_completed", {}).pop(phase_name, None)
+        state_guard.reopen_phase(phase_name)
         if not (detach_launcher or dry_run):
             state_guard.save()
         if dry_run:

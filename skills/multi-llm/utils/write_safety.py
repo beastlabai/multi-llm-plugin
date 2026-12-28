@@ -148,6 +148,7 @@ __all__ = [
     "remove_below_root",
     "relative_to_root",
     "admit_disjoint_groups",
+    "write_targets",
     "file_sha256",
     "OPENS_WITHOUT_FOLLOWING",
     "CopyNotContained",
@@ -3893,27 +3894,37 @@ def _check_appended(handle: int, named: os.stat_result, path: str) -> None:
 # D3h — dispatch-time disjointness admission
 # ---------------------------------------------------------------------------
 
-def _declared_write_targets(
-    task: Dict[str, Any], root: Optional[str],
+def write_targets(
+    paths: Iterable[str], root: Optional[str],
 ) -> Dict[Tuple[Any, ...], Set[str]]:
     """Declared paths and existing file identities, with their display names.
 
+    Two sets of paths write one file exactly when their results share a key.
     Hard-link aliases share bytes even when their normalized paths differ.
     Both identities participate in admission so concurrent in-place writes
     cannot overwrite each other (docs/development/write-safety.md#write-safety-controls).
+    One rule for both legs: the scheduler's admission
+    (:func:`admit_disjoint_groups`) and the batches a native host may run at
+    once (``TaskDecomposer.get_parallel_batches``).
     Missing files still overlap by path; relative paths need an explicit root
     before filesystem identities can be compared.
     """
     targets: Dict[Tuple[Any, ...], Set[str]] = {}
-    for path in declared_file_set(task):
-        relative = relative_to_root(path, root) if root is not None else path
+    for path in paths:
+        try:
+            relative = relative_to_root(path, root) if root is not None else path
+        except (OSError, RuntimeError, ValueError):
+            # No path at all (a NUL, a link loop): it can only match its own
+            # spelling. The policy check at dispatch is what refuses it.
+            targets.setdefault(("path", path), set()).add(path)
+            continue
         targets.setdefault(("path", relative), set()).add(relative)
         if root is None and not os.path.isabs(path):
             continue
         absolute = os.path.join(root, relative) if root is not None else path
         try:
             info = os.stat(absolute)
-        except OSError:
+        except (OSError, ValueError):
             continue
         if stat.S_ISREG(info.st_mode) and info.st_ino:
             targets.setdefault(("inode", info.st_dev, info.st_ino), set()).add(relative)
@@ -3951,7 +3962,7 @@ def admit_disjoint_groups(
         current_files = set()
 
     for task in tasks:
-        declared = _declared_write_targets(task, root)
+        declared = write_targets(declared_file_set(task), root)
         parallel_ok = bool(task.get("can_parallelize")) and bool(declared)
         if ceiling == 1 or not parallel_ok:
             flush()
@@ -3979,7 +3990,7 @@ def overlapping_pairs(
     """Every pair sharing a declared path or existing file, for a refusal message."""
     resolved: List[Tuple[str, Dict[Tuple[Any, ...], Set[str]]]] = []
     for task in tasks:
-        declared = _declared_write_targets(task, root)
+        declared = write_targets(declared_file_set(task), root)
         resolved.append((str(task.get("task_id", "")), declared))
     clashes: List[Tuple[str, str, List[str]]] = []
     for i in range(len(resolved)):

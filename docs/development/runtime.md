@@ -145,6 +145,19 @@ of the run it is polling. A review phase's checkpoint also records the review ro
 detached `--reaggregate` continues the round on record
 ([round identity](review-results.md#round-identity)).
 
+**Facts a reader takes together are published together.** `read_status` takes no checkpoint
+lock, so a poll sees every rename, those inside a writer's critical section included.
+`claim_run` therefore retires the predecessor and installs its successor in one replacement, and
+a close-out (`RunHandle.finish`, `close_out_dead_run`, `abort_run`) writes the terminal `run` and
+the per-model map it retires (`progress_tracker.retirement_updates`) in one, under the run-id
+compare-and-set. A composite's driven phase dirs are separate files, each retired on its own.
+
+`claim_run` answers whether it published. A failed read or write is tried
+`CHECKPOINT_READ_ATTEMPTS` times; after that the predecessor's checkpoint stands, and it would
+refuse every heartbeat of the new run, so `RunHandle.start` refuses (exit 3), removes the run's
+protected identity, releases the lock and tells its launch why, before anything is dispatched
+(`tests/test_run_claim_publication.py`).
+
 Its reserved keys are `{step, models, models_done, models_succeeded, models_total, interval_s, tasks_generated, notes, subagents, write_subagents, sandbox_bypassed, sandbox_fallback}` (`status_file.py`'s module docstring is the
 prose contract, `schemas/status_file.schema.json` the declared one, held to every writer by
 `tests/test_result_contract.py`: see [Result schemas](dispatcher.md#result-schemas)): `models` is the fan-out's per-model map keyed by spec,

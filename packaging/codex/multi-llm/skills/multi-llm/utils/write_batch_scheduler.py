@@ -2032,8 +2032,8 @@ class WriteBatchScheduler:
             for left, right, shared in clashes:
                 self.log(
                     f"[write-subagents] batch {batch_index}: {left} and {right} "
-                    f"both declare {', '.join(shared)} — refusing to co-schedule "
-                    f"them; they run sequentially instead (D3h)."
+                    f"write the same file(s) ({', '.join(shared)}) — refusing to "
+                    f"co-schedule them; they run sequentially instead (D3h)."
                 )
         outcomes: List[TaskOutcome] = []
         # `outcomes` is the task file's order (what the report and the stop

@@ -219,6 +219,40 @@ def mark_phase_completed_in_state(state: Dict[str, Any], phase: str) -> None:
     _pop_phase_started(state, phase)
 
 
+def skip_superseded_in_state(state: Dict[str, Any], phase: str) -> bool:
+    """Whether *phase*'s skip is older than its recorded completion.
+
+    A completion leaves an older skip on file as history, so once that
+    completion goes stale or is dropped the skip must not count again: it was
+    about an earlier cycle. Strictly older, and only when both dates parse:
+    the absence of a date is not staleness.
+    See docs/development/workflows.md#full-workflow-state-machine.
+    """
+    skipped = state.get("phases_skipped")
+    completed = state.get("phases_completed")
+    record = skipped.get(phase) if isinstance(skipped, dict) else None
+    if not isinstance(record, dict) or not isinstance(completed, dict):
+        return False
+    skipped_at = _parse_completion_time(record.get("skipped_at"))
+    completed_at = _parse_completion_time(completed.get(phase))
+    return (skipped_at is not None and completed_at is not None
+            and skipped_at < completed_at)
+
+
+def reopen_phase_in_state(state: Dict[str, Any], phase: str) -> bool:
+    """:meth:`StateManager.reopen_phase`'s mutation on a raw state dict.
+
+    A skip the completion superseded goes with it: the completion is the only
+    evidence that the skip is over. Returns whether there was a completion.
+    """
+    completed = state.get("phases_completed")
+    if not isinstance(completed, dict):
+        return False
+    if skip_superseded_in_state(state, phase):
+        del state["phases_skipped"][phase]
+    return completed.pop(phase, None) is not None
+
+
 def _pop_phase_started(state: Dict[str, Any], phase: str) -> None:
     """Drop *phase*'s started record, and the map once it is empty.
 
@@ -2921,8 +2955,9 @@ class StateManager:
         self._touch("phase", phase)
 
     def reopen_phase(self, phase: str) -> bool:
-        """Drop *phase*'s completion, so the phase reads as owing work again
-        (``--force``, a review round handed out for validation again).
+        """Drop *phase*'s completion, and a skip older than it, so the phase
+        reads as owing work again (``--force``, a review round handed out for
+        validation again). A skip recorded after the completion stands.
 
         Journaled as a write of the phase's record: the next :meth:`save`
         keeps the phase as this manager has it, so a completion another
@@ -2930,8 +2965,7 @@ class StateManager:
         every other phase's record is the file's. Returns whether this
         manager's view had a completion to drop; the caller saves.
         """
-        completed = self.state.get("phases_completed")
-        removed = isinstance(completed, dict) and completed.pop(phase, None) is not None
+        removed = reopen_phase_in_state(self.state, phase)
         self._touch("phase", phase)
         return removed
 
@@ -2940,18 +2974,21 @@ class StateManager:
         Check if a workflow phase is still explicitly skipped.
 
         A started retry supersedes the historical skip, just as it
-        supersedes an earlier completion. A later explicit skip removes
-        that start through :meth:`mark_phase_skipped` and becomes effective
-        again. See docs/development/workflows.md#full-workflow-state-machine.
+        supersedes an earlier completion, and so does a newer completion,
+        even one that has gone stale (:func:`skip_superseded_in_state`). A
+        later explicit skip is newer than both and becomes effective again.
+        See docs/development/workflows.md#full-workflow-state-machine.
 
         Args:
             phase: Phase name to check
 
         Returns:
-            True if the phase has been marked skipped and has not restarted
+            True if the phase has been marked skipped and neither restarted
+            nor completed since
         """
         return (phase in self.state.get("phases_skipped", {})
-                and not self.is_phase_started(phase))
+                and not self.is_phase_started(phase)
+                and not skip_superseded_in_state(self.state, phase))
 
     def get_phase_skip_reason(self, phase: str) -> Optional[str]:
         """
@@ -3071,7 +3108,7 @@ class StateManager:
         file is replaced by one, which then carries the record.
         *refresh_plan_hash* re-stamps ``plan_hash`` in the same save, for a
         header the plugin rewrote (never a human ``plan_changed``).
-        *clear_phases* are popped from ``phases_completed`` in the same save:
+        *clear_phases* are reopened (:func:`reopen_phase_in_state`) in the same save:
         a restart's archived round (``["code-review"]``) stops reading as a
         completed review the moment it is recorded, whether or not the
         restarted phase ever runs.
@@ -3107,10 +3144,8 @@ class StateManager:
             if fields or isinstance(record, Mapping):
                 # A clear-only call (no fields) never invents an empty record.
                 self.state["commit_range"] = merged
-            phases = self.state.get("phases_completed")
-            if clear_phases and isinstance(phases, dict):
-                for phase in clear_phases:
-                    phases.pop(phase, None)
+            for phase in clear_phases:
+                reopen_phase_in_state(self.state, phase)
             if refresh_plan_hash:
                 self.refresh_plan_hash()
             self.save()

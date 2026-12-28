@@ -3177,7 +3177,10 @@ def _batches_to_hand_out(run: ImplementRun) -> List[Dict[str, Any]]:
     native leg only once the files moved: ``_native_check_reruns``) and a
     task recorded done whose change never landed."""
     state, plan_path = run.state, run.plan_path
-    batches = run.decomposer.get_parallel_batches()
+    # The write scheduler's root (`WriteBatchScheduler.repo_root`), never the
+    # cwd. The warning form: a root the write path refuses is refused there.
+    batches = run.decomposer.get_parallel_batches(
+        root=_write_safety.repo_root_for_report(str(plan_path)))
     rerun_ids = rerunnable_checks(state.state) if run.mode.resume else None
     if rerun_ids and not run.executor_backed:
         rerun_ids, run.kept_checks = _native_check_reruns(

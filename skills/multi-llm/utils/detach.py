@@ -2927,7 +2927,20 @@ class RunHandle:
         except OSError as exc:
             self._lock.release()
             raise DetachError(f"Cannot establish protected run identity: {exc}") from exc
-        status_file.claim_run(self.phase_dir, record)
+        if not status_file.claim_run(self.phase_dir, record):
+            # The predecessor's record still stands, and it refuses every
+            # heartbeat of this run: going on would dispatch models for a run
+            # the first beat stops. What was published above goes too.
+            message = (
+                f"ERROR: {status_file.status_path(self.phase_dir)} could not be updated, "
+                f"on each of {status_file.CHECKPOINT_READ_ATTEMPTS} tries, so this run "
+                f"could not record itself there. It dispatched nothing. Check that the "
+                f"folder is writable and the disk is not full, then run the command again."
+            )
+            _record_worker_refusal(self.phase_dir, self.run_id, message)
+            _discard_cli_record(self.phase_dir, self.run_id)
+            self._lock.release()
+            raise DetachError(message)
         run_registry.write_entry(
             self.project_root,
             {
