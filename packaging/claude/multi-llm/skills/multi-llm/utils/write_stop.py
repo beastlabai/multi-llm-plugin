@@ -631,7 +631,7 @@ class StopAccount:
         # <id>=skip` on a failed task) is its own bucket: the seed is neither
         # deferred work nor "skipped with a skipped task".
         declined = sorted(
-            tid for tid, reason in plan.skipped.items() if is_declined_reason(reason)
+            tid for tid in plan.skipped if is_declined_reason(_decisions.from_plan(plan, tid))
         )
         deferred = sorted(
             tid for tid in plan.skipped

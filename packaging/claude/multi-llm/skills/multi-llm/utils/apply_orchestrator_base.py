@@ -1011,7 +1011,8 @@ class ApplyOrchestratorBase(Generic[TItem, TBatch]):
         return payload
 
     def _require_reconciled_publication(self, plan_path: str) -> None:
-        if not (getattr(self.args, "dry_run", False) or getattr(self.args, "dry_run_subagents", False)):
+        if self._fresh_start() or not getattr(self.args, "dry_run", False):
+            # Load publication admission only for a mutating apply, never help.
             from .state_file import require_reconciled_work
             require_reconciled_work(Path(find_output_dir(
                 plan_path, guard_double_nesting=self.guard_double_nesting,
@@ -3465,8 +3466,6 @@ class ApplyOrchestratorBase(Generic[TItem, TBatch]):
 
     def _fresh_reset(self) -> None:
         """``--fresh``'s target refusal, reset and clears."""
-        if self._scope_dry():
-            return
         # Before anything is cleared: a target still carrying the previous
         # run's edits would take every batch a second time, and the clear
         # below is what a plain re-run needs to skip them.

@@ -350,7 +350,7 @@ def update_task_status_in_state(
     facts = decision or _task_decisions.legacy(status, reason)
     table = state.get(_task_decisions.FACTS_KEY)
     table = dict(table) if isinstance(table, dict) else {}
-    if facts.code == "none" and decision is None:
+    if facts.code == "none" and _task_decisions.legacy(status, reason).code == "none":
         table.pop(task_id, None)
     else:
         table[task_id] = _task_decisions.record(state, task_id, facts)
@@ -1445,7 +1445,7 @@ def _put(document: Dict[str, Any], key: str, value: Any) -> None:
         document[key] = value
 
 
-def _adopt(container: Dict[str, Any], key: str, value: Any) -> None:
+def _adopt(container: Dict[str, Any], key: str, value: Any, shared: Optional[set] = None) -> None:
     """Set ``container[key]`` to *value* (drop it for :data:`_ABSENT`).
 
     A map or list already there is updated in place, so a reference a caller
@@ -1457,12 +1457,20 @@ def _adopt(container: Dict[str, Any], key: str, value: Any) -> None:
     current = container.get(key, _ABSENT)
     if current is value:
         return
-    if isinstance(current, dict) and isinstance(value, dict):
-        _adopt_document(current, value)
+    if shared is not None and id(current) in shared:
+        # JSON has no aliases: a held shared object cannot represent two
+        # independently updated paths. Detach it without corrupting either.
+        container[key] = copy.deepcopy(value)
+    elif isinstance(current, dict) and isinstance(value, dict):
+        _adopt_document(current, value, shared)
     elif isinstance(current, list) and isinstance(value, list):
+        if len(current) != len(value):
+            # Position no longer identifies a held row after insertion/removal.
+            current[:] = value
+            return
         for index in range(min(len(current), len(value))):
             holder = {"item": current[index]}
-            _adopt(holder, "item", value[index])
+            _adopt(holder, "item", value[index], shared)
             current[index] = holder["item"]
         current[len(value):] = []
         current.extend(value[len(current):])
@@ -1470,12 +1478,25 @@ def _adopt(container: Dict[str, Any], key: str, value: Any) -> None:
         container[key] = value
 
 
-def _adopt_document(target: Dict[str, Any], document: Dict[str, Any]) -> None:
+def _adopt_document(target: Dict[str, Any], document: Dict[str, Any], shared: Optional[set] = None) -> None:
     """Make *target* hold *document*'s top-level values, in place (:func:`_adopt`)."""
+    if shared is None:
+        seen: set = set()
+        shared = set()
+        def inspect(value: Any) -> None:
+            if not isinstance(value, (dict, list)):
+                return
+            if id(value) in seen:
+                shared.add(id(value))
+                return
+            seen.add(id(value))
+            for child in (value.values() if isinstance(value, dict) else value):
+                inspect(child)
+        inspect(target)
     for key in [key for key in target if key not in document]:
         del target[key]
     for key, value in document.items():
-        _adopt(target, key, value)
+        _adopt(target, key, value, shared)
 
 
 def _place(

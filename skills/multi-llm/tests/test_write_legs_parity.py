@@ -39,7 +39,7 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 if str(SKILL_DIR) not in sys.path:
     sys.path.insert(0, str(SKILL_DIR))
 
-from utils import batch_done, task_ledger  # noqa: E402
+from utils import batch_done, task_ledger, task_decisions  # noqa: E402
 from utils.batch_ledger import BatchLedger  # noqa: E402
 from utils.human_task_plan import resolve_human_task_plan  # noqa: E402
 from utils.output_handler import get_phase_dir  # noqa: E402
@@ -211,13 +211,13 @@ def _start(env, scenario):
     state.set("implement_task_ids", list(scenario.task_status))
     earlier = dict(scenario.earlier)
     findings = earlier.pop("findings", {})
+    for task_id, found in findings.items():
+        set_task_check_findings_in_state(state.state, task_id, found)
     for task_id, how in earlier.items():
         if how == "accepted":
             state.update_task_status(task_id, "completed", _accepted_reason(task_id))
         else:
             state.update_task_status(task_id, how)
-    for task_id, found in findings.items():
-        set_task_check_findings_in_state(state.state, task_id, found)
     for task_id in scenario.replies:
         state.update_task_status(task_id, "pending")
     state.save()

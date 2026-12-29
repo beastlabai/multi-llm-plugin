@@ -1516,9 +1516,11 @@ def _prepare(mode: str, argv: List[str], *, util: bool, door: str) -> Prepared:
             brief = brief_path_for(cr.base, cr.head, anchor=root)
         except (ConfigError, ValueError) as exc:
             brief_error = exc
-    if mode == "apply-commit-fixes" and brief is not None and not (
-        typed.flag("dry_run") or typed.flag("dry_run_subagents")
+    if mode == "apply-commit-fixes" and brief is not None and (
+        typed.flag("fresh") and not typed.flag("resume")
+        or not typed.flag("dry_run")
     ):
+        # Keep commit front-door imports light until an apply is admitted.
         from .state_file import require_reconciled_work
         from .state_contract import StateContractError
         try:

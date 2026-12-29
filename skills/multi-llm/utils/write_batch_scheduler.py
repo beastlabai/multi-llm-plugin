@@ -3479,11 +3479,13 @@ class WriteBatchScheduler:
             task_id=task_id, kind=self.kind, status=status, reason=reason,
             leg=PROCESSED_LEG_EXECUTOR,
             decision=(
+                _decisions.Decision("none", "system") if kept else
                 _decisions.Decision("half-applied", "system") if outcome.write_outcome == WRITE_PARTIAL else
+                _decisions.Decision("unlanded", "system") if outcome.applied_without_changes else
                 _decisions.Decision("refused-before-dispatch", "system", outside_scope=any(
                     hit.outside for hit in (self._eta.run_result.refusals.policy_hits.get(task_id, [])
                                            if self._eta.run_result is not None else [])))
-                if not dispatched and status == "failed" else None
+                if not dispatched and status == "failed" else _decisions.Decision("none", "system")
             ),
             processed_phase=os.path.basename(os.path.normpath(self.phase_dir)),
             check_findings=outcome.check_findings,

@@ -4,6 +4,10 @@ from typing import Mapping, Optional, Protocol
 from .task_decisions import Decision
 
 
+class AccountingInput(Protocol):
+    def report_rows(self) -> list[dict[str, object]]: ...
+
+
 class StopHeadline(Protocol):
     def __call__(self, stop: dict[str, object], *, tail: Optional[str] = None) -> None: ...
 

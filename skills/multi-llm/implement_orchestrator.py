@@ -2741,7 +2741,9 @@ def open_run(run: ImplementRun) -> Optional[int]:
     # (`run_prerequisite_gates`), so an unmet gate leaves nothing behind.
     run.state = StateManager(plan_path, read_only=True)
     print(f"State file: {run.state.state_file}")
-    if not (args.dry_run or getattr(args, "dry_run_subagents", False)):
+    if not args.dry_run:
+        # Subagent command previews materialize task artifacts too.
+        # Publication admission loads its writer-only contract only in write mode.
         from utils.state_file import require_reconciled_work
         from utils.state_contract import StateContractError
         try:
@@ -3611,8 +3613,8 @@ def _withheld_lines(run: ImplementRun, named: Callable[[str], str]) -> List[str]
     lines: List[str] = []
     for check_id, findings in sorted(run.kept_checks.items()):
         waiting = sorted(
-            task_id for task_id, reason in withheld["held"].items()
-            if _decisions.legacy("pending", reason).blocked_on == check_id
+            task_id for task_id in withheld["held"]
+            if _decisions.read(run.state, task_id).blocked_on == check_id
         )
         lines.append(
             f"[CHECK_NOT_RERUN] {check_id} is not run again: nothing in the "

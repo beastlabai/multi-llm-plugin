@@ -190,6 +190,7 @@ from .batch_prompt import (
 )
 from .write_record import BatchFacts, record_batch_facts
 from .write_prompt import (
+    policy_refused_hits,
     phase_dir_pin,
     MARKER_SNAPSHOT, SNAPSHOT_ROLES, WritePromptError, changed_since_bound,
     check_tree_fingerprint, completion_stamp, discard_check_tree,
@@ -545,6 +546,7 @@ def record_batch(
     listed: Optional[List[str]] = None,
     partial: bool = False,
     refused_before_dispatch: bool = False,
+    unlanded: bool = False,
     note: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Record *task_id*'s outcome; the ``{task_id, status, items, state_file,
@@ -604,6 +606,8 @@ def record_batch(
         raise WritePromptError(
             f"--status must be one of {', '.join(STATUSES)}, not {status!r}."
         )
+    if unlanded and (status != "failed" or partial or refused_before_dispatch):
+        raise WritePromptError("--unlanded requires --status failed without --partial or --refused-before-dispatch")
     if refused_before_dispatch and (status != "failed" or partial):
         raise WritePromptError("--refused-before-dispatch requires --status failed without --partial")
     if partial and status != "failed":
@@ -673,7 +677,6 @@ def record_batch(
     kind = str(document.get("kind") or "")
     refusal_outside = False
     if refused_before_dispatch:
-        from .write_prompt import policy_refused_hits
         refusal_outside = any(hit.outside for hit in policy_refused_hits(phase_dir, task_id))
     if kind not in PHASE_BY_WRITE_KIND:
         raise WritePromptError(
@@ -839,6 +842,7 @@ def record_batch(
                 task_id=task_id, kind=kind, status=status, reason=reason,
                 leg=PROCESSED_LEG_NATIVE,
                 decision=(_decisions.Decision("half-applied", "system") if partial else
+                          _decisions.Decision("unlanded", "system") if unlanded else
                           _decisions.Decision("refused-before-dispatch", "system", outside_scope=refusal_outside) if refused_before_dispatch else
                           _decisions.Decision("none", "system")),
                 processed_phase=_processed_phase_word(phase_dir),
@@ -883,7 +887,7 @@ def record_batch(
                 "task": task,
                 "input": {"check": check, "findings": findings, "own_check": own_check,
                           "declined": declined, "skipped": skipped, "listed": listed,
-                          "partial": partial, "note": note, "refused_before_dispatch": refused_before_dispatch},
+                          "partial": partial, "note": note, "refused_before_dispatch": refused_before_dispatch, "unlanded": unlanded},
                 "suppressions": suppressions, "not_scanned": not_scanned,
             })
         except StateContractError as recovery_error:
@@ -1560,6 +1564,10 @@ def _build_parser() -> argparse.ArgumentParser:
              "says that check did — passed, failed or not run (repeatable).",
     )
     parser.add_argument(
+        "--unlanded", action="store_true",
+        help="With --status failed: the reply claimed applied, but verification found no changes.",
+    )
+    parser.add_argument(
         "--refused-before-dispatch", action="store_true",
         help="With --status failed: the task was refused before it ran.",
     )
@@ -1600,6 +1608,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 listed=args.listed_check,
                 partial=args.partial,
                 refused_before_dispatch=args.refused_before_dispatch,
+                unlanded=args.unlanded,
                 note=args.note,
             )
             native_write_lease.complete(args.phase_dir, args.task_id, pin=pin)

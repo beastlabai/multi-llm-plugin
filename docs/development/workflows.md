@@ -1439,7 +1439,10 @@ refusal appends its evidence under the lock; it cannot erase an unresolved
 record. Non-JSON values that caused rejection are explicitly labeled in this
 diagnostic artifact. Write
 admission refuses further dispatch while that record exists, before `--fresh`,
-`--task`, native emission or evidence resets. All write-phase completion writers
+`--task`, native emission or evidence resets. Apply modes intentionally reset
+on `--fresh --dry-run` too; that mutating preview is blocked when recovery is
+pending, while a plain read-only `--dry-run` remains available.
+`--dry-run-subagents` materializes task artifacts and must also reconcile first. All write-phase completion writers
 also refuse an unresolved record. Corrupt records are preserved byte for byte;
 new refusals use blocking `state.publication-refused.json.*` sibling records.
 An unwritable primary record also uses a sibling. If the whole directory is
@@ -1464,9 +1467,10 @@ changed, that sentence cannot prove renewed consent. An older writer must
 replace the status/reason to establish a new legacy decision; identical
 concurrent mixed-version rewrites require an explicit new answer. Only a check-tree bookkeeping update refreshes an already-fresh binding;
 changed findings invalidate acceptance. Native `batch-done` writes system facts
-from command semantics: `--partial` or `--refused-before-dispatch`, never human
-consent inferred from `--reason`. Even explicit `none` facts remain on file so a
-host's legacy-looking sentence cannot be interpreted as human approval.
+from command semantics: `--partial`, `--unlanded`, or `--refused-before-dispatch`, never human
+consent inferred from `--reason`. Explicit `none` facts remain on file when the reason could otherwise decode
+to a legacy decision, so host prose cannot become human approval. Ordinary
+non-decision outcomes retain their existing state shape.
 Acceptance and decline belong to the human-task plan writer. Done answers require completed status and an
 explicit compatible decision; pending/failed replacement consumes old answers.
 
@@ -1475,3 +1479,12 @@ answer generations, exactly one ledger category, and whole-task merges.
 Mutation probes demonstrate missing-map, stale-binding, reset-resurrection and
 reused-answer failures. Rollback can revert consumers without rewriting state;
 retain unknown fields and never copy an earlier document over current results.
+
+
+Saved state preserves held nested references for unaliased maps and list rows
+whose positions remain stable. JSON cannot represent shared object identity:
+when one in-memory object occupies multiple paths, adoption detaches those paths
+so a concurrent update cannot cross-write them. A list length change replaces
+its rows without mutating a held row into an inserted row. Equal-length row
+reordering cannot be identified for arbitrary extension data without stable row
+keys; callers must reacquire such rows after concurrent structural edits.

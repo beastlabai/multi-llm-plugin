@@ -586,7 +586,7 @@ class TestTheNativeLeg:
             "[WRITE_PROMPT_REFUSED] T005 is refused before dispatch: Write "
             "policy violation (pre-dispatch): src/vendor/stamp.js" in err
         ), err
-        assert "--task-id T005 --status failed --reason" in err
+        assert "--task-id T005 --status failed --refused-before-dispatch --reason" in err
         assert "--resume --human-task T005=skip" in err
         # Fix round 20: as the user's call, naming the file.
         assert (

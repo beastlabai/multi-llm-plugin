@@ -24,10 +24,9 @@ import copy
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-if TYPE_CHECKING:
-    from .write_batch_scheduler import SchedulerResult
+from .write_interfaces import AccountingInput
 
 from . import task_decisions as _decisions
 
@@ -100,7 +99,7 @@ class WriteReports:
         check_findings_fate: Callable[..., Any],
         task_by_id: Callable[[str], Optional[Dict[str, Any]]],
         started_a_runner: Callable[..., bool],
-        accounting: Callable[["SchedulerResult"], Dict[str, Any]],
+        accounting: Callable[[AccountingInput], Dict[str, Any]],
         manual_gates: Callable[[Optional[_human_task_plan.HumanTaskPlan]], Optional[Dict[str, Any]]],
     ) -> None:
         self._ctx = ctx

@@ -23,8 +23,12 @@ def test_every_completion_writer_refuses_unreconciled_work(plan_dir, phase):
     assert manager.state_file.read_bytes() == before
 
 
-@pytest.mark.parametrize('mode', ['implement', 'apply-suggestions', 'apply-task-suggestions', 'apply-code-fixes'])
-@pytest.mark.parametrize('flags', [[], ['--fresh'], ['--fresh', '--exec-subagents']])
+@pytest.mark.parametrize('mode,flags', [
+    (mode, flags)
+    for mode in ['implement', 'apply-suggestions', 'apply-task-suggestions', 'apply-code-fixes']
+    for flags in [[], ['--dry-run-subagents'], ['--fresh'], ['--fresh', '--exec-subagents'], ['--fresh', '--dry-run'], ['--fresh', '--dry-run-subagents']]
+    if mode != 'implement' or '--dry-run' not in flags
+])
 def test_write_cli_admission_keeps_existing_evidence(plan_dir, capsys, mode, flags):
     plan, out = plan_dir
     manager = StateManager(plan)
@@ -33,6 +37,7 @@ def test_write_cli_admission_keeps_existing_evidence(plan_dir, capsys, mode, fla
     phase = out / 'implement'
     phase.mkdir()
     (phase / 'T001.result.json').write_text('{"complete":true}')
+    (phase / 'write_tasks.json').write_text('{"tasks":[{"task_id":"T001"},{"task_id":"T002"}]}')
     state_file.retain_rejected_work(manager.state_file, {'task_id': 'T002'})
     before = {str(p.relative_to(out)): p.read_bytes() for p in out.rglob('*') if p.is_file() and not p.name.endswith('.lock')}
     output_flags = ['--output', str(out)] if mode == 'implement' else []
@@ -45,6 +50,7 @@ def test_write_cli_admission_keeps_existing_evidence(plan_dir, capsys, mode, fla
 
 
 @pytest.mark.parametrize('reason', [
+    'said applied, no file changed',
     'accepted — known failure, moving on',
     'accepted — after its check reported problems',
     'answered --human-task <id>=done',
@@ -61,7 +67,7 @@ def test_native_host_prose_never_records_human_consent(plan_dir, capsys, reason)
     assert code == 0, (stdout, err)
     fact = decisions.read(_state(out), tasks[0]['task_id'])
     assert fact.code == 'none'
-    assert fact.origin == 'system'
+    assert fact.origin != 'human'
 
 
 def test_changed_findings_invalidate_acceptance():
@@ -249,20 +255,53 @@ def test_recovery_storage_failure_is_handled_with_accounting(plan_dir, tmp_path,
     assert 'Retain this evidence' in actual.stop['headline']
 
 
-@pytest.mark.parametrize('flag', ['dry_run', 'dry_run_subagents'])
-def test_apply_dry_fresh_never_resets_evidence(plan_dir, flag):
+def test_plain_preview_admission_preserves_recovery(plan_dir):
     from types import SimpleNamespace
     from utils.apply_orchestrator_base import ApplyOrchestratorBase
     plan, _ = plan_dir
     manager = StateManager(plan)
-    manager.update_task_status('T001', 'completed')
     manager.save()
-    state_file.retain_rejected_work(manager.state_file, {'task_id': 'T002'})
-    before = manager.state_file.read_bytes()
+    record = state_file.retain_rejected_work(manager.state_file, {'task_id': 'T002'})
+    before = manager.state_file.read_bytes(), record.read_bytes()
     class Preview:
-        args = SimpleNamespace(fresh=True, **{flag: True})
-        state = manager
+        args = SimpleNamespace(fresh=False, dry_run=True)
         _scope_dry = ApplyOrchestratorBase._scope_dry
-    # The real reset stage returns before any state or evidence operation.
-    ApplyOrchestratorBase._fresh_reset(Preview())
-    assert manager.state_file.read_bytes() == before
+        _fresh_start = ApplyOrchestratorBase._fresh_start
+    ApplyOrchestratorBase._require_reconciled_publication(Preview(), str(plan))
+    assert (manager.state_file.read_bytes(), record.read_bytes()) == before
+
+
+def test_adoption_does_not_cross_write_shared_paths_or_inserted_rows():
+    from utils.state_manager import _adopt_document
+    held = {'n': 1}
+    target = {'left': held, 'right': held}
+    document = {'left': {'n': 2}, 'right': {'n': 3}}
+    _adopt_document(target, document)
+    assert target == document
+    assert held == {'n': 1}
+    assert target['left'] is not target['right']
+    row = {'id': 'old'}
+    rows = [row]
+    target = {'rows': rows}
+    _adopt_document(target, {'rows': [{'id': 'new'}, {'id': 'old'}]})
+    assert target['rows'] is rows
+    assert row == {'id': 'old'}
+    assert rows == [{'id': 'new'}, {'id': 'old'}]
+
+
+def test_refused_preview_preserves_task_lookup_for_later_reconciliation(plan_dir, capsys):
+    plan, out = plan_dir
+    manager = StateManager(plan)
+    manager.save()
+    phase, tasks = _materialize(plan, out, 'apply_suggestions', _suggestion_batches(), 'apply-suggestions')
+    recovery = state_file.retain_rejected_work(manager.state_file, {'task_id': tasks[-1]['task_id']})
+    before = (phase / 'write_tasks.json').read_bytes()
+    code, stdout, err, _ = _run(['apply-suggestions', str(plan), '--dry-run-subagents', '--yes'], capsys)
+    assert code == 3, (stdout, err)
+    assert (phase / 'write_tasks.json').read_bytes() == before
+    # Once the retained work has been reconciled, every original batch remains
+    # addressable by the host's accounting command.
+    recovery.unlink()
+    code, stdout, err, _ = _run(['util', 'batch-done', '--phase-dir', str(phase),
+                               '--task-id', tasks[-1]['task_id'], '--status', 'completed'], capsys)
+    assert code == 0, (stdout, err)

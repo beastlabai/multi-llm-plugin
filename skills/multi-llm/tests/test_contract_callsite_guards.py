@@ -121,23 +121,44 @@ PROSE_WORDS = ('accepted —', 'refused before dispatch', 'half-applied:', 'said
 
 
 def prose_parsers(tree):
-    found = []
-    for node in ast.walk(tree):
-        predicate = isinstance(node, ast.Compare) or (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('startswith', 'endswith', 'match', 'search'))
-        if not predicate:
+    marks = set(PROSE_MARKS)
+    def marked(node):
+        return any(isinstance(n, ast.Name) and n.id.lstrip('_') in marks or
+                   isinstance(n, ast.Attribute) and n.attr in PROSE_MARKS or
+                   isinstance(n, ast.Constant) and isinstance(n.value, str) and any(word in n.value for word in PROSE_WORDS)
+                   for n in ast.walk(node))
+    # Local aliases must not hide a known decision prefix from the predicate.
+    for _ in range(len(list(ast.walk(tree)))):
+        old = set(marks)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, (ast.Name, ast.Attribute, ast.Constant)) and marked(node.value):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                marks.update(target.id.lstrip('_') for target in targets if isinstance(target, ast.Name))
+        if marks == old:
+            break
+    return [node.lineno for node in ast.walk(tree)
+            if (isinstance(node, ast.Compare) or isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ('startswith', 'endswith', 'match', 'search', 'find', 'split'))
+            and marked(node)]
+
+
+def test_legacy_decoding_callers_are_only_bounded_compatibility_adapters():
+    allowed = {
+        'utils/state_manager.py': {'update_task_status_in_state:legacy': 2},
+        'utils/task_ledger.py': {'is_declined_reason:legacy': 1},
+    }
+    for path in runtime_files():
+        if path.name == 'task_decisions.py':
             continue
-        if any(isinstance(n, ast.Name) and n.id.lstrip('_') in PROSE_MARKS or
-               isinstance(n, ast.Attribute) and n.attr in PROSE_MARKS or
-               isinstance(n, ast.Constant) and isinstance(n.value, str) and any(word in n.value for word in PROSE_WORDS)
-               for n in ast.walk(node)):
-            found.append(node.lineno)
-    return found
+        for site, count in calls(source_tree(path), {'legacy'}).items():
+            assert count <= allowed.get(str(path.relative_to(SKILL_ROOT)), {}).get(site, 0), (path, site)
 
 
 def test_decision_prose_is_only_decoded_by_its_owner():
     problems = {str(p.relative_to(SKILL_ROOT)): lines for p in runtime_files()
                 if p.name != 'task_decisions.py' and (lines := prose_parsers(source_tree(p)))}
-    assert not problems, f'{problems}: use task_decisions.read/from_plan/legacy, never interpret task-reason prose here'
+    assert not problems, f'{problems}: use task_decisions.read/from_plan, never interpret task-reason prose here'
 
 
 def test_prose_guard_detects_planted_parsers():
@@ -147,6 +168,9 @@ def test_prose_guard_detects_planted_parsers():
 
 @pytest.mark.parametrize('source', [
     'reason.startswith(_decisions.ACCEPTED_REASON_PREFIX)',
+    'prefix = ACCEPTED_REASON_PREFIX\nreason.startswith(prefix)',
+    'reason.find(ACCEPTED_REASON_PREFIX)',
+    'reason.split(ACCEPTED_REASON_PREFIX)',
     'reason.endswith(MANUAL_DECLINED_TAIL)',
     'reason == COMPLETED_MANUAL_REASON',
     'reason.startswith(REFUSED_BEFORE_DISPATCH_REASON)',

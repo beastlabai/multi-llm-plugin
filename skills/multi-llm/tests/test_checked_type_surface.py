@@ -31,7 +31,7 @@ def holes(tree):
     def resolved(node):
         head, *tail = ast.unparse(node).split('.')
         return '.'.join([aliases.get(head, head), *tail])
-    def visit(node, scope='<module>', parent=None):
+    def visit(node, scope='<module>', parent=None, type_context=False):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             scope = scope + '.' + node.name
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -50,19 +50,20 @@ def holes(tree):
         if isinstance(node, ast.Subscript) and resolved(node.value) in ('typing.Callable', 'collections.abc.Callable', 'Callable'):
             if any(isinstance(n, ast.Constant) and n.value is Ellipsis for n in ast.walk(node)):
                 counts[scope + ':unchecked callback'] += 1
-        # String annotations and cast("Any", value) are type expressions too.
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and (
+        # Forward references may occur inside containers, not just at the root.
+        type_context = type_context or (
             isinstance(parent, ast.arg) and parent.annotation is node
             or isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)) and parent.returns is node
             or isinstance(parent, ast.AnnAssign) and parent.annotation is node
             or isinstance(parent, ast.Call) and resolved(parent.func) in ('typing.cast', 'cast') and parent.args[0] is node
-        ):
+        )
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and type_context:
             try:
                 visit(ast.parse(node.value, mode='eval').body, scope)
             except SyntaxError:
                 pass
         for child in ast.iter_child_nodes(node):
-            visit(child, scope, node)
+            visit(child, scope, node, type_context)
     visit(tree)
     return dict(counts)
 
@@ -84,7 +85,7 @@ import pytest
 
 @pytest.mark.parametrize('source', [
     'import typing as t\nx: t.Any', 'from typing import Any as A\nx: A',
-    'x: "Any"', 'cast("Any", value)', 'from typing import Callable as C\nx: C',
+    'x: "Any"', 'x: list["Any"]', 'x: dict[str, list["Any"]]', 'cast("Any", value)', 'from typing import Callable as C\nx: C',
     'import typing as t\nx: t.Callable[..., int]', 'def f(x): pass',
 ])
 def test_alias_string_and_untyped_holes_are_detected(source):

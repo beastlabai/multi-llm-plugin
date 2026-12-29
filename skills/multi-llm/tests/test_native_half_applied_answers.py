@@ -186,7 +186,7 @@ class TestAnUnlandedReplyIsAnsweredAsTheExecutorAnswersIt:
     `done` for a change made by hand — there is no failure to accept."""
 
     def test_skip_comes_first_and_done_is_for_a_change_made_by_hand(self, repo, capsys):
-        _native_stop(repo, capsys, "--reason", "said applied, no file changed")
+        _native_stop(repo, capsys, "--unlanded", "--reason", "said applied, no file changed")
         pairs = _answers(capsys)
         own = [(why, flags) for why, flags in pairs if any("T003" in f for f in flags)]
         assert [flags for _why, flags in own] == [

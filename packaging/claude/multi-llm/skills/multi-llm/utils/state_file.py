@@ -401,6 +401,7 @@ def _recovery_json(value: object, seen: Optional[set[int]] = None) -> object:
 def retain_rejected_work(state_path: PathLike, details: Dict[str, Any]) -> Path:
     """Append durable accounting under the state lock; keep unresolved evidence."""
     target = recovery_file(state_path)
+    # Publication-only dependency: raw readers do not load validation here.
     from .state_contract import StateContractError
     with locked(state_path):
         document = _recovery_json(details)
