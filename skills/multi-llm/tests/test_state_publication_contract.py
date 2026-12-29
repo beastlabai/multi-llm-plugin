@@ -138,6 +138,7 @@ def test_after_edit_refusal_keeps_outcome_and_blocks_redispatch(manager, tmp_pat
     assert manager.state_file.read_bytes() == before
     recovery = json.loads(state_file.recovery_file(manager.state_file).read_text())
     assert recovery['outcomes'][0]['files_touched'] == ['changed.txt']
+    assert recovery['candidate_state']['tracked_files'][0]['action'] == 'typo'
     monkeypatch.setattr(scheduler, '_run', lambda: pytest.fail('dispatched before reconciliation'))
     assert scheduler.run().exit_code == 3
 
@@ -178,3 +179,13 @@ def test_phase_and_decomposition_units_are_indivisible(manager):
     candidate['implement_task_ids'] = ['T001']
     with pytest.raises(StateContractError, match='task_titles'):
         validate_publication(candidate, old)
+
+
+def test_parallel_refusals_append_accounting_and_keep_non_json_diagnostics(manager):
+    path = state_file.retain_rejected_work(manager.state_file, {'task_id': 'T001', 'findings': ['first']})
+    state_file.retain_rejected_work(manager.state_file, {'task_id': 'T002', 'invalid': float('nan')})
+    stored = json.loads(path.read_text())
+    assert stored['task_id'] == 'T001'
+    assert stored['findings'] == ['first']
+    assert stored['additional_refusals'][0]['task_id'] == 'T002'
+    assert stored['additional_refusals'][0]['invalid']['non_json_type'] == 'float'

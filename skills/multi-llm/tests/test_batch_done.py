@@ -1051,3 +1051,31 @@ class TestTheInstructionsRecordEachBatch:
     def test_the_resume_section_names_what_the_resume_honours(self, core):
         text = (INSTRUCTIONS / core).read_text(encoding="utf-8")
         assert "util batch-done" in text.split("### Resuming Interrupted Sessions", 1)[1]
+
+
+def test_refused_native_publication_retains_cli_facts_and_candidate(plan_dir, monkeypatch, capsys):
+    from utils import state_contract, state_file
+    plan, out = plan_dir
+    manager = StateManager(plan)
+    manager.save()
+    phase_dir, tasks = _materialize(plan, out, 'implement', _implement_batches(), 'implement')
+    before = manager.state_file.read_bytes()
+    def refuse(*args, **kwargs):
+        raise state_contract.StateContractError(['tracked_files: planted writer regression'])
+    monkeypatch.setattr(state_contract, 'validate_publication', refuse)
+    code, stdout, err, result = _run([
+        'util', 'batch-done', '--phase-dir', str(phase_dir), '--task-id', 'T001',
+        '--status', 'completed', '--own-check', 'findings', '--finding', 'CLI-only finding',
+        '--note', 'CLI-only check note',
+    ], capsys)
+    assert code == 3, err
+    assert stdout.count('MULTI_LLM_RESULT:') == 1
+    assert manager.state_file.read_bytes() == before
+    evidence = json.loads(state_file.recovery_file(manager.state_file).read_text())
+    assert evidence['task']['task_id'] == 'T001'
+    assert evidence['input']['findings'] == ['CLI-only finding']
+    assert evidence['input']['note'] == 'CLI-only check note'
+    candidate = evidence['candidate_state']
+    assert candidate['task_status']['T001'] == 'completed'
+    assert candidate['task_batch_check']['T001'] == ['CLI-only finding']
+    assert candidate['task_own_check_note']['T001'] == 'CLI-only check note'

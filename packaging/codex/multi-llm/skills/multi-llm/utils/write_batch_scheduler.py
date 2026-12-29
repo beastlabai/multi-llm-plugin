@@ -1558,12 +1558,16 @@ class WriteBatchScheduler:
             result.finalized = False
             result.messages.append(str(exc))
             result.unverified = str(exc)
-            if self.state.state_file is not None and not _publication.recovery_file(self.state.state_file).exists():
+            if self.state.state_file is not None and self._eta.run_result is not None:
                 path = _publication.retain_rejected_work(self.state.state_file, {
                     "phase": self.phase, "error": str(exc),
-                    "outcomes": [{"task_id": o.task_id, "status": o.status,
-                                  "output_path": o.output_path,
-                                  "files_touched": list(o.files_touched)} for o in result.outcomes],
+                    "candidate_state": exc.candidate if exc.candidate is not None else self.state.state,
+                    "outcomes": [{**o.to_dict(), "files_touched": list(o.files_touched),
+                                  "check_findings": o.check_findings,
+                                  "batch_check": o.batch_check,
+                                  "batch_check_accepted": o.batch_check_accepted,
+                                  "batch_check_repeats": o.batch_check_repeats,
+                                  "batch_check_note": o.batch_check_note} for o in result.outcomes],
                 })
                 result.messages.append(f"Batch evidence retained at {path}; reconcile before redispatch.")
             self._eta.close(result)

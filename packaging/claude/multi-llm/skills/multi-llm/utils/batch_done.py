@@ -867,8 +867,15 @@ def record_batch(
             else None
         )
     except StateContractError as exc:
-        retain_rejected_work(target, {"phase": str(phase_dir), "task_id": task_id,
-                                     "status": status, "reason": reason, "error": str(exc)})
+        retain_rejected_work(target, {
+            "phase": str(phase_dir), "task_id": task_id, "status": status,
+            "reason": reason, "error": str(exc), "candidate_state": exc.candidate,
+            "task": task,
+            "input": {"check": check, "findings": findings, "own_check": own_check,
+                      "declined": declined, "skipped": skipped, "listed": listed,
+                      "partial": partial, "note": note},
+            "suppressions": suppressions, "not_scanned": not_scanned,
+        })
         raise WritePromptError(str(exc)) from exc
 
     return {

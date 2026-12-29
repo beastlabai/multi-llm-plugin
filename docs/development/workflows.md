@@ -1432,8 +1432,12 @@ schema versions are preserved. Corrupt reader fixtures are written as historical
 bytes; they must not be authored through a current production writer.
 
 A refusal after file edits is an incomplete run, not a rollback. The scheduler
-retains its outcome and the native recorder retains the task reference in
-`state.publication-refused.json`, alongside the schema path and error. Write
+retains its complete outcome and the native recorder retains its task and CLI
+check/item inputs in
+`state.publication-refused.json`, alongside the rejected merged state candidate, schema path and error. A second
+refusal appends its evidence under the lock; it cannot erase an unresolved
+record. Non-JSON values that caused rejection are explicitly labeled in this
+diagnostic artifact. Write
 admission refuses further dispatch while that record exists. Reconcile the
 referenced outputs and actual files with current state, publish the corrected
 accounting, then remove that recovery record. Never restore an old state file

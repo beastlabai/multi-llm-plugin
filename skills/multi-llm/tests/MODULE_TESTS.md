@@ -210,7 +210,7 @@ cannot be narrowed by this map: choose by the file names or run the CI command.
 | `utils/scoped_checks.py` | 3 | `test_commit_apply.py`, `test_scoped_batch_checks.py`, `test_state_transitions_model.py` |
 | `utils/selection_migration.py` | 0 | none (no direct importer) |
 | `utils/slot_guard.py` | 4 | `test_slot_guard_parity.py`, `test_ask_answer_persistence.py`, `test_ask_withheld_answers.py`, `test_rejected_slot_answers.py` |
-| `utils/state_contract.py` | 1 | `test_state_publication_contract.py` |
+| `utils/state_contract.py` | 2 | `test_state_publication_contract.py`, `test_batch_done.py` |
 | `utils/state_file.py` | 9 | `test_state_file.py`, `test_batch_done.py`, `test_decision_bindings_model.py`, `test_held_folder.py`, `test_judge_vocab.py`, `test_plan_dir_writers_held.py`, `test_state_publication_contract.py`, `test_state_save_merge.py`, `test_state_transitions_model.py` |
 | `utils/state_manager.py` | 204 | **hub**, cannot narrow: `test_state_manager_decisions.py`, `test_accepted_check_rerun.py`, `test_accepted_finding_note.py`, `test_accepted_finding_restate.py`, `test_accepted_findings_scope.py`, `test_an_answer_answers_one_stop.py`, `test_applied_without_changes.py`, `test_apply_code_fixes_unit.py`, `test_apply_json_output.py`, `test_apply_orchestrator_base.py`, `test_apply_phase_in_progress.py`, `test_apply_phases_close_like_implement.py`, +192 more |
 | `utils/state_paths.py` | 0 | none (no direct importer) |

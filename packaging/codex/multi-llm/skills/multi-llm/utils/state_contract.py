@@ -30,6 +30,7 @@ class StateContractError(ValueError, OSError):
     """Candidate was rejected; the last published state and journal still stand."""
     def __init__(self, errors: list[str]):
         self.errors = errors
+        self.candidate: object = None
         super().__init__('State publication refused: ' + '; '.join(errors) +
                          '. Existing state is unchanged; completed file edits are not rolled back.')
 

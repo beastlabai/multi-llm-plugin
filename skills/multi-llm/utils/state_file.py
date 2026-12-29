@@ -213,14 +213,22 @@ def write_document(path: PathLike, document: Dict[str, Any], *,
     :func:`locked` before the read; a write made without either records it
     here (:func:`_anchor_plan_dir_of`)."""
     # Validation reads the schema only on publication; readers stay I/O-free.
-    from .state_contract import validate_publication
+    from .state_contract import StateContractError, validate_publication
 
     with locked(path):
         try:
             previous = read_document_strict(path)
         except (FileNotFoundError, StateDocumentError):
             previous = None
-        validate_publication(document, previous, partial=partial)
+        try:
+            validate_publication(document, previous, partial=partial)
+        except StateContractError as exc:
+            exc.candidate = copy.deepcopy(document)
+            raise
+        except Exception as exc:
+            failure = StateContractError([f"<schema>: validator failed: {exc}"])
+            failure.candidate = copy.deepcopy(document)
+            raise failure from exc
         text = json.dumps(document, indent=2, allow_nan=False)
         write_bytes(path, text.encode("utf-8"), temp_prefix=temp_prefix)
         return text
@@ -353,13 +361,45 @@ def recovery_file(state_path: PathLike) -> Path:
     return Path(state_path).with_name("state.publication-refused.json")
 
 
+def _recovery_json(value: object, seen: Optional[set[int]] = None) -> object:
+    """Keep JSON facts intact and label values whose bad type caused refusal."""
+    seen = set() if seen is None else seen
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        try:
+            json.dumps(value, allow_nan=False)
+            return value
+        except ValueError:
+            return {"non_json_type": "float", "representation": repr(value)}
+    if isinstance(value, (dict, list, tuple)):
+        if id(value) in seen:
+            return {"non_json_type": "cycle"}
+        seen.add(id(value))
+        try:
+            if isinstance(value, dict):
+                return {str(k): _recovery_json(v, seen) for k, v in value.items()}
+            return [_recovery_json(v, seen) for v in value]
+        finally:
+            seen.remove(id(value))
+    return {"non_json_type": type(value).__name__, "representation": repr(value)}
+
+
 def retain_rejected_work(state_path: PathLike, details: Dict[str, Any]) -> Path:
-    """Preserve batch accounting separately; never replace the valid state file."""
+    """Append durable accounting under the state lock; keep unresolved evidence."""
     target = recovery_file(state_path)
-    payload = json.dumps(details, indent=2, allow_nan=False).encode("utf-8")
-    _anchor_plan_dir_of(state_path)
-    write_in_plan_dir(target, payload, make=True, mode=0o600, fsync=False,
-                      temp_prefix=".state-recovery_")
+    with locked(state_path):
+        document = _recovery_json(details)
+        if target.exists():
+            previous = read_document_strict(target)
+            # The initial record keeps its shape for existing readers. Subsequent
+            # refusals append instead of erasing facts from parallel native calls.
+            previous.setdefault("additional_refusals", []).append(document)
+            document = previous
+        payload = json.dumps(document, indent=2, allow_nan=False).encode("utf-8")
+        _anchor_plan_dir_of(state_path)
+        write_in_plan_dir(target, payload, make=True, mode=0o600, fsync=False,
+                          temp_prefix=".state-recovery_")
     return target
 
 
