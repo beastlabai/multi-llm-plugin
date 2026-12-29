@@ -109,6 +109,16 @@ def _json_version(path: str) -> Callable[[str, str, str], str]:
     return edit
 
 
+def _development_lock(text: str, old: str, new: str) -> str:
+    """The development lock's package identity moves with the npm manifest."""
+    document = json.loads(text)
+    package = document.get("packages", {}).get("", {})
+    if document.get("version") != old or package.get("version") != old:
+        raise BumpError("packaging/opencode/package-lock.json: package versions disagree with the version owner")
+    document["version"] = package["version"] = new
+    return json.dumps(document, indent=2) + "\n"
+
+
 def _capabilities(text: str, old: str, new: str) -> str:
     """The ``opencode`` entry's ``package.version``, never ``public_version``."""
     return _replace_once(
@@ -154,6 +164,7 @@ MIRRORS: Tuple[Mirror, ...] = (
            _capabilities),
     Mirror("packaging/opencode/package.json", "the npm manifest",
            _json_version("packaging/opencode/package.json")),
+    Mirror("packaging/opencode/package-lock.json", "the checker lock package identity", _development_lock),
     Mirror("packaging/opencode/README.md", "the npm page's pinned spec", _npm_readme),
 )
 

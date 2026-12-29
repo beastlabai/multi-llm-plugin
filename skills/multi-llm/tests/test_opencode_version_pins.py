@@ -150,7 +150,7 @@ class TestTheRuntimeVerdictAroundThePin:
 
 def _scratch_repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
-    files = {rel for _name, rel, _pattern in bump.PINS} | {bump.LOCKFILE}
+    files = {rel for _name, rel, _pattern in bump.PINS} | {bump.LOCKFILE, bump.DEV_LOCKFILE}
     for rel in files:
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / rel, root / rel)
@@ -166,6 +166,13 @@ def _fake_lock(root: Path, version: str):
     return json.dumps(manifest, indent=2) + "\n", json.dumps(lock, indent=2) + "\n"
 
 
+def _fake_dev_lock(root, version):
+    lock = json.loads((root / bump.DEV_LOCKFILE).read_text("utf-8"))
+    lock["packages"][""]["devDependencies"]["@opencode/plugin"] = version
+    lock["packages"]["node_modules/@opencode/plugin"]["version"] = version
+    return json.dumps(lock)
+
+
 class TestTheBumpMovesEveryPin:
     def test_set_moves_every_site_the_check_reads(self, tmp_path, capsys):
         """The writer's table is the reader's: nothing the test checks is left behind."""
@@ -173,7 +180,7 @@ class TestTheBumpMovesEveryPin:
         captured, rendered = [], []
         code = bump.cmd_set(
             "9.9.9", None, root=root,
-            lock_resolver=_fake_lock,
+            lock_resolver=_fake_lock, dev_lock_resolver=_fake_dev_lock,
             capture=lambda r, binary, version, scratch: captured.append((binary, version)),
             finder=lambda version, scratch, given: "/fake/opencode",
             render=rendered.append,
@@ -201,7 +208,7 @@ class TestTheBumpMovesEveryPin:
 
     def _set(self, root, version, **kwargs):
         return bump.cmd_set(
-            version, None, root=root, lock_resolver=_fake_lock,
+            version, None, root=root, lock_resolver=_fake_lock, dev_lock_resolver=_fake_dev_lock,
             capture=lambda *a: None,
             finder=lambda version, scratch, given: "/fake/opencode",
             render=lambda root: None, **kwargs,
@@ -256,7 +263,7 @@ class TestTheBumpMovesEveryPin:
         assert not [rel for _name, rel, _p in bump.PINS if rel.name == "cli-surface.yaml"]
         bump.cmd_set(
             OpenCodeProvider.verified_version, None, root=_scratch_repo(tmp_path),
-            lock_resolver=_fake_lock, capture=lambda *a: None,
+            lock_resolver=_fake_lock, dev_lock_resolver=_fake_dev_lock, capture=lambda *a: None,
             finder=lambda *a: "/fake/opencode", render=lambda root: None,
         )
         assert "re-seed the opencode row of tests/container/cli-surface.yaml" in (
@@ -316,3 +323,17 @@ class TestTheLatestCheck:
         npm["raise"] = subprocess.TimeoutExpired(["npm"], 20)
         assert bump.cmd_check(REPO) == 2
         assert "could not ask npm" in capsys.readouterr().err
+
+
+def test_development_lock_failure_leaves_all_pin_bytes_unchanged(tmp_path):
+    root = _scratch_repo(tmp_path)
+    before = {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+    def refuse(*args):
+        raise bump.BumpError('development lock resolution failed')
+    with pytest.raises(bump.BumpError, match='development lock'):
+        bump.cmd_set('9.9.9', None, root=root, lock_resolver=_fake_lock,
+                     dev_lock_resolver=refuse,
+                     capture=lambda *a: pytest.fail('capture before locks resolved'),
+                     finder=lambda *a: '/fake/opencode',
+                     render=lambda *a: pytest.fail('render before locks resolved'))
+    assert {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()} == before

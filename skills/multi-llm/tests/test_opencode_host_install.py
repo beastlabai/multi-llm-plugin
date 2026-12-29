@@ -72,7 +72,7 @@ def _platform_keys(lock=LOCK):
 def repo_copy(tmp_path):
     """Every file :func:`read_pins` reads, copied: a repo root to break pins in."""
     root = tmp_path / "repo"
-    for rel in {rel for _, rel, _ in bump.PINS} | {bump.LOCKFILE}:
+    for rel in {rel for _, rel, _ in bump.PINS} | {bump.LOCKFILE, bump.DEV_LOCKFILE}:
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO / rel, root / rel)
     return root

@@ -8,17 +8,30 @@
     ".": "./dist/index.mjs",
     "./server": "./dist/index.mjs"
   },
-  "files": ["dist", "skills", "README.md", "LICENSE"],
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "opencode": ">=2.6.7 <3.0.0"
   },
-  "keywords": ["opencode-plugin", "opencode", "multi-llm", "code-review"],
+  "keywords": [
+    "opencode-plugin",
+    "opencode",
+    "multi-llm",
+    "code-review"
+  ],
   "license": "MIT",
   "repository": "https://github.com/beastlabai/multi-llm-plugin",
   "scripts": {
-    "prepack": "uv run --project ../../skills/multi-llm -- python build.py"
+    "prepack": "uv run --project ../../skills/multi-llm -- python build.py",
+    "check": "node tools/check-imports.mjs && tsc -p tsconfig.json && node tools/check-contracts.mjs"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.7"
+    "@opencode/plugin": "2.6.7",
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
   }
 }

@@ -114,15 +114,15 @@ PINS: Tuple[Tuple[str, Path, str], ...] = (
      r'^    "opencode": ">=(\d+\.\d+\.\d+) <3\.0\.0"$'),
     # The plugin SDK's types, the reference for the plugin API the source's
     # comments rely on (the tool and command registration shapes, a tool
-    # call's context). Nothing
-    # compiles against it and consumers never install devDependencies, but
+    # call's context). The development checkJs gate checks those calls;
+    # consumers never install devDependencies, but
     # package.json ships in the tarball, so a stale value publishes a plugin
     # API version older than the `engines` floor. OpenCode publishes
     # `@opencode/plugin` at every host version, so the host pin owns it,
     # exact. Moving it is half the review: diff the SDK's published types
     # between the old and new versions and recheck the source's uses of them.
     ("plugin SDK devDependency", Path("packaging") / "opencode" / "package.json",
-     r'^    "@opencode/plugin": "(\d+\.\d+\.\d+)"$'),
+     r'^    "@opencode/plugin": "(\d+\.\d+\.\d+)",?$'),
     ("package README floor", Path("packaging") / "opencode" / "README.md",
      r"Requires \*\*OpenCode (\d+\.\d+\.\d+) or newer\*\*"),
     ("package README best-effort line", Path("packaging") / "opencode" / "README.md",
@@ -140,6 +140,7 @@ PINS: Tuple[Tuple[str, Path, str], ...] = (
 )
 
 LOCKFILE = CONTAINER / "package-lock.json"
+DEV_LOCKFILE = Path("packaging/opencode/package-lock.json")
 
 #: ``check``'s question to npm. Offline, a bare ``npm view`` retries for ~70 s
 #: (measured 2026-10-03 against a refused registry: two retries with backoff)
@@ -173,6 +174,9 @@ def read_pins(root: Path = REPO) -> Dict[str, str]:
     lock = json.loads((root / LOCKFILE).read_text(encoding="utf-8"))
     pins["package-lock.json root dependency"] = lock["packages"][""]["dependencies"][NPM_PACKAGE]
     pins["package-lock.json resolved version"] = lock["packages"][f"node_modules/{NPM_PACKAGE}"]["version"]
+    development = json.loads((root / DEV_LOCKFILE).read_text(encoding="utf-8"))["packages"]
+    pins["development lock SDK dependency"] = development[""]["devDependencies"]["@opencode/plugin"]
+    pins["development lock SDK version"] = development["node_modules/@opencode/plugin"]["version"]
     return pins
 
 
@@ -227,6 +231,28 @@ def resolve_lock(root: Path, version: str) -> Tuple[str, str]:
     if after[f"node_modules/{NPM_PACKAGE}"]["version"] != version:
         raise BumpError(f"npm resolved {after[f'node_modules/{NPM_PACKAGE}']['version']}, not {version}")
     return manifest, lock_text
+
+
+def resolve_dev_lock(root: Path, version: str) -> str:
+    """Resolve the checker SDK in scratch before changing any repository pins."""
+    with tempfile.TemporaryDirectory(prefix="opencode-sdk-lock-") as scratch:
+        for name in ("package.json", "package-lock.json"):
+            shutil.copy2(root / DEV_LOCKFILE.parent / name, Path(scratch) / name)
+        subprocess.run(
+            ["npm", "install", "--package-lock-only", "--ignore-scripts", "--no-audit",
+             "--no-fund", "--save-dev", "--save-exact", f"@opencode/plugin@{version}",
+             f"--registry={_single_registry(None)}"],
+            cwd=scratch, check=True, stdin=subprocess.DEVNULL, timeout=120,
+        )
+        resolved = (Path(scratch) / "package-lock.json").read_text(encoding="utf-8")
+    packages = json.loads(resolved)["packages"]
+    if packages["node_modules/@opencode/plugin"]["version"] != version:
+        raise BumpError("development SDK lock did not resolve the requested version")
+    before = json.loads((root / DEV_LOCKFILE).read_text(encoding="utf-8"))["packages"]
+    for package in ("node_modules/typescript", "node_modules/@types/node"):
+        if packages.get(package) != before.get(package):
+            raise BumpError(f"SDK bump moved checker dependency {package}")
+    return resolved
 
 
 def _read_version(binary: str) -> str:
@@ -303,7 +329,8 @@ def cmd_set(version: str, binary: Optional[str], root: Path = REPO,
             capture: Callable[[Path, str, str, Path], None] = recapture,
             finder: Callable[[str, Path, Optional[str]], str] = find_binary,
             render: Callable[[Path], None] = None,
-            allow_downgrade: bool = False) -> int:
+            allow_downgrade: bool = False,
+            dev_lock_resolver: Callable[[Path, str], str] = resolve_dev_lock) -> int:
     render = render or render_capabilities
     if not VERSION_RE.fullmatch(version):
         raise BumpError(f"{version!r} is not an x.y.z release")
@@ -319,11 +346,13 @@ def cmd_set(version: str, binary: Optional[str], root: Path = REPO,
         scratch = Path(tmp)
         found = finder(version, scratch, binary)
         manifest, lock_text = lock_resolver(root, version)
+        dev_lock_text = dev_lock_resolver(root, version)
         capture(root, found, version, scratch)
     touched = write_pins(root, version)
     (root / CONTAINER / "package.json").write_text(manifest, encoding="utf-8")
     (root / LOCKFILE).write_text(lock_text, encoding="utf-8")
-    touched.append(str(LOCKFILE))
+    (root / DEV_LOCKFILE).write_text(dev_lock_text, encoding="utf-8")
+    touched.extend((str(LOCKFILE), str(DEV_LOCKFILE)))
     render(root)
     print(f"opencode-bump: every pin is now {version} (was: "
           + ", ".join(sorted(set(old.values()))) + ")")

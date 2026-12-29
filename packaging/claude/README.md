@@ -95,6 +95,7 @@ part-way can be finished by hand:
    - the root `.claude-plugin/plugin.json`
    - `skills/multi-llm/hosts/capabilities.yaml`: the `opencode` entry's `package.version`
    - `packaging/opencode/package.json`
+   - `packaging/opencode/package-lock.json` (the development package identity)
    - `packaging/opencode/README.md`: the pinned spec, in both places it appears
 3. Regenerate, in this order:
 

@@ -59,6 +59,11 @@
  * route or on the file route.
  */
 
+/** @typedef {import('../tools/contracts.js').Outcome} Outcome */
+/** @typedef {import('../tools/contracts.js').Args} Args */
+/** @typedef {import('../tools/contracts.js').CliSurface} CliSurface */
+/** @typedef {(command: string) => string | null} Respell */
+
 import { spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
@@ -142,10 +147,16 @@ const COMMIT_BLOCKS_KEY = "commit_blocks"
  * named error rather than a TypeError inside a `.map`, which is what the version
  * check buys.
  */
+/** @returns {CliSurface | null} */
 function loadSurface() {
   try {
     const raw = fs.readFileSync(path.join(DIST_DIR, "cli-surface.json"), "utf8")
-    const surface = JSON.parse(raw)
+    /** @type {unknown} */
+    const parsed = JSON.parse(raw)
+    if (!isRecord(parsed)) throw new TypeError("CLI surface must be an object")
+    // Owned generated input: check its version and required route/range blocks
+    // below before exposing the typed surface to argument builders.
+    const surface = /** @type {CliSurface} */ (/** @type {unknown} */ (parsed))
     if (surface?.schema_version !== SUPPORTED_SURFACE_VERSION) {
       warn(
         `cli-surface.json declares schema_version ${surface?.schema_version}, ` +
@@ -195,6 +206,27 @@ function loadSurface() {
     warn(`cannot read the generated CLI surface: ${describe(error)}`)
     return null
   }
+}
+
+/** @param {unknown} value
+ * @returns {value is Record<string, unknown>} */
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+/** The legacy child envelope permits omitted fields; present owned fields must
+ * have their declared types before they enter the typed continuation path.
+ * @param {unknown} value
+ * @returns {value is import("../tools/contracts.js").ResultPayload} */
+function isResultPayload(value) {
+  if (!isRecord(value)) return false
+  if (value.state !== undefined && !["done", "error", "nothing-to-do", "needs-human", "running", "died", "partial"].includes(String(value.state))) return false
+  for (const key of ["mode", "phase", "next"]) {
+    if (value[key] !== undefined && value[key] !== null && typeof value[key] !== "string") return false
+  }
+  if (value.exit !== undefined && (typeof value.exit !== "number" || !Number.isInteger(value.exit) || value.exit < 0)) return false
+  if (value.artifacts !== undefined && (!Array.isArray(value.artifacts) || !value.artifacts.every(x => typeof x === "string"))) return false
+  return true
 }
 
 function isNonEmptyString(value) {
@@ -391,8 +423,10 @@ function flagLikeRevsWord(revs, surface) {
 }
 
 /** `{ ok: true, mode }` or `{ ok: false, error }`. Never throws. */
+/** @param {unknown} args
+ * @param {CliSurface} surface */
 function validateArgs(args, surface) {
-  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+  if (!isRecord(args)) {
     return fail(`arguments must be an object, got ${typeName(args)}.`)
   }
   const { mode, plan, question, extra_flags: extraFlags } = args
@@ -903,7 +937,9 @@ const SESSION_BUDGET_MS = 3000
  * `unref`'d: a hung host leaves nothing else on the loop, and node would drain
  * and exit with the await still pending.
  */
+/** @param {import("../tools/contracts.js").SessionContext} ctx */
 async function sessionFacts(ctx, call, surface, budgetMs = SESSION_BUDGET_MS) {
+  /** @type {{directory: string | null, model: string | null}} */
   const found = { directory: null, model: null }
   const sessionID = call?.sessionID
   const efforts = surface?.dispatcher?.session_model_efforts
@@ -916,7 +952,7 @@ async function sessionFacts(ctx, call, surface, budgetMs = SESSION_BUDGET_MS) {
     const own = Array.isArray(messages)
       ? messages.find((message) => message?.id === call.messageID)
       : null
-    found.model = modelSpec(own?.model, efforts)
+    found.model = modelSpec(own && "model" in own ? own.model : null, efforts)
   }
   if (isNonEmptyString(sessionID)) {
     let timer = null
@@ -1090,8 +1126,10 @@ const KILL_GRACE_MS = 5000
  * the result line while the tail no longer did. Every line is scanned; what is
  * retained is the newest result candidate plus the preceding text to a budget.
  */
+/** @param {{uv: string, argv: string[], cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal, marker: string, banner: string[], timeoutMs?: number}} options
+ * @returns {Promise<import("../tools/contracts.js").ChildResult>} */
 function runChild({
-  uv, argv, cwd, env, signal, marker, banner: fields, timeoutMs,
+  uv, argv, cwd, env, signal = undefined, marker, banner: fields, timeoutMs = undefined,
 }) {
   const bannerPattern = new RegExp(
     `^\\s*(${(fields ?? ["run_id"]).join("|")}):\\s*(.+?)\\s*$`,
@@ -1125,7 +1163,9 @@ function runChild({
         stdio: ["ignore", "pipe", "pipe"],
       })
     } catch (error) {
-      resolve({ spawnError: describe(error), code: null, result: null })
+      resolve({ spawnError: describe(error), code: null, result: null, resultRaw: null,
+        stdout: "", stderr: "", truncated: false, banner: {}, aborted: false,
+        timedOut: false, argv: [uv, ...argv] })
       return
     }
 
@@ -1134,8 +1174,10 @@ function runChild({
     let pending = ""
     let overflowed = false
     let truncated = false
+    /** @type {import("../tools/contracts.js").ResultPayload | null} */
     let lastResult = null
     let lastResultRaw = null
+    /** @type {Record<string, string>} */
     const banner = {}
 
     const onLine = (line) => {
@@ -1143,7 +1185,9 @@ function runChild({
       if (trimmed.startsWith(marker)) {
         lastResultRaw = trimmed.slice(marker.length).trim()
         try {
-          lastResult = JSON.parse(lastResultRaw)
+          /** @type {unknown} */
+          const parsed = JSON.parse(lastResultRaw)
+          lastResult = isResultPayload(parsed) ? parsed : null
         } catch {
           lastResult = null // malformed; the raw text is kept for the report
         }
@@ -1432,6 +1476,7 @@ function relayProgress(ctx, update, tally = relayTally()) {
  * crashed session or an abandoned poll leaves the run alive and re-attachable
  * instead of killing a paid fan-out mid-flight.
  */
+/** @returns {Promise<Outcome>} */
 async function runWorkflow({
   row, values, surface, ctx, env, uv, anchor, tally = relayTally(),
 }) {
@@ -1563,7 +1608,7 @@ async function runWorkflow({
   const stopReport = (reason) =>
     claimed
       ? abortAndReport({
-          reason, runId, logPath, anchor, surface, env, uv, values: watched,
+          reason, runId, logPath, anchor, surface, values: watched,
           spawnOne: spawnUncancellable,
           compose: composeStatus,
         })
@@ -1579,12 +1624,12 @@ async function runWorkflow({
   const stops = [signal, disposed].filter(Boolean)
   const pollStop = stops.length ? AbortSignal.any(stops) : undefined
   const stopped = (reason = "the call was cancelled") =>
-    pollStop.reason === UNLOADED
+    pollStop?.reason === UNLOADED
       ? leftRunningReport({ runId, logPath, anchor, surface, values: watched, polls })
       : stopReport(reason)
 
   const notStarted = () =>
-    pollStop.reason === UNLOADED ? unloadedReport(anchor) : cancelledReport(anchor)
+    pollStop?.reason === UNLOADED ? unloadedReport(anchor) : cancelledReport(anchor)
 
   const budgetMs = pollBudgetMs(env)
   // One deadline for the whole call, never one per cycle: a continuation chain
@@ -1613,6 +1658,7 @@ async function runWorkflow({
    *   `spawn-error` — uv never started, and what that costs is the caller's
    *                   decision rather than this function's
    */
+  /** @returns {Promise<{kind: "terminal", terminal: Outcome} | {kind: "return" | "spawn-error", result: Outcome | Promise<Outcome>}>} */
   const cycle = async (cycleRow, cycleValues) => {
     // S1 — the launch child.
     //
@@ -1883,6 +1929,7 @@ async function runWorkflow({
     !signal?.aborted &&
     !disposed?.aborted
   ) {
+    if (!terminal.next?.args) break
     const args = terminal.next.args
     // "The same validator" is meant literally, and it is this call rather than
     // the composition below that makes it true. `parseDispatcherCommand` has
@@ -1926,6 +1973,7 @@ async function runWorkflow({
     // continuation as a tool call the model can send back itself.
     if (outcome.kind === "spawn-error") break
     if (outcome.kind === "return") return outcome.result
+    if (outcome.kind !== "terminal") throw new Error("invalid continuation outcome")
     terminal = outcome.terminal
     terminal.continuations = followed
   }
@@ -2022,6 +2070,7 @@ function pinnedRunId(tokens, surface) {
  * carries the run id, the log path and the literal abort command so a human can
  * finish. An orphan is reported, never hidden.
  */
+/** @returns {Promise<Outcome>} */
 async function abortAndReport({
   reason, runId, logPath, anchor, surface, values, spawnOne, compose,
 }) {
@@ -2097,6 +2146,7 @@ async function abortAndReport({
  * and the abort command spelled as a tool call, because a run left alive has to
  * be a run the reader can find and stop.
  */
+/** @returns {Outcome} */
 function orphanReport({ reason, runId, logPath, anchor, surface, values }) {
   return {
     state: "needs-human",
@@ -2149,6 +2199,7 @@ function delayedAbort(signal, ms) {
 }
 
 /** A call whose plugin instance was unloaded before it started anything. */
+/** @returns {Outcome} */
 function unloadedReport(anchor) {
   return {
     state: "needs-human",
@@ -2181,8 +2232,10 @@ function unnamedRunPlan(values, surface) {
  * this never says that nothing was started; it hands back the status call when
  * one can find that run, and says what does otherwise.
  */
+/** @returns {Outcome} */
 function unnamedLaunchReport({ anchor, surface, values }) {
   const plan = unnamedRunPlan(values, surface)
+  /** @type {Outcome} */
   const report = {
     state: "needs-human",
     ok: false,
@@ -2208,6 +2261,7 @@ function unnamedLaunchReport({ anchor, surface, values }) {
 }
 
 /** A call cancelled before the dispatcher reported any run. */
+/** @returns {Outcome} */
 function cancelledReport(anchor) {
   return {
     state: "needs-human",
@@ -2227,6 +2281,7 @@ function cancelledReport(anchor) {
  * same tool. So the answer is the dispatcher's own "still running" one: exit 2
  * with a `next` that watches the same run, which the new instance answers.
  */
+/** @returns {Outcome} */
 function leftRunningReport({ runId, logPath, anchor, surface, values, polls }) {
   const [word, ...flags] = surface.dispatcher.poll
   const args = {
@@ -2385,6 +2440,7 @@ function attachCommitBlocks(outcome, values, surface) {
 }
 
 /** S4 — the terminal result, and what happens to `next`. */
+/** @returns {Outcome} */
 function terminalResult(child, context) {
   const {
     anchor, surface, runId = null, logPath = null, polls = 0,
@@ -2641,6 +2697,7 @@ const RUNNABLE_MARKER =
  * the surrounding encoding can hide a copy from the pattern or be broken by the
  * replacement.
  */
+/** @param {Respell | null} [respell] */
 function redactCommand(value, command, surface = null, respell = null) {
   return scrubValue(
     value,
@@ -2695,6 +2752,7 @@ function commandForms(command) {
  * `[RUNNER_WARNING]` line, which the step does not carry, stays. The codex
  * server's `human_output` is its port.
  */
+/** @param {Respell | null} [respell] */
 function humanOutput(child, command, surface, respell = null, carried = false) {
   const text = redactCommand(child?.stdout, command, surface, respell)
   const marker = surface?.dispatcher?.result_marker
@@ -2719,6 +2777,7 @@ function carriesNextStep(child) {
   return step !== undefined && step !== null
 }
 
+/** @param {Respell | null} [respell] */
 function scrubValue(value, commands, pattern, respell = null) {
   if (typeof value === "string") {
     let once = value
@@ -2757,7 +2816,7 @@ function respellerFor(surface, values) {
   if (!surface?.dispatcher?.user_command) return null
   return (command) => {
     const call = nextAsToolCall(command, surface)
-    if (!call?.args) return null
+    if (!call || !("args" in call)) return null
     return userSpelling(
       { ...call.args, plan: typedPlan(call.args.plan, values) },
       surface,
@@ -2950,6 +3009,7 @@ function escapeRegExp(text) {
 function toolCallsFor(child, surface, values = null) {
   if (!child || !surface) return []
   const raw = child.result?.next
+  /** @type {(string | null)[]} */
   const commands = typeof raw === "string" && raw ? [raw] : []
   const captured = `${child.stdout || ""}\n${child.stderr || ""}`
   for (const found of captured.matchAll(runnablePattern(surface))) {
@@ -2967,7 +3027,7 @@ function toolCallsFor(child, surface, values = null) {
     // Never a `null` beside the human entry: the needs-human branch appends
     // that entry after this list, and "the last option" has to mean it.
     if (!call) continue
-    if (call.args) {
+    if ("args" in call) {
       // The plan as this call typed it, when it is this call's plan: the
       // dispatcher prints it absolute (racing re-run 2026-10-04).
       call.args.plan = typedPlan(call.args.plan, values)
@@ -2976,7 +3036,7 @@ function toolCallsFor(child, surface, values = null) {
     // One option per distinct call, not per printed line: a failed run's own
     // retry hint and `status`'s `resume with:` line differ only in flags this
     // tool composes, and the same option was listed twice.
-    const key = JSON.stringify(call.args ?? call)
+    const key = JSON.stringify("args" in call ? call.args : call)
     if (seen.has(key)) continue
     seen.add(key)
     calls.push(call)
@@ -3004,6 +3064,7 @@ function nextAsToolCall(next, surface) {
 }
 
 /** What a follow-up this plugin cannot parse into a tool call comes back as. */
+/** @returns {{unparseable: true, note: string}} */
 function unparseableCall() {
   return {
     unparseable: true,
@@ -3152,6 +3213,7 @@ function nestedExecReason(child, surface) {
 }
 
 /** A failed child is a result, not an exception. */
+/** @returns {Outcome} */
 function errorResult(child, message, anchor, extra = {}) {
   const { runId = null, logPath = null, surface = null, values = null } = extra
   // The same whole-result invariant as the terminal branches: a failing child's
@@ -3159,6 +3221,7 @@ function errorResult(child, message, anchor, extra = {}) {
   // `status:`/`abort:` lines, a refusal that names its own fix — and an error is
   // no licence to hand one to a model. Redacted here, returned as tool calls.
   const options = toolCallsFor(child, surface, values)
+  /** @type {Outcome} */
   const out = {
     state: "error",
     ok: false,
@@ -3321,6 +3384,7 @@ function instructionsTooBig(mode, text, why) {
  * advisory lookup never changes the result it decorates. The mode asked about
  * is `blockedWord`'s: a `status`/`abort` call reports on a run and is no phase.
  */
+/** @param {{values: object, surface: CliSurface, ctx: object, env: NodeJS.ProcessEnv, uv: string, anchor: string, outcome?: Outcome | null}} options */
 async function fetchResumeCommand({
   values, surface, ctx, env, uv, anchor, outcome = null,
 }) {
@@ -3352,10 +3416,13 @@ async function fetchResumeCommand({
     return null
   }
   const step = child.result?.[resume.result_key]
-  const command = step?.command
+  if (!isRecord(step)) return null
+  const command = step.command
   // `revs`: what a call on a range mode names the run by, its pinned range.
   return typeof command === "string" && command.trim()
-    ? { ...step, command, word, plan, revs: values.pinned || plan }
+    ? { ...step, command, word, plan, revs: values.pinned || plan,
+        why: typeof step.why === "string" ? step.why : undefined,
+        markdown: typeof step.markdown === "string" ? step.markdown : undefined }
     : null
 }
 
@@ -3530,6 +3597,7 @@ function commandText(typed, instructions) {
 }
 
 /** Register `/multi-llm`. */
+/** @param {import("@opencode/plugin").Plugin.Context} ctx */
 async function registerCommand(ctx, command) {
   await ctx.command.transform((editor) =>
     editor.add({

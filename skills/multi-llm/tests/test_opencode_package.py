@@ -299,7 +299,7 @@ class TestManifest:
         """``devDependencies["@opencode/plugin"]`` is the supported host
         release, exactly, and ``make opencode-bump`` is what moves it.
 
-        Nothing compiles against it: ``src/index.mjs`` is plain JavaScript the
+        The development checkJs gate checks against it: ``src/index.mjs`` is JavaScript the
         build copies verbatim, and consumers never install devDependencies. It
         is the reference for the plugin API the source's comments rely on. But
         ``package.json`` ships in the tarball, so a stale value publishes a

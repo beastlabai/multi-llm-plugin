@@ -118,9 +118,9 @@ SHIPPED_FILES: Tuple[str, ...] = ("LICENSE", "README.md", "package.json")
 #:
 #: Named paths rather than the whole ``packaging/opencode`` prefix, and that is
 #: a decision rather than an oversight: a developer who runs ``npm install``
-#: there for the ``@opencode/plugin`` types leaves an untracked
-#: ``node_modules/`` and ``package-lock.json`` behind — neither is gitignored
-#: and neither can ship (``files`` names ``dist``, ``skills``, ``README.md``
+#: there for the pinned checker leaves ignored ``node_modules/``; the development
+#: ``package-lock.json`` is tracked and updated with the SDK by bump.py.
+#: Neither can ship (``files`` names ``dist``, ``skills``, ``README.md``
 #: and ``LICENSE``, and npm excludes ``node_modules`` from every pack) — so a
 #: prefix-wide refusal would block a publish over bytes the tarball cannot
 #: carry. Everything it *can* carry is on this list; ``dist/`` and ``skills/``
