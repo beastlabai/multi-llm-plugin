@@ -2062,7 +2062,7 @@ def _native_withheld(
     })
     left.update({task_id: metrics_mod.LEFT_REFUSED for task_id in refused})
     state.set_metrics_left_out("implement", left)
-    return {"held": held, "refused": refused, "not_run": not_run}
+    return {"held": held, "held_by": held_by, "refused": refused, "not_run": not_run}
 
 
 def _started_and_unfinished(state: StateManager, task_ids: Iterable[str]) -> List[str]:
@@ -3614,7 +3614,7 @@ def _withheld_lines(run: ImplementRun, named: Callable[[str], str]) -> List[str]
     for check_id, findings in sorted(run.kept_checks.items()):
         waiting = sorted(
             task_id for task_id in withheld["held"]
-            if _decisions.read(run.state, task_id).blocked_on == check_id
+            if withheld["held_by"].get(task_id) == check_id
         )
         lines.append(
             f"[CHECK_NOT_RERUN] {check_id} is not run again: nothing in the "

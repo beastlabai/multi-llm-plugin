@@ -1570,7 +1570,11 @@ def test_changed_apply_layout_refuses_before_commit_metadata(repo, fronted, orig
     assert [p.read_bytes() for p in paths] == before
 
 
-def test_unreconciled_apply_stops_before_commit_metadata(repo, fronted, capsys):
+@pytest.mark.parametrize('flags', [
+    ['--fresh'], ['--dry-run-subagents'],
+    ['--dry-run-subagents', '--fresh'], ['--dry-run-subagents', '--resume'],
+])
+def test_unreconciled_apply_stops_before_commit_metadata(repo, fronted, capsys, flags):
     from utils import state_file
     assert _review('--revs', 'last 2 commits') == 0
     brief = _brief_of(repo, _sha(repo, 'HEAD~2'), _sha(repo, 'HEAD'))
@@ -1580,7 +1584,7 @@ def test_unreconciled_apply_stops_before_commit_metadata(repo, fronted, capsys):
     paths = [brief, out / 'state.json']
     before = [p.read_bytes() for p in paths]
     fronted.clear()
-    assert _door('apply-commit-fixes', '--revs', 'last 2 commits', '--fresh') == 3
+    assert _door('apply-commit-fixes', '--revs', 'last 2 commits', *flags) == 3
     assert not fronted
     assert [p.read_bytes() for p in paths] == before
     assert 'reconcile' in capsys.readouterr().err

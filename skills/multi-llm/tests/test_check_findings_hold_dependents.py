@@ -540,8 +540,9 @@ class TestTheNativeLegHoldsTheDependents:
         )
         return json.loads(Path(path).read_text(encoding="utf-8")), out
 
+    @pytest.mark.parametrize('dependent_failed', [False, True])
     def test_a_resume_on_unchanged_files_does_not_hand_the_check_out_again(
-        self, repo, capsys,
+        self, repo, capsys, dependent_failed,
     ):
         """Fix round 14 (stop fixture, Claude Code 01b): a `--resume` with
         nothing changed re-dispatched T002's check (~23k tokens) for the same
@@ -549,6 +550,13 @@ class TestTheNativeLegHoldsTheDependents:
         after the check (T003) is not a change: `util finalize-tracking`
         re-stamps the tree the run left."""
         self._stopped_run(repo, capsys)
+
+        if dependent_failed:
+            # A failed task has no persisted blocked-check fact; this emit
+            # discovers its hold from the current dependency graph.
+            state = get_or_create_state(repo.plan)
+            state.update_task_status('T004', 'failed', 'Earlier attempt failed')
+            state.save()
 
         handoff, out = self._emit_text(repo, capsys, "--resume")
         emitted = {t["id"] for b in handoff["batches"] for t in b["tasks"]}
