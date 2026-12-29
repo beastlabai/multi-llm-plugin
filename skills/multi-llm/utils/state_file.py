@@ -43,7 +43,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypedDi
 from . import process_control
 from .task_decisions import DecisionRecord
 from .task_types import TaskStatus
-from .held_folder import anchor_plan_dir, remove_in_plan_dir, write_in_plan_dir
+from .held_folder import anchor_plan_dir, anchored_lock_target, remove_in_plan_dir, write_in_plan_dir
 
 PathLike = Union[str, "os.PathLike[str]"]
 
@@ -146,7 +146,11 @@ def locked(state_path: PathLike) -> Iterator[None]:
         )
     try:
         folder = os.path.dirname(os.path.abspath(str(state_path)))
-        key = os.path.realpath(os.path.join(folder, STATE_LOCK_FILENAME))
+        spelled_lock = os.path.join(folder, STATE_LOCK_FILENAME)
+        # Reentry must retain the root established before the outer read.
+        # Refuse a changed ancestor before even creating a second lock file.
+        anchored_lock_target(spelled_lock)
+        key = os.path.realpath(spelled_lock)
         if key in _HELD_STATE_LOCKS or not os.path.isdir(folder):
             yield
             return

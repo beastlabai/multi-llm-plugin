@@ -165,3 +165,20 @@ def test_model_detects_stale_fact_acceptance(monkeypatch):
             model.facts_and_answers_follow_the_same_record()
     finally:
         model.teardown()
+
+
+def test_old_writer_cannot_reuse_acceptance_sentence_after_evidence_or_key_reset():
+    reason = 'accepted — after its check reported problems'
+    original = {'task_check_findings': {'T001': ['old finding']}}
+    state_manager.update_task_status_in_state(original, 'T001', 'completed', reason,
+        decision=task_decisions.Decision('accepted-findings', 'human'))
+    assert task_decisions.read(original, 'T001').accepted
+    for field, value in [('task_check_findings', {'T001': ['new finding']}),
+                         ('state_resets', {'task_check_findings': 'new reset'})]:
+        changed = copy.deepcopy(original)
+        changed[field] = value
+        assert not task_decisions.read(changed, 'T001').accepted
+        # A new explicit writer can bind consent to precisely these facts.
+        state_manager.update_task_status_in_state(changed, 'T001', 'completed', reason,
+            decision=task_decisions.Decision('accepted-findings', 'human'))
+        assert task_decisions.read(changed, 'T001').accepted

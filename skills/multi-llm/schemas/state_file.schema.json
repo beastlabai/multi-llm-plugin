@@ -47,13 +47,14 @@
           "outside_scope": {"type": "boolean"},
           "binding": {
             "type": "object",
-            "required": ["status", "reason", "answer", "reset", "document_reset", "findings", "check_tree"],
+            "required": ["status", "reason", "answer", "reset", "document_reset", "key_resets", "findings", "check_tree"],
             "properties": {
               "status": {"type": ["string", "null"]},
               "reason": {"type": ["string", "null"]},
               "answer": {"enum": ["done", "skip", null]},
               "reset": {"type": ["string", "null"]},
               "document_reset": {"type": ["string", "null"]},
+              "key_resets": {"type": "object", "additionalProperties": {"type": "string"}},
               "findings": {"type": ["array", "null"], "items": {"type": "string"}},
               "check_tree": {"type": ["string", "null"]}
             }

@@ -1450,9 +1450,13 @@ concurrent disk changes, legacy preservation and no blind redispatch.
 decoder. Human resolution and new write/check recording pass explicit facts;
 readers classify facts rather than display sentences. `task_decision_facts`
 remains additive and legacy reason text remains available to older readers.
-Each record binds to task status/reason, human answer, task/document reset,
+Each record binds to task status/reason, human answer, task/key/document reset,
 findings and check tree. A stale binding falls back to conservative legacy
-interpretation; unknown prose grants no acceptance. Updating evidence refreshes
+interpretation; unknown prose grants no acceptance. If the status/reason still
+repeat an earlier acceptance but its bound check evidence or reset generation
+changed, that sentence cannot prove renewed consent. An older writer must
+replace the status/reason to establish a new legacy decision; identical
+concurrent mixed-version rewrites require an explicit new answer. Updating evidence refreshes
 only an already-fresh binding. Done answers require completed status and an
 explicit compatible decision; pending/failed replacement consumes old answers.
 

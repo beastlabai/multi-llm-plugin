@@ -85,6 +85,10 @@ def binding(state: Mapping[str, object], task: str) -> dict[str, object]:
         'answer': _entry(state, 'human_task_decisions', task),
         'reset': _entry(state, 'implement_task_reset_at', task),
         'document_reset': resets.get('*') if isinstance(resets, dict) else None,
+        'key_resets': {key: resets[key] for key in (
+            'task_status', 'task_status_reasons', FACTS_KEY, 'human_task_decisions',
+            'implement_task_reset_at', 'task_check_findings', 'task_check_trees',
+        ) if key in resets} if isinstance(resets, dict) else {},
         'findings': _entry(state, 'task_check_findings', task),
         'check_tree': _entry(state, 'task_check_trees', task),
     })
@@ -116,7 +120,19 @@ def read(state: object, task: str) -> Decision:
                           stored.get('blocked_on'), stored['outside_scope'])
         if compatible(_entry(document, 'task_status', task), result):
             return result
-    return legacy(_entry(document, 'task_status', task), _entry(document, 'task_status_reasons', task))
+    status = _entry(document, 'task_status', task)
+    reason = _entry(document, 'task_status_reasons', task)
+    fallback = legacy(status, reason)
+    previous = stored.get('binding') if isinstance(stored, dict) else None
+    # A retained acceptance sentence cannot renew consent to changed evidence.
+    # Older writers can establish a new legacy decision by replacing its status
+    # or reason; simultaneous mixed-version writes cannot prove an identical
+    # sentence was re-authorized. Keep that case owed until an explicit answer.
+    if (isinstance(previous, dict) and previous != binding(document, task)
+            and previous.get('status') == status and previous.get('reason') == reason
+            and (fallback.accepted or fallback.code == 'completed-manual')):
+        return Decision()
+    return fallback
 
 
 def answer_produced(action: str, status: str, reason: object, decision: Optional[Decision] = None) -> bool:

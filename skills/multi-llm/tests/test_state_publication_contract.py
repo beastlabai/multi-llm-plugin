@@ -189,3 +189,18 @@ def test_parallel_refusals_append_accounting_and_keep_non_json_diagnostics(manag
     assert stored['findings'] == ['first']
     assert stored['additional_refusals'][0]['task_id'] == 'T002'
     assert stored['additional_refusals'][0]['invalid']['non_json_type'] == 'float'
+
+
+def test_refusal_facts_use_policy_hits_independently_of_wording(tmp_path):
+    from tests.scheduler_support import make_scheduler
+    from utils.task_outcome import TaskOutcome
+    from utils.write_batch_scheduler import SchedulerResult
+    from utils.write_safety import PolicyHit
+    scheduler = make_scheduler(tmp_path, kind='implement')
+    result = SchedulerResult(kind='implement', phase='implement')
+    result.refusals.policy_hits['T001'] = [PolicyHit(path='../outside', outside=True)]
+    scheduler._eta.run_result = result
+    outcome = TaskOutcome(task_id='T001', kind='implement', runner='stub', status='rejected', reason='new editorial wording')
+    facts = scheduler._batch_facts({'task_id': 'T001'}, outcome, 'failed', outcome.reason, dispatched=False, kept=False)
+    assert facts.decision.code == 'refused-before-dispatch'
+    assert facts.decision.outside_scope

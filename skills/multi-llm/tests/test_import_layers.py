@@ -1091,7 +1091,8 @@ REPORT_FORBIDDEN = {'utils.review_lane', 'utils.review_orchestrator_base',
 
 def report_direction_problems(graph):
     return [(source, target) for source, target in graph.edges
-            if source == 'utils.review_reports' and
+            if source in {'utils.review_reports', 'utils.result_files', 'utils.review_round',
+                          'utils.structured_output', 'utils.scope_report', 'utils.commit_report'} and
             (target in REPORT_FORBIDDEN or target.endswith('_orchestrator'))]
 
 
@@ -1100,13 +1101,15 @@ def test_report_rendering_cannot_import_dispatch_or_lifecycle():
         'review_reports constructs data and renders text; gather state and publish in the orchestrator')
 
 
+@pytest.mark.parametrize('source', ['review_reports', 'result_files', 'review_round',
+                                    'structured_output', 'scope_report', 'commit_report'])
 @pytest.mark.parametrize('statement', [
     'from utils import review_orchestrator_base as lifecycle',
     'import utils.review_orchestrator_base as lifecycle',
     'from importlib import import_module as load\nload("utils.review_orchestrator_base")',
 ])
-def test_report_direction_guard_detects_aliases_and_dynamic_imports(tmp_path, statement):
-    graph = _graph(tmp_path, {'utils/review_reports.py': statement,
+def test_report_direction_guard_detects_aliases_and_dynamic_imports(tmp_path, source, statement):
+    graph = _graph(tmp_path, {f'utils/{source}.py': statement,
                              'utils/review_orchestrator_base.py': ''})
     assert report_direction_problems(graph)
 

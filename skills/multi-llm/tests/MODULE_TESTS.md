@@ -265,7 +265,7 @@ cannot be narrowed by this map: choose by the file names or run the CI command.
 | `utils/write_record.py` | 1 | `test_write_record.py` |
 | `utils/write_reports.py` | 2 | `test_plan_dir_writers_held.py`, `test_write_batch_scheduler_moved_names.py` |
 | `utils/write_resume.py` | 5 | `test_plan_dir_writers_held.py`, `test_scheduler_record_writers.py`, `test_completion_predates.py`, `test_fresh_voids_resume_evidence.py`, `test_write_batch_scheduler_moved_names.py` |
-| `utils/write_safety.py` | 30 | `test_batch_ledger.py`, `test_batch_suppressions.py`, `test_check_gate_fixture.py`, `test_commit_apply.py`, `test_commit_write_policy.py`, `test_implement_continues_a_started_run.py`, `test_next_step_relay_rules.py`, `test_plan_dir_writers_held.py`, `test_plugin_landlock_acceptance.py`, `test_policy_way_forward.py`, `test_resume_why.py`, `test_review_cycle_rule.py`, +18 more |
+| `utils/write_safety.py` | 31 | `test_batch_ledger.py`, `test_batch_suppressions.py`, `test_check_gate_fixture.py`, `test_commit_apply.py`, `test_commit_write_policy.py`, `test_implement_continues_a_started_run.py`, `test_next_step_relay_rules.py`, `test_plan_dir_writers_held.py`, `test_plugin_landlock_acceptance.py`, `test_policy_way_forward.py`, `test_resume_why.py`, `test_review_cycle_rule.py`, +19 more |
 | `utils/write_snapshots.py` | 2 | `test_write_batch_scheduler_moved_names.py`, `test_write_verdict_table.py` |
 | `utils/write_stop.py` | 1 | `test_write_batch_scheduler_moved_names.py` |
 | `utils/write_sweep.py` | 6 | `test_applied_without_changes.py`, `test_commit_write_policy.py`, `test_stop_resume_wording.py`, `test_write_batch_scheduler_moved_names.py`, `test_write_executor.py`, `test_write_verdict_table.py` |
