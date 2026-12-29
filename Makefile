@@ -637,3 +637,18 @@ claude-publish: ## from master: fetch, every release check, print the push and t
 
 refresh-model-catalogs: ## re-capture the catalogs tests/test_model_catalogs.py checks (SOURCES limits the run)
 	cd skills/multi-llm && uv run --project . -- python -m tests.model_catalogs $(SOURCES)
+
+.PHONY: test-contracts
+test-contracts: ## Strict output audit over normal in-process producers
+	PYTHONPATH=skills/multi-llm uv run --project skills/multi-llm -- pytest skills/multi-llm/tests/test_result_contract.py skills/multi-llm/tests/test_user_next_step_result.py -p tests.contract_audit --strict-contract-audit --audit-require="result line" --audit-require=".status.json" --audit-require="run view" -m "$(CI_MARKERS)" -q
+
+	PYTHONPATH=skills/multi-llm uv run --project skills/multi-llm -- pytest skills/multi-llm/tests/test_state_schema_oracle.py -p tests.contract_audit --strict-contract-audit --audit-state --audit-require="state.json" -m "$(CI_MARKERS)" -q
+
+.PHONY: typecheck-python
+typecheck-python: ## Check Python interfaces and reject negative type fixtures
+	uv run --project skills/multi-llm -- python skills/multi-llm/tests/tools/check_types.py
+
+.PHONY: check-js
+check-js: ## Check OpenCode JavaScript types, imports and negative contracts (npm ci first)
+	uv run --project skills/multi-llm -- python packaging/opencode/tools/surface-types.py --check
+	npm --prefix packaging/opencode run check

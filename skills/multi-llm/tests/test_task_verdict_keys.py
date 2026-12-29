@@ -101,6 +101,8 @@ def test_every_task_record_key_is_a_verdict_or_listed_as_not_one():
 
 
 def _record_verdict(state, task_id):
+    from utils.task_decisions import Decision, record
+    state.setdefault("task_decision_facts", {})[task_id] = record(state, task_id, Decision("accepted-failed", "human"))
     set_task_check_findings_in_state(state, task_id, ["check finding"])
     set_task_check_tree_in_state(state, task_id, "tree-1")
     set_task_batch_check_in_state(state, task_id, ["own check failed"])
@@ -146,6 +148,7 @@ def test_clear_task_verdict_drops_a_key_it_empties_and_matches_the_setters():
     set_task_own_check_ran_in_state(by_setters, "T001", False)
     set_task_own_check_note_in_state(by_setters, "T001", None)
 
+    state_manager._set_task_entry(by_setters, "task_decision_facts", "T001", None)
     clear_task_verdict(state, "T001")
 
     assert state == {} == by_setters

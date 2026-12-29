@@ -635,3 +635,47 @@ Ownership and patch guards read the live definitions, independently of that list
 `tests/facade_consumers.json` records existing executor/scheduler consumer debts;
 new or stale entries fail with the owner import to use. Provider-base remains a
 supported public adapter/read API and has no consumer ban.
+
+`make typecheck-python` runs the locked mypy over scheduler/report interfaces,
+typed callbacks and the shared review lane. It also extracts the actual review
+constructor bodies into a temporary checked adapter, with names imported from
+their owners, so unchecked orchestrator code cannot hide bad callback wiring.
+Negative fixtures must fail with the expected diagnostic categories. The script
+uses a single `utils.*` module mapping and leaves its cache ignored.
+
+`make test-contracts` enables strict output auditing on its explicit producer
+selection. Violations are recorded before reporting, so production catches cannot
+hide them; teardown reports and session status fail independently. Expectations
+name an exact artifact, JSON path and constraint, and unused expectations fail.
+Workers return their own evidence; missing evidence fails the controller. Child
+process output must be handed to `audit_subprocess_output` explicitly. Exploratory
+`MULTI_LLM_CONTRACT_AUDIT` runs remain warning-only with PID-specific JSONL files.
+
+
+### Checked internal interfaces
+
+`make typecheck-python` checks the module list in `mypy.ini`, the actual scheduler
+constructor, and extracted review slot/fanout construction functions against
+real imported collaborators. `SchedulerState`, concrete policy/audit types and
+the generic `callbacks.late` wrapper preserve lookup at invocation time.
+`NullState` supports that same state protocol. Negative fixtures verify callback
+keywords, arity, return types, state methods and task/result variants. The
+checked-surface ratchet prohibits new `Any`, unchecked callable signatures and
+broad ignores; its baseline names existing legacy annotations rather than
+silencing whole modules. Imported legacy implementations remain outside this
+incremental gate, while their signatures participate in checked calls.
+
+`task_types` owns kind/role/context/status literals and immutable validated read
+and write task records. `task_dispatch_contract` is the checked boundary used by
+the batch dispatcher. JSON is schema-validated before narrowing; constructors
+refuse `extra` fields that replace required fields. Classified writes carry a
+verdict rule and required evidence; outcome/status come from the single verdict
+table. The old verdict imports remain explicit compatibility exports.
+
+`make test-contracts` strictly audits normal result, status, run-view and state
+producers with independent local Draft7 schemas. It requires observations of
+each declared producer, fails empty selections and infrastructure errors, and
+aggregates worker evidence. Intentional corruptions require exact scoped
+expectations including artifact, JSON path and validator. Setup/call/teardown
+and joined child-thread observations retain their scope. The opt-in warning
+telemetry remains separate; production result emission is unchanged.

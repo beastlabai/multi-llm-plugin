@@ -20,6 +20,8 @@ This approach is more reliable than parsing subagent output because:
 - Files created then modified only appear once
 """
 
+from . import task_decisions as _decisions
+
 import argparse
 import json
 import os
@@ -52,7 +54,7 @@ from .state_manager import (
     set_task_check_tree_in_state,
     _parse_completion_time,
 )
-from .check_records import rerunnable_checks, BLOCKED_BY_CHECK_PREFIX, held_back_by_checks
+from .check_records import rerunnable_checks, held_back_by_checks
 from .write_prompt import check_tree_fingerprint
 from .write_phase_bridge import WRITE_TASK_FILENAME
 from .plan_updater import insert_implementation_summary_reference
@@ -119,7 +121,7 @@ def _expand_uncovered_directories(entries: Set[str]) -> Set[str]:
 def _write_state_atomic(state_path: Path, state: dict) -> None:
     """Keep the previous state intact if either finalization write fails
     (``state_file.write_document``)."""
-    write_document(state_path, state, temp_prefix=".tracking_")
+    write_document(state_path, state, temp_prefix=".tracking_", partial=True)
 
 
 def _restamp_plan_hash(state_path: Path, plan_path: Path) -> None:
@@ -515,17 +517,15 @@ def _held_by_a_check(
             tasks = []
     held: Dict[str, str] = dict(held_back_by_checks(tasks, state))
     statuses = state.get("task_status") or {}
-    reasons = state.get("task_status_reasons") or {}
     scope = state.get("implement_task_ids")
     for task_id, status in sorted(statuses.items()):
         if status != "pending" or task_id in held:
             continue
         if isinstance(scope, list) and task_id not in scope:
             continue
-        reason = str(reasons.get(task_id) or "")
-        if reason.startswith(BLOCKED_BY_CHECK_PREFIX):
-            check_id = reason[len(BLOCKED_BY_CHECK_PREFIX):].split(" ", 1)[0]
-            held[str(task_id)] = check_id
+        decision = _decisions.read(state, task_id)
+        if decision.code == "blocked-check" and decision.blocked_on:
+            held[str(task_id)] = decision.blocked_on
     return sorted(held.items())
 
 

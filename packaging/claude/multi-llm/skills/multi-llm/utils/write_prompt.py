@@ -99,7 +99,8 @@ from .metrics import (
     METRICS_TEMP_PREFIX, _read_state, mark_failed_in_progress, state_file_lock,
     withdraw_from_progress_in_state,
 )
-from .state_file import StateDocumentError
+from .state_file import StateDocumentError, require_reconciled_work
+from .state_contract import StateContractError
 from .state_file import update as update_state
 from .state_manager import (
     PROCESSED_LEG_NATIVE, record_batch_items_in_state, update_task_status_in_state,
@@ -109,7 +110,7 @@ from .task_outcome import ExecutorError, ResultRejected
 from .subagent_tasks import (
     APPLY_WRITE_KINDS, PHASE_BY_WRITE_KIND, TASKS_SCHEMA_VERSION, declared_file_set,
 )
-from .write_batch_scheduler import SWEEP_MAX_FILES
+from .write_sweep import SWEEP_MAX_FILES
 from .commit_write_guard import (
     COMMIT_GUARD_KIND,
     batch_fixes_for,
@@ -268,6 +269,10 @@ def render_write_prompt(
     executor leg's dispatch text for the same task and the same log.
     """
     phase_dir = Path(os.path.abspath(str(phase_dir)))
+    try:
+        require_reconciled_work(phase_dir.parent / "state.json")
+    except StateContractError as exc:
+        raise WritePromptError(str(exc)) from exc
     document, task = load_write_task(phase_dir, task_id)
     kind = str(document.get("kind") or "")
     if kind not in PHASE_BY_WRITE_KIND:

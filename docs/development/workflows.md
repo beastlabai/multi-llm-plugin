@@ -1398,3 +1398,62 @@ the write path — `run_task_file` fills it from the argument the read path is h
 `WriteBatchScheduler` takes no such argument — so `WriteReports.write_report` now names it directly:
 `write_task_file_for_phase` always persists the same materialized list at `{phase_dir}/write_tasks.json`, which
 every write orchestrator passes as the scheduler's own `phase_dir` too (N9). 2026-09-16.
+
+
+### Checked state publication
+
+`utils/state_contract.py` owns publication constraints and task merge-unit
+vocabulary. `StateManager.save` rereads under the state lock, merges, applies
+the scoped-check completion backstop, validates through
+`state_file.write_document`, atomically publishes, then adopts its baseline
+and clears its journal. Refusal preserves disk bytes, the baseline and pending
+edits for a corrected retry. Validation uses the local owned-schema subset in
+`schema_validator.validate_document`; JSON Schema `format` remains annotation
+only. Development tests compare it with an independent Draft7 validator and
+reject unsupported assertion keywords. Runtime dependencies remain PyYAML only.
+
+Writer census: manager save and upgrade writeback call `write_document`;
+metrics and tracking's raw writer wrappers call the same function. Their fresh
+bookkeeping documents explicitly use `partial=True` (missing manager identity
+is allowed, present fields remain checked). `state_file.update` covers metrics,
+tracking, native `batch_done`, `write_prompt`, and commit-apply mutations. Only
+the old-location migration may call `write_bytes`, preserving exact historical
+bytes and deleting the old location after publication. The callsite guard
+rejects new direct or aliased bypasses. Raw readers still accept any JSON object
+and never upgrade or validate it merely by reading.
+
+Fresh manager documents must satisfy all required fields. Historical missing
+fields and unchanged invalid units produce a warning and survive unrelated
+updates. Units follow merge ownership: whole task records across their maps,
+phase records, keyed records, tracked paths, metric rows, and the decomposition
+and plan-identity groups. A changed invalid unit, even one producing the same
+validation message, is rejected. Unknown extension fields and future string
+schema versions are preserved. Corrupt reader fixtures are written as historical
+bytes; they must not be authored through a current production writer.
+
+A refusal after file edits is an incomplete run, not a rollback. The scheduler
+retains its outcome and the native recorder retains the task reference in
+`state.publication-refused.json`, alongside the schema path and error. Write
+admission refuses further dispatch while that record exists. Reconcile the
+referenced outputs and actual files with current state, publish the corrected
+accounting, then remove that recovery record. Never restore an old state file
+over newer work. The regression suite exercises refusal, corrected retry,
+concurrent disk changes, legacy preservation and no blind redispatch.
+
+### Structured task decisions
+
+`utils/task_decisions.py` owns stable decision codes and the only legacy prose
+decoder. Human resolution and new write/check recording pass explicit facts;
+readers classify facts rather than display sentences. `task_decision_facts`
+remains additive and legacy reason text remains available to older readers.
+Each record binds to task status/reason, human answer, task/document reset,
+findings and check tree. A stale binding falls back to conservative legacy
+interpretation; unknown prose grants no acceptance. Updating evidence refreshes
+only an already-fresh binding. Done answers require completed status and an
+explicit compatible decision; pending/failed replacement consumes old answers.
+
+The bounded two-actor state-machine tests cover raw older writers, reset and
+answer generations, exactly one ledger category, and whole-task merges.
+Mutation probes demonstrate missing-map, stale-binding, reset-resurrection and
+reused-answer failures. Rollback can revert consumers without rewriting state;
+retain unknown fields and never copy an earlier document over current results.

@@ -168,3 +168,41 @@ On POSIX the plugin's default signal interruption permits teardown; Windows uses
 its thread fallback, which may terminate the entire worker without teardown or
 JUnit. The isolated hanging-test probe has its own 25-second parent deadline.
 Cross-platform CI supplies macOS and Windows evidence; a Linux pass does not.
+
+
+## Development contract checks
+
+Run `make typecheck-python`, `make check-js`, and `make test-contracts` from the
+repository root. The Python checker, Hypothesis and pytest-timeout are locked
+development dependencies. The JavaScript command does not install tooling:
+first run `npm ci --ignore-scripts` in `packaging/opencode` using the registry
+selected by `packaging/opencode/registry.py`. Its tracked development lock pins
+TypeScript, Node types and the existing OpenCode SDK. SDK bumps update this lock
+and the container lock before writing any pins; release-version bumps synchronize
+its root package version too. Neither development tools nor this npm lock ship.
+
+The whole `.mjs` file uses `checkJs`, `noEmit`, `strictNullChecks` and initially
+`strict: false`. Named argument, surface, session, child-result and outcome
+boundaries are checked; parsed child results are narrowed from unknown. Generated
+CLI surface declarations come from the Python surface owner. The TypeScript AST
+import guard rejects external runtime imports and computed specifiers, including
+re-exports and dynamic imports. JSDoc SDK references are development-only. The
+builder still copies the source verbatim and adds no runtime/peer dependency.
+
+The Linux CI lane runs these nonduplicative checks after explicit locked installs.
+Existing ordinary cross-platform and package/container gates remain in place.
+Local Linux evidence cannot claim macOS/Windows or unavailable container rows.
+
+### Reviewed payload growth budget
+
+The agent-error-prevention work adds seven runtime modules: `callbacks`,
+`review_reports`, `state_contract`, `task_decisions`, `task_dispatch_contract`,
+`task_types`, and `write_interfaces`. Locked Python development metadata remains
+an intentional payload input; tests, checker tools and npm development packages
+remain excluded. The static review targets are Claude 350 files/12,500,000 bytes,
+Codex 352/12,650,000 and OpenCode 352/12,700,000. These replace 343/12,300,000,
+345/12,400,000 and 345/12,500,000 respectively. The measured before/after and
+per-file deltas are retained under `coding_planning/agent-error-prevention`.
+The increase accommodates these named changes and modest byte headroom; it is
+not automatic scaling. Hard over-budget rejection and planted excess-file/byte
+tests remain mandatory. `TestBudgets` pins the explicit Claude review target.

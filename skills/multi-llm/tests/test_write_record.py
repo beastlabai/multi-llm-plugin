@@ -58,7 +58,8 @@ class TestARecordOtherThanCompletedClearsTheVerdict:
 
     def test_every_verdict_key_is_written_then_cleared(self):
         state = {"task_status": {}}
-        record_batch_facts(state, IMPLEMENT_TASK, _verdict())
+        from utils.task_decisions import Decision
+        record_batch_facts(state, IMPLEMENT_TASK, _verdict(decision=Decision(code="accepted-findings", origin="human")))
         written = {key for key in TASK_VERDICT_KEYS if key in state}
         assert written == set(TASK_VERDICT_KEYS)
         record_batch_facts(state, IMPLEMENT_TASK, _verdict(

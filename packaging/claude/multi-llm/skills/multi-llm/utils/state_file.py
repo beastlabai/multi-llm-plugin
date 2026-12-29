@@ -34,12 +34,15 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
+from pathlib import Path
 import os
 import threading
 import time
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypedDict, Union
 
 from . import process_control
+from .task_decisions import DecisionRecord
+from .task_types import TaskStatus
 from .held_folder import anchor_plan_dir, remove_in_plan_dir, write_in_plan_dir
 
 PathLike = Union[str, "os.PathLike[str]"]
@@ -192,7 +195,7 @@ def read_document(path: PathLike) -> Optional[Dict[str, Any]]:
 
 
 def write_document(path: PathLike, document: Dict[str, Any], *,
-                   temp_prefix: str = STATE_TEMP_PREFIX) -> str:
+                   temp_prefix: str = STATE_TEMP_PREFIX, partial: bool = False) -> str:
     """Replace *path* with *document*; the JSON text written.
 
     ``indent=2``, ``\\n`` newlines, UTF-8, owner-only (0600), by ``atomic_io``'s
@@ -209,9 +212,18 @@ def write_document(path: PathLike, document: Dict[str, Any], *,
     the one recorded when the run located its outputs, or else by
     :func:`locked` before the read; a write made without either records it
     here (:func:`_anchor_plan_dir_of`)."""
-    text = json.dumps(document, indent=2)
-    write_bytes(path, text.encode("utf-8"), temp_prefix=temp_prefix)
-    return text
+    # Validation reads the schema only on publication; readers stay I/O-free.
+    from .state_contract import validate_publication
+
+    with locked(path):
+        try:
+            previous = read_document_strict(path)
+        except (FileNotFoundError, StateDocumentError):
+            previous = None
+        validate_publication(document, previous, partial=partial)
+        text = json.dumps(document, indent=2, allow_nan=False)
+        write_bytes(path, text.encode("utf-8"), temp_prefix=temp_prefix)
+        return text
 
 
 def write_bytes(path: PathLike, data: bytes, *,
@@ -310,7 +322,8 @@ class StateDoc(TypedDict, total=False):
     implement_human_task_ids: List[str]
     implement_task_depends_on: Dict[str, Any]
     implement_task_reset_at: Dict[str, Any]
-    task_status: Dict[str, Any]
+    task_decision_facts: Dict[str, DecisionRecord]
+    task_status: Dict[str, TaskStatus]
     task_status_reasons: Dict[str, Any]
     task_titles: Dict[str, Any]
     task_check_findings: Dict[str, Any]
@@ -333,3 +346,30 @@ STATE_KEY_PREFIXES: Tuple[str, ...] = (
     "processed_",
     "progress_",
 )
+
+
+def recovery_file(state_path: PathLike) -> Path:
+    """Evidence that file edits finished but their state publication was refused."""
+    return Path(state_path).with_name("state.publication-refused.json")
+
+
+def retain_rejected_work(state_path: PathLike, details: Dict[str, Any]) -> Path:
+    """Preserve batch accounting separately; never replace the valid state file."""
+    target = recovery_file(state_path)
+    payload = json.dumps(details, indent=2, allow_nan=False).encode("utf-8")
+    _anchor_plan_dir_of(state_path)
+    write_in_plan_dir(target, payload, make=True, mode=0o600, fsync=False,
+                      temp_prefix=".state-recovery_")
+    return target
+
+
+def require_reconciled_work(state_path: PathLike) -> None:
+    """Refuse another dispatch while rejected batch accounting needs reconciliation."""
+    # Only dispatch admission needs the publication refusal type.
+    from .state_contract import StateContractError
+    target = recovery_file(state_path)
+    if target.exists():
+        raise StateContractError([
+            f"{target}: reconcile the recorded batch outputs and current files with "
+            "state.json, then remove this recovery record before dispatching again"
+        ])

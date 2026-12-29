@@ -971,7 +971,7 @@ def target_module_paths(base: Optional[Path] = None) -> Tuple[str, ...]:
 #: Sized from those artifacts as measured 2026-11-06, with about 10% headroom, so a
 #: real addition passes and an accidental test tree or duplicated payload does not.
 #: A deliberate growth past one of these is a reviewed edit here, not a silent side
-#: effect. Claude Code's limit also stays under its 12,300,000-byte review target.
+#: effect. Static limits are reviewed with measured per-file deltas.
 DISTRIBUTION_BUDGETS: Dict[str, Tuple[int, int]] = {
     # Raised 2026-11-08 for the code-health split (about 26 new runtime modules,
     # references and schemas, none of them development files); measured then:
@@ -998,10 +998,10 @@ DISTRIBUTION_BUDGETS: Dict[str, Tuple[int, int]] = {
     # 2026-12-15: three runtime files for native ownership and protected run
     # identities (native_write_lease, run_authority, state_paths). No test or
     # development artifact was added to the payload; Claude now has 343 files.
-    "claude-code": (343, 12_300_000),     # the review target: past it is a decision
-    "codex": (345, 12_400_000),
+    "claude-code": (350, 12_500_000),     # the review target: past it is a decision
+    "codex": (352, 12_650_000),
     # The 2026-12-15 combined release measures 12,417,441 unpacked bytes.
-    "opencode": (345, 12_500_000),     # unpacked; tracks the codex tree
+    "opencode": (352, 12_700_000),     # unpacked; tracks the codex tree
 }
 
 

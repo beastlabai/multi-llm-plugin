@@ -601,7 +601,7 @@ class TestSkipLogic:
         else:
             completed["review-plan"] = "garbled"
             completed["apply-suggestions"] = T(-10)
-        _write_state(plan, completed=completed, skipped=skipped)
+        _write_state(plan, completed=completed, skipped=skipped, historical=True)
         args = _args(PLAN, plan)
         records = iw.read_records(PLAN, plan, args)
         if case == "unparseable-review-stamp":
@@ -1531,15 +1531,15 @@ class TestIdentity:
         legacy = {"g1": {"decision": "approved",
                          "batch_context": {"decision_source": "claude_auto_decide"}}}
         state_file = _write_state(
-            plan, completed={REVIEW_PHASE[mode]: T(0), apply_phase: T(5)},
+            plan, completed={REVIEW_PHASE[mode]: T(0), apply_phase: T(5)}, historical=True,
             extra={
                 f"human_decisions_{APPLY_DIR[mode]}": legacy,
                 "tracked_files": [{"path": "src/app.py", "action": "modified",
                                    "task_id": "apply-code-fixes"}],
             },
         )
-        # `_write_state` saves through a StateManager, which upgrades on save:
-        # put the legacy spelling back on disk as an old run left it.
+        # The historical fixture bypasses current publication validation and
+        # keeps the legacy spelling exactly as an old run left it.
         text = state_file.read_text(encoding="utf-8").replace(
             '"judge_auto_decide"', '"claude_auto_decide"')
         assert '"claude_auto_decide"' in text

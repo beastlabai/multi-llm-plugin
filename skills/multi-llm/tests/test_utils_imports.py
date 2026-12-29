@@ -538,6 +538,9 @@ READER_PATHS: Dict[str, frozenset] = {
         "utils.run_authority", "utils.state_paths",
         "utils.schema_validator", "utils.scope_apply", "utils.scope_policy",
         "utils.scope_policy_runs", "utils.state_file", "utils.state_manager",
+        # Status interprets structured decisions; state ownership and task
+        # vocabularies are pure imports, with schema I/O confined to writers.
+        "utils.state_contract", "utils.task_decisions", "utils.task_types",
         "utils.status_commands", "utils.status_file", "utils.status_native", "utils.status_text",
         "utils.status_views", "utils.stream_bootstrap", "utils.structured_output",
         "utils.subagent_prompts", "utils.subagent_tasks", "utils.task_ledger", "utils.task_outcome",

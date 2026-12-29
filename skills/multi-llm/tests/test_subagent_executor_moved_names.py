@@ -305,7 +305,9 @@ class TestTheLayering:
     def test_the_dispatch_is_below_the_batch_and_the_entry_points(self):
         """``task_batch`` runs ``task_dispatch.dispatch_task``, the entry
         points run ``task_batch.run_tasks``; the dispatch reads neither."""
-        assert "task_dispatch" in _imported_modules("task_batch")
+        assert "task_dispatch_contract" in _imported_modules("task_batch")
+        assert "task_dispatch" in _imported_modules("task_dispatch_contract")
+        assert not _imported_modules("task_dispatch_contract") & {"task_batch", "task_file_runner"}
         assert "task_batch" in _imported_modules("task_file_runner")
         assert not _imported_modules("task_dispatch") & {"task_batch", "task_file_runner"}
 

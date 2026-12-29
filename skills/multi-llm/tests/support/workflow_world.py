@@ -103,7 +103,7 @@ def _date_cycle(plan, phase, review, reviewed_at, *, started_at=None, metric_at=
         state.state.setdefault("metrics_progress", {})[phase] = {
             "started_at": started_at}
     if metric_at is not None:
-        state.state.setdefault("metrics", {})[phase] = [{"timestamp": metric_at}]
+        state.state.setdefault("metrics", {})[phase] = [{"label": "test-batch", "timestamp": metric_at}]
     state.save()
 
 

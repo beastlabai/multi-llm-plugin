@@ -404,14 +404,14 @@ class TestMergeUnits:
 
     def test_clear_key_is_a_reset_too(self, plan):
         seed = StateManager(plan)
-        seed.set("apply_fix_batch_checks", {"B1": ["npm test"]})
+        seed.set("apply_fix_batch_checks", {"B1": {"findings": ["npm test"]}})
         seed.save()
         stale = StateManager(plan)
         fresh = StateManager(plan)
 
         fresh.clear_key("apply_fix_batch_checks")
         fresh.save()
-        stale.state["apply_fix_batch_checks"]["B2"] = ["npm test"]
+        stale.state["apply_fix_batch_checks"]["B2"] = {"findings": ["npm test"]}
         stale.save()
 
         assert "apply_fix_batch_checks" not in _on_disk(stale)
@@ -706,18 +706,18 @@ class TestTheJournal:
         """`journal_entry`, the generic API a domain module's raw-dict
         writer journals through."""
         seed = StateManager(plan)
-        seed.state["processed_apply-suggestions"] = {"g1": {"status": "applied"}}
+        seed.state["processed_apply-suggestions"] = {"g1": {"status": "applied", "timestamp": "2026-01-01"}}
         seed.save()
         first = StateManager(plan)
         second = StateManager(plan)
 
-        first.state["processed_apply-suggestions"]["g1"] = {"status": "failed"}
+        first.state["processed_apply-suggestions"]["g1"] = {"status": "failed", "timestamp": "2026-01-01"}
         first.save()
-        second.state["processed_apply-suggestions"]["g1"] = {"status": "applied"}
+        second.state["processed_apply-suggestions"]["g1"] = {"status": "applied", "timestamp": "2026-01-01"}
         second.journal_entry("processed_apply-suggestions", "g1")
         second.save()
 
-        assert _on_disk(second)["processed_apply-suggestions"]["g1"] == {"status": "applied"}
+        assert _on_disk(second)["processed_apply-suggestions"]["g1"] == {"status": "applied", "timestamp": "2026-01-01"}
 
     @pytest.mark.parametrize("key", ["task_status", "phases_completed", "plan_hash", "custom"])
     def test_journal_entry_refuses_a_key_not_merged_entry_by_entry(self, plan, key):

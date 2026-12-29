@@ -65,6 +65,9 @@ LAYERS: Dict[int, Tuple[str, Tuple[str, ...]]] = {
         "utils.advisory",
         "utils.atomic_io",
         "utils.clock",
+        "utils.callbacks",
+        "utils.task_types",
+        "utils.task_decisions",
         "utils.env_vars",
         "utils.held_folder",
         "utils.importance",
@@ -75,6 +78,7 @@ LAYERS: Dict[int, Tuple[str, Tuple[str, ...]]] = {
         "utils.native_write_lease",
         "utils.run_authority",
         "utils.state_paths",
+        "utils.write_interfaces",
         "utils.process_capture",
         "utils.process_control",
         "utils.process_state",
@@ -89,6 +93,7 @@ LAYERS: Dict[int, Tuple[str, Tuple[str, ...]]] = {
         "utils.report_markdown",
         "utils.retry_ladder",
         "utils.schema_validator",
+        "utils.state_contract",
         "utils.scope_policy",
         "utils.stream_bootstrap",
         "utils.suppression_scan",
@@ -193,6 +198,7 @@ LAYERS: Dict[int, Tuple[str, Tuple[str, ...]]] = {
         "utils.task_batch",
         "utils.task_decomposer",
         "utils.task_dispatch",
+        "utils.task_dispatch_contract",
         "utils.task_file_runner",
         "utils.task_outcome",
         "utils.task_result",
@@ -245,6 +251,7 @@ LAYERS: Dict[int, Tuple[str, Tuple[str, ...]]] = {
         "utils.report_parser",
         "utils.report_view",
         "utils.review_lane",
+        "utils.review_reports",
         "utils.review_orchestrator_base",
         "utils.scope_policy_runs",
         "utils.scope_report",
@@ -1075,3 +1082,48 @@ def test_a_wildcard_import_of_a_skill_module_is_rejected(tmp_path, files, statem
     graph = _graph(tmp_path, {**files, "utils/output_handler.py": "from os.path import *\n"})
     (problem,) = wildcard_problems(graph)
     assert problem.startswith(statement + ": name the imports instead")
+
+
+REPORT_FORBIDDEN = {'utils.review_lane', 'utils.review_orchestrator_base',
+                    'code_review_orchestrator', 'utils.task_dispatch', 'utils.task_batch',
+                    'utils.write_batch_scheduler'}
+
+
+def report_direction_problems(graph):
+    return [(source, target) for source, target in graph.edges
+            if source == 'utils.review_reports' and
+            (target in REPORT_FORBIDDEN or target.endswith('_orchestrator'))]
+
+
+def test_report_rendering_cannot_import_dispatch_or_lifecycle():
+    assert not report_direction_problems(import_graph()), (
+        'review_reports constructs data and renders text; gather state and publish in the orchestrator')
+
+
+@pytest.mark.parametrize('statement', [
+    'from utils import review_orchestrator_base as lifecycle',
+    'import utils.review_orchestrator_base as lifecycle',
+    'from importlib import import_module as load\nload("utils.review_orchestrator_base")',
+])
+def test_report_direction_guard_detects_aliases_and_dynamic_imports(tmp_path, statement):
+    graph = _graph(tmp_path, {'utils/review_reports.py': statement,
+                             'utils/review_orchestrator_base.py': ''})
+    assert report_direction_problems(graph)
+
+
+def test_report_compatibility_exports_are_explicit_and_frozen():
+    import ast
+    from tests.source_cache import SKILL_ROOT, source_tree
+    expected = {
+        'utils/review_orchestrator_base.py': {'VALIDATION_COUNT_KEYS', 'validation_counts',
+            'validation_counts_line', 'format_group', 'format_suggestion_in_group'},
+        'code_review_orchestrator.py': {'REPORT_OMITTED_SAMPLE', 'review_scope_report_lines',
+            '_format_issue', '_line_number', '_usable_line_range', '_LINE_TEXT_RE'},
+        'utils/write_verdict.py': {'VerdictRule', 'OUTCOMES'},
+    }
+    for file, names in expected.items():
+        owner = 'task_types' if file.endswith('write_verdict.py') else 'review_reports'
+        imports = [a for n in ast.walk(source_tree(SKILL_ROOT / file))
+                   if isinstance(n, ast.ImportFrom) and (n.module or '').endswith(owner)
+                   for a in n.names if a.asname == a.name]
+        assert {a.name for a in imports} == names, f'{file}: frozen compatibility names changed; import new helpers from {owner}'

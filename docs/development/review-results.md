@@ -1495,3 +1495,25 @@ decision (`scope_policy_decision` on every group validation judged and its recor
 `validation_failed` group gets none, an `invalid` one is shown but not counted — counts in
 `metadata.scope_policy_decisions` and `.status.json`, one `[SCOPE_POLICY]` line); validity never
 changes. Under `expand` nothing is decided.
+
+
+### Report construction owner
+
+`utils/review_reports.py` constructs `GroupReport` and `CodeReport` values and
+owns validation-count, suggestion, issue, line-range and scope rendering.
+The base and code orchestrators gather round-specific inputs, publish artifacts,
+and update state. Rendering imports neither orchestrators nor dispatch/lifecycle
+modules; the import graph guard checks static, dynamic and aliased dependencies.
+Historical formatting exports are explicit, frozen compatibility names. New
+consumers import their owner, and new helpers do not grow those facades.
+
+The extraction inventory separates three responsibilities: report data/rendering
+(now here), result identity/recovery (existing `result_files`, `review_round`
+and the mode's admission/salvage decisions), and lifecycle (existing
+`review_lane` slot/fanout wiring). Further identity or lifecycle extraction is
+conditional: the remaining mode-specific admission, provenance and salvage
+choices share round authority, while the reusable lifecycle already has an
+owner and parity suite. Moving those choices solely to reduce file size would
+add callbacks without removing a demonstrated cross-responsibility dependency.
+A follow-up needs a concrete shared operation and focused identity/recovery
+parity cases first. Scope selection and mode configuration stay in orchestrators.

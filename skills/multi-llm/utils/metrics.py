@@ -19,6 +19,8 @@ if __name__ == "__main__" and not __package__:
 
     sys.exit(main(sys.argv[1:]))
 
+from . import task_decisions as _decisions
+
 import argparse
 import json
 import os
@@ -58,7 +60,7 @@ def _read_state(state_path: Path) -> dict:
 
 def _write_state(state_path: Path, state: dict) -> None:
     """Write state JSON atomically (``state_file.write_document``)."""
-    _state_file.write_document(state_path, state, temp_prefix=METRICS_TEMP_PREFIX)
+    _state_file.write_document(state_path, state, temp_prefix=METRICS_TEMP_PREFIX, partial=True)
 
 
 def format_duration(ms: Optional[int]) -> str:
@@ -360,7 +362,7 @@ def native_failure(
     reason = " ".join(str(
         (reasons.get(str(task_id)) if isinstance(reasons, dict) else "") or ""
     ).split())
-    half = (reason + " ").startswith(HALF_APPLIED_PREFIX)
+    half = _decisions.read(state, str(task_id)).code == "half-applied"
     if half:
         reason = reason[len(HALF_APPLIED_PREFIX):].strip()
     return (clip(reason, FAILURE_WORDS_CHARS) if reason else ""), half

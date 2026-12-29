@@ -214,6 +214,11 @@ def _gather(tmp_path, monkeypatch, tasks, *, limit):
     monkeypatch.setattr(
         task_batch, "get_provider_max_concurrent", lambda *a, **k: limit
     )
+    from utils.subagent_tasks import make_task
+    tasks = [make_task(kind=task['kind'], task_id=task['task_id'], prompt='check',
+                       output_name=task['task_id'] + '.json',
+                       inputs={'plan_sha256': 'a' * 64, 'grouped_sha256': 'b' * 64},
+                       extra={'batch_index': 0, 'group_ids': ['g']}) for task in tasks]
     return asyncio.run(executor._gather(
         tasks,
         runners={task["task_id"]: RUNNER for task in tasks},

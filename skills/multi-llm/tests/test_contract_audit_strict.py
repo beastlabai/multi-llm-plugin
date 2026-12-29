@@ -49,3 +49,30 @@ def test_exact_expected_violation_is_consumed(tmp_path):
 def test_worker_evidence_is_aggregated(tmp_path):
     result = probe(tmp_path, 'def test_bad():\n from tests.contract_audit import _audit\n _audit("result line", {})\n', '-n', '2')
     assert result.returncode == 1, result.stdout + result.stderr
+
+
+def test_explicit_capture_observes_real_child_payload(tmp_path):
+    result = probe(tmp_path, '''def test_child():
+ import json, subprocess, sys
+ from tests.contract_audit import audit_subprocess_output
+ child = subprocess.run([sys.executable, '-c', 'from utils.cli_common import ResultContext; ResultContext("status").emit(0)'], capture_output=True, text=True, timeout=10)
+ assert child.returncode == 0, child.stderr
+ audit_subprocess_output(child.stdout)
+''')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'result line' in result.stdout
+
+
+def test_joined_thread_keeps_originating_test_and_expected_scope(tmp_path):
+    result = probe(tmp_path, '''def test_thread(expect_contract_violation):
+ import threading
+ from tests.contract_audit import _audit, _validators
+ from jsonschema import Draft7Validator
+ _validators['probe'] = Draft7Validator({'type': 'integer'})
+ expect_contract_violation('probe', '/', 'type')
+ thread = threading.Thread(target=lambda: _audit('probe', 'bad'))
+ thread.start()
+ thread.join(timeout=5)
+ assert not thread.is_alive()
+''')
+    assert result.returncode == 0, result.stdout + result.stderr

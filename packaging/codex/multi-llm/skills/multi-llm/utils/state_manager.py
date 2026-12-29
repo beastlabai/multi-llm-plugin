@@ -1,12 +1,15 @@
 """State manager for persisting implementation state across sessions."""
 
+from . import task_decisions as _task_decisions
+from .state_contract import StateContractError, TASK_RECORD_MAPS, TASK_RECORD_LISTS
+
+import copy
 import hashlib
 import json
 import logging
 import os
 import re
 import unicodedata
-import warnings
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -278,20 +281,12 @@ _COMPLETED_MANUAL_REASON = _task_ledger.COMPLETED_MANUAL_REASON
 
 def _answer_produced(action: str, status: str, reason: Optional[str]) -> bool:
     """Whether *status*/*reason* is what the answer *action* itself writes."""
-    if action == "done":
-        text = str(reason or "")
-        return status == "completed" and (
-            text.startswith(_ACCEPTED_REASON_PREFIX)
-            or text == _COMPLETED_MANUAL_REASON
-        )
-    if action == "skip":
-        return status == "skipped"
-    return False
+    return _task_decisions.answer_produced(action, status, reason)
 
 
 def _consume_answer(
     state: Dict[str, Any], task_id: str, previous: Optional[str],
-    status: str, reason: Optional[str],
+    status: str, reason: Optional[str], decision: Optional[_task_decisions.Decision] = None,
 ) -> None:
     """Drop *task_id*'s recorded ``--human-task`` answer once its task moved on.
 
@@ -313,7 +308,7 @@ def _consume_answer(
         return
     if status == "pending" and previous in (None, "pending"):
         return
-    if _answer_produced(str(recorded.get(task_id) or ""), status, reason):
+    if _task_decisions.answer_produced(str(recorded.get(task_id) or ""), status, reason, decision):
         return
     kept = {key: value for key, value in recorded.items() if key != task_id}
     if kept:
@@ -323,7 +318,8 @@ def _consume_answer(
 
 
 def update_task_status_in_state(
-    state: Dict[str, Any], task_id: str, status: str, reason: Optional[str] = None
+    state: Dict[str, Any], task_id: str, status: str, reason: Optional[str] = None,
+    *, decision: Optional[_task_decisions.Decision] = None,
 ) -> None:
     """``StateManager.update_task_status``'s mutation on a raw state dict.
 
@@ -334,10 +330,12 @@ def update_task_status_in_state(
     here, which is what lets it retire a ``--human-task`` answer the task
     has moved past (:func:`_consume_answer`).
     """
+    if decision is not None and not _task_decisions.compatible(status, decision):
+        raise ValueError(f"Decision {decision.code} contradicts task status {status}")
     if "task_status" not in state:
         state["task_status"] = {}
     previous = state["task_status"].get(task_id)
-    _consume_answer(state, task_id, previous, status, reason)
+    _consume_answer(state, task_id, previous, status, reason, decision)
     state["task_status"][task_id] = status
     if reason is not None:
         if "task_status_reasons" not in state:
@@ -349,6 +347,18 @@ def update_task_status_in_state(
         # and later run to completion kept the old reason, and a resume read
         # it back as an accepted failure.
         state["task_status_reasons"].pop(task_id, None)
+
+    facts = decision or _task_decisions.legacy(status, reason)
+    table = state.get(_task_decisions.FACTS_KEY)
+    table = dict(table) if isinstance(table, dict) else {}
+    if facts.code == "none":
+        table.pop(task_id, None)
+    else:
+        table[task_id] = _task_decisions.record(state, task_id, facts)
+    if table:
+        state[_task_decisions.FACTS_KEY] = table
+    else:
+        state.pop(_task_decisions.FACTS_KEY, None)
 
 
 #: ``state.json``'s map of what an implement check task found:
@@ -506,6 +516,9 @@ def _set_task_entry(
     with the journaled record of the same task
     (docs/development/write-scheduler.md, "How a save knows its own changes").
     """
+    facts_table = state.get(_task_decisions.FACTS_KEY)
+    stored = facts_table.get(task_id) if isinstance(facts_table, dict) else None
+    fresh = isinstance(stored, dict) and stored.get("binding") == _task_decisions.binding(state, task_id)
     recorded = state.get(key)
     current = dict(recorded) if isinstance(recorded, dict) else {}
     if value:
@@ -516,6 +529,8 @@ def _set_task_entry(
         state[key] = current
     else:
         state.pop(key, None)
+    if fresh:
+        stored["binding"] = _task_decisions.binding(state, task_id)
 
 
 def _set_task_member(
@@ -728,6 +743,7 @@ def set_task_check_tree_in_state(
 #: verdict never shows on the rerun. A new per-task key goes here or in the
 #: test's not-a-verdict list (``tests/test_task_verdict_keys.py``).
 TASK_VERDICT_KEYS: Tuple[str, ...] = (
+    _task_decisions.FACTS_KEY,
     TASK_CHECK_FINDINGS_KEY,
     TASK_CHECK_TREES_KEY,
     TASK_BATCH_CHECK_KEY,
@@ -1341,17 +1357,8 @@ _SCOPE_POLICY_RUNS_KEY = "scope_policy_runs"
 #: ``--human-task`` answer and dependency override written with it, and an
 #: apply-code-fixes batch's check report. :meth:`StateManager.save` merges a
 #: task's record as one unit.
-_TASK_RECORD_MAPS: Tuple[str, ...] = (
-    "task_status", "task_status_reasons", TASK_CHECK_FINDINGS_KEY,
-    TASK_BATCH_CHECK_KEY, TASK_OWN_TEXT_KEY, TASK_OWN_CHECK_NOTE_KEY,
-    TASK_BATCH_CHECK_ACCEPTED_KEY, TASK_BATCH_CHECK_REPEATS_KEY,
-    TASK_CHECK_TREES_KEY, TASK_RESET_AT_KEY, HUMAN_TASK_DECISIONS_KEY,
-    "dependency_overrides", _APPLY_FIX_BATCH_CHECKS_KEY,
-)
-
-#: The per-task lists (sorted task ids) whose membership is part of a task's
-#: record.
-_TASK_RECORD_LISTS: Tuple[str, ...] = (TASK_OWN_CHECK_RAN_KEY,)
+_TASK_RECORD_MAPS = TASK_RECORD_MAPS
+_TASK_RECORD_LISTS = TASK_RECORD_LISTS
 
 #: The per-phase maps one phase's record spans (a start, a completion, a skip).
 _PHASE_RECORD_MAPS: Tuple[str, ...] = (
@@ -2075,7 +2082,7 @@ class StateManager:
                     if f.read() != read_text:
                         return
                 self._write_atomic(document)
-        except OSError as exc:
+        except (OSError, StateContractError) as exc:
             # The in-memory upgrade still holds, and every Python reader maps
             # the old names; the host's raw read is the only one that misses.
             logger.warning(
@@ -2184,7 +2191,7 @@ class StateManager:
         # Imported here to keep full_workflow_orchestrator, which loads this module, light.
         from .metrics import state_file_lock
 
-        candidate = dict(self.state)
+        candidate = copy.deepcopy(self.state)
         # The lock lives beside the file; a folder that does not exist yet
         # has nothing to lock, so it is made first.
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -2209,10 +2216,6 @@ class StateManager:
         self._remember_baseline(written)
         self._touched = set()
 
-        is_valid, errors = self._validate_state(self.state)
-        if not is_valid:
-            # Log validation errors; the save has gone ahead
-            warnings.warn(f"State validation warnings: {errors}")
         if refused:
             # Everything else this manager changed is written; only the
             # completion was left out (docs/development/checks.md#scoped-batch-checks).
@@ -2236,6 +2239,8 @@ class StateManager:
         """
         try:
             return _state_file.write_document(self.state_file, document)
+        except StateContractError:
+            raise
         except Exception as e:
             raise IOError(f"Failed to save state: {e}") from e
 
@@ -2393,7 +2398,8 @@ class StateManager:
 
         return _metrics.record_metric_in_state(self.state, phase, label, **kwargs)
 
-    def update_task_status(self, task_id: str, status: str, reason: Optional[str] = None) -> None:
+    def update_task_status(self, task_id: str, status: str, reason: Optional[str] = None,
+                           *, decision: Optional[_task_decisions.Decision] = None) -> None:
         """Update status of a task.
 
         Args:
@@ -2401,7 +2407,7 @@ class StateManager:
             status: New status value
             reason: Optional reason for the status change (e.g., why a task was skipped)
         """
-        update_task_status_in_state(self.state, task_id, status, reason)
+        update_task_status_in_state(self.state, task_id, status, reason, decision=decision)
         self._touch("task", task_id)
 
     def get_task_status(self, task_id: str) -> Optional[str]:
@@ -2522,9 +2528,8 @@ class StateManager:
         """The skipped task *task_id*'s recorded skip reason names
         (:attr:`_DEPENDS_ON_SKIPPED`), or ``None``: one link of the skip
         chain ``task_ledger`` walks."""
-        reasons = self.state.get("task_status_reasons") or {}
-        match = self._DEPENDS_ON_SKIPPED.match(str(reasons.get(task_id) or ""))
-        return match.group(1) if match else None
+        decision = _task_decisions.read(self.state, task_id)
+        return decision.blocked_on if decision.code == "dependent-skip" else None
 
     def _deferred_to_user(self, task_id: str) -> bool:
         """Whether *task_id*'s skip leaves the task for the user to do.
@@ -2536,9 +2541,8 @@ class StateManager:
         recognise — none recorded, a state written before reasons were —
         stays owed, as every skip used to be.
         """
-        reasons = self.state.get("task_status_reasons") or {}
         return not _task_ledger.chain_declined(
-            task_id, self._skip_parent, lambda current: reasons.get(current))
+            task_id, self._skip_parent, lambda current: _task_decisions.read(self.state, current))
 
     def deferral_root(self, task_id: str) -> Optional[str]:
         """The task a dependent skipped with a deferral waits on: the end of

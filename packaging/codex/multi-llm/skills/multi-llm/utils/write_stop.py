@@ -30,6 +30,8 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from . import task_decisions as _decisions
+
 from . import check_records as _check_records
 from . import human_task_plan as _human_task_plan
 from . import metrics as _metrics
@@ -51,7 +53,7 @@ from .task_outcome import (
 )
 from .task_result import resolve_output_target
 from .subagent_tasks import APPLY_WRITE_KINDS, declared_file_set
-from .task_ledger import ACCEPTED_WITH_FINDINGS_MARK, is_declined_reason
+from .task_ledger import is_declined_reason
 from .text_clip import clip
 from .write_safety import policy_allow_clause, policy_outside_note, policy_skip_clause
 from . import status_file as _status_file
@@ -661,7 +663,7 @@ class StopAccount:
             },
             "accepted_with_findings": sorted(
                 tid for tid in accepted
-                if ACCEPTED_WITH_FINDINGS_MARK in str(plan.accepted.get(tid) or "")
+                if _decisions.from_plan(plan, tid).code == "accepted-findings"
             ),
             "accepted": accepted,
             "completed_manual": completed_manual,

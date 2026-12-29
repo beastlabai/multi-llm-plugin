@@ -427,10 +427,9 @@ class FakeState:
         progress["total_batches"] = total
         return True
 
-    def update_task_status(self, task_id, status, reason=None):
-        self.state.setdefault("task_status", {})[task_id] = status
-        if reason is not None:
-            self.state.setdefault("task_status_reasons", {})[task_id] = reason
+    def update_task_status(self, task_id, status, reason=None, *, decision=None):
+        from utils.state_manager import update_task_status_in_state
+        update_task_status_in_state(self.state, task_id, status, reason, decision=decision)
 
     def get_task_status(self, task_id):
         return self.state.get("task_status", {}).get(task_id)

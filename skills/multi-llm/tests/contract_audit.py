@@ -66,10 +66,10 @@ def audit_subprocess_output(output):
     """Audit captured child result lines; fail on missing instrumentation/output."""
     count = 0
     for line in output.splitlines():
-        if line.startswith('MULTI_LLM_RESULT '):
+        if line.startswith('MULTI_LLM_RESULT:'):
             count += 1
             try:
-                _audit('result line', json.loads(line.split(' ', 1)[1]))
+                _audit('result line', json.loads(line.partition(':')[2].strip()))
             except Exception as exc:
                 _record('auditor', '/', str(exc), _context.get())
     if not count:
@@ -93,6 +93,8 @@ def _wrap(owner, name, kind, extract):
 
 def pytest_addoption(parser):
     parser.addoption('--strict-contract-audit', action='store_true')
+    parser.addoption('--audit-state', action='store_true')
+    parser.addoption('--audit-require', action='append', default=[])
 
 
 def pytest_configure(config):
@@ -105,12 +107,24 @@ def pytest_configure(config):
     if not _enabled:
         return
     from utils import cli_common, detach, status_file
+    original_start = threading.Thread.start
+    def start_in_context(thread, *args, **kwargs):
+        context = contextvars.copy_context()
+        run = thread.run
+        thread.run = lambda: context.run(run)
+        return original_start(thread, *args, **kwargs)
+    threading.Thread.start = start_in_context
+    _restore.append((threading.Thread, 'start', original_start))
     try:
         _validators.update({
             'result line': validator('result_line.schema.json'),
             '.status.json': validator('status_file.schema.json'),
             'run view': validator('status_json.schema.json', '#/definitions/run_view'),
         })
+        if config.getoption('--audit-state'):
+            from utils import state_file
+            _validators['state.json'] = validator('state_file.schema.json')
+            _wrap(state_file, 'write_document', 'state.json', lambda result, path, document, **k: document)
         _wrap(cli_common.ResultContext, 'payload', 'result line', lambda result, *a, **k: result)
         _wrap(status_file, 'write_status', '.status.json',
               lambda result, phase_dir, *a, **k: status_file.read_status(phase_dir))
@@ -182,6 +196,9 @@ def pytest_sessionfinish(session, exitstatus):
     elif _strict:
         if not session.testscollected or not _observed:
             _record('auditor', '/', 'empty selection or no producers observed', ('session', 'finish'))
+        for kind in session.config.getoption("--audit-require"):
+            if not _observed[kind]:
+                _record("auditor", "/", f"required producer {kind} was not observed", ("session", "finish"))
         if _records:
             session.exitstatus = 1
 

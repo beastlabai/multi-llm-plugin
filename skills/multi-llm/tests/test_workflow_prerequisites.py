@@ -1212,7 +1212,8 @@ class TestStaleApplyBatchesAfterReviewRerun:
         state = StateManager(plan)
         state.state["metrics_progress"] = {"apply-suggestions": {"started_at": bad}}
         state.state["metrics"] = {"apply-suggestions": [{"timestamp": bad}, "junk"]}
-        state.save()
+        # Historical malformed state exercises tolerant readers, not publication.
+        state.state_file.write_text(json.dumps(state.state))
         assert _status(plan)["phases"]["apply-suggestions"]["status"] == "in_progress"
 
     def test_unparseable_review_time_keeps_the_mark(self, tmp_path):
@@ -1355,7 +1356,11 @@ class TestReviewStaleAfterImplement:
         state = StateManager(plan)
         for phase, stamp in stamps.items():
             state.state["phases_completed"][phase.replace("_", "-")] = stamp
-        state.save()
+        if any(not isinstance(stamp, str) for stamp in stamps.values()):
+            # Intentionally corrupt historical timestamps remain readable.
+            state.state_file.write_text(json.dumps(state.state))
+        else:
+            state.save()
 
     def _plan(self, tmp_path, **stamps):
         plan = _workflow_plan(tmp_path)
@@ -1817,7 +1822,11 @@ class TestStaleCompletionIsFlagged:
         state = StateManager(plan)
         for phase, stamp in stamps.items():
             state.state["phases_completed"][phase.replace("_", "-")] = stamp
-        state.save()
+        if any(not isinstance(stamp, str) for stamp in stamps.values()):
+            # Intentionally corrupt historical timestamps remain readable.
+            state.state_file.write_text(json.dumps(state.state))
+        else:
+            state.save()
         return plan
 
     def test_a_stale_review_and_its_fixes_carry_the_flag_and_both_dates(self, tmp_path):

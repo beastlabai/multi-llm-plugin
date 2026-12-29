@@ -188,3 +188,39 @@ class StateTransitions(RuleBasedStateMachine):
 
 TestStateTransitions = StateTransitions.TestCase
 TestStateTransitions.settings = settings(max_examples=35, stateful_step_count=20, deadline=None)
+
+
+def test_model_detects_reusing_an_old_answer(monkeypatch):
+    import pytest
+    model = StateTransitions()
+    try:
+        model.change(0, 'T001', 'completed')
+        model.answer(0, 'T001', 'done')
+        model.save(0)
+        monkeypatch.setattr(state_manager, '_consume_answer', lambda *args: None)
+        model.change(0, 'T001', 'failed')
+        model.save(0)
+        with pytest.raises(AssertionError):
+            model.whole_records_and_exclusive_categories()
+    finally:
+        model.teardown()
+
+
+def test_model_detects_task_reset_resurrection(monkeypatch):
+    import pytest
+    model = StateTransitions()
+    try:
+        model.change(0, 'T001', 'completed')
+        model.save(0)
+        model.load(1)
+        model.change(1, 'T001', 'failed')
+        original = state_manager._merge_records
+        def no_reset(base, mine, theirs, maps, lists=(), reset_map=None, touched=()):
+            return original(base, mine, theirs, maps, lists, reset_map=None, touched=touched)
+        monkeypatch.setattr(state_manager, '_merge_records', no_reset)
+        model.reset_task('T001')
+        model.save(1)
+        with pytest.raises(AssertionError):
+            model.whole_records_and_exclusive_categories()
+    finally:
+        model.teardown()

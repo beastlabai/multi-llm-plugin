@@ -13,6 +13,7 @@ empty commit). ``improve_repo`` is not registered, because
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -81,7 +82,7 @@ def _out(plan: Path) -> Path:
 
 
 def _write_state(plan: Path, *, completed=None, skipped=None, started=None,
-                 extra=None) -> Path:
+                 extra=None, historical=False) -> Path:
     """``state.json`` with exactly these records (stamps as given)."""
     state = StateManager(plan)
     state.state["phases_completed"] = dict(completed or {})
@@ -94,7 +95,11 @@ def _write_state(plan: Path, *, completed=None, skipped=None, started=None,
         state.state["phases_started"] = dict(started)
     for key, value in (extra or {}).items():
         state.state[key] = value
-    state.save()
+    if historical:
+        state.state_file.parent.mkdir(parents=True, exist_ok=True)
+        state.state_file.write_text(json.dumps(state.state), encoding="utf-8")
+    else:
+        state.save()
     return state.state_file
 
 

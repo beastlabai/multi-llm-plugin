@@ -259,7 +259,7 @@ class TestEveryStrictReaderCallerRefusesAsBefore:
 class TestTheWriter:
     def test_indent_two_json_and_the_text_returned(self, tmp_path):
         path = tmp_path / "sub" / "state.json"
-        text = state_file.write_document(path, {"b": [1], "a": "é"})
+        text = state_file.write_document(path, {"b": [1], "a": "é"}, partial=True)
         assert text == json.dumps({"b": [1], "a": "é"}, indent=2)
         assert path.read_bytes() == text.encode("utf-8")
 
@@ -272,7 +272,7 @@ class TestTheWriter:
         previous = os.umask(0o022)
         try:
             path = tmp_path / "state.json"
-            state_file.write_document(path, {})
+            state_file.write_document(path, {}, partial=True)
             path.chmod(0o644)
             state_file.write_document(path, {"a": 1})
         finally:
@@ -296,7 +296,7 @@ class TestTheWriter:
         monkeypatch.undo()
         assert sources and sources[0].startswith(prefix) and sources[0].endswith(".tmp")
         assert json.loads(path.read_text(encoding="utf-8")) == {"old": True}
-        assert sorted(p.name for p in tmp_path.iterdir()) == ["state.json"]
+        assert sorted(p.name for p in tmp_path.iterdir()) == [state_file.STATE_LOCK_FILENAME, "state.json"]
 
 
 class TestUpdate:

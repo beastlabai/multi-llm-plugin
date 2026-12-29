@@ -23,6 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from . import task_decisions as _decisions
+
 from . import known_checks as _known_checks
 from .state_manager import (
     record_batch_items_in_state,
@@ -64,6 +66,7 @@ class BatchFacts:
     #: ``state_manager.PROCESSED_LEG_EXECUTOR`` or ``PROCESSED_LEG_NATIVE``.
     leg: str
     #: The phase dir word ``processed_<…>`` is keyed by.
+    decision: Optional[_decisions.Decision] = None
     processed_phase: str = ""
     #: A check task's findings (``None``: no check verdict).
     check_findings: Optional[Sequence[str]] = None
@@ -151,6 +154,10 @@ def record_batch_facts(
         def set_status(task_id: str, status: str, *, reason: Optional[str] = None) -> None:
             update_task_status_in_state(state, task_id, status, reason)
     set_status(task_id, facts.status, reason=facts.reason)
+    if facts.decision is not None:
+        # The status callback keeps its historical signature; the shared raw
+        # mutation records the explicitly typed facts in the same task unit.
+        update_task_status_in_state(state, task_id, facts.status, facts.reason, decision=facts.decision)
     record = BatchRecord()
     if facts.resumed:
         pass

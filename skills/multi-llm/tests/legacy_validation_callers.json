@@ -1,0 +1,14 @@
+{
+  "utils/consolidation.py": {
+    "generate_consolidated_json:validate_against_schema": 1
+  },
+  "utils/schema_validator.py": {
+    "validate_against_schema:validate_against_schema": 2,
+    "validate_json_output:validate_against_schema": 1,
+    "validate_code_review_issues:validate_json_output": 1,
+    "validate_state_file:validate_json_output": 1
+  },
+  "utils/state_manager.py": {
+    "_validate_state:validate_state_file": 1
+  }
+}

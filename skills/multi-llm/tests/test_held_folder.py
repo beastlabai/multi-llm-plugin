@@ -504,7 +504,7 @@ def _fsyncs(monkeypatch):
 
 
 def _state(path: Path, document):
-    state_file.write_document(path, document)
+    state_file.write_document(path, document, partial=True)
 
 
 def _state_before(path: Path, document):

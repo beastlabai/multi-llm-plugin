@@ -31,6 +31,7 @@ from typing import (
 # Add parent to path for imports
 sys.path.insert(0, str(Path(__file__).parent))
 
+from utils import task_decisions as _decisions
 from utils.git_utils import get_modified_files, get_staged_files, head_or_empty_tree
 from utils.output_handler import get_output_paths, get_relative_output_path
 from utils.prompt_loader import load_prompt
@@ -2096,7 +2097,10 @@ def _kept_labels(state: StateManager, plan: Any = None) -> Dict[str, str]:
         accepted.update(getattr(plan, "accepted", None) or {})
         completed += list(getattr(plan, "completed", None) or [])
         retried = set(getattr(plan, "retry", None) or ())
-    view = SimpleNamespace(accepted=accepted)
+    view = SimpleNamespace(accepted=accepted, facts={
+        task_id: (getattr(plan, "facts", {}) or {}).get(task_id, _decisions.read(state, task_id))
+        for task_id in accepted
+    })
     labels = {
         task_id: KEPT_WITH_FINDINGS_LABEL
         for task_id in rerunnable_checks(state)
@@ -3296,6 +3300,8 @@ def _plan_native_human_tasks(run: ImplementRun) -> None:
         check_findings_ids=rerunnable_checks(state.state),
         state_record=state.state,
     )
+    for task_id in answered_on_record[0]:
+        plan.facts.setdefault(task_id, _decisions.read(state, task_id))
     # How to record the deferred manual tasks done, in this host's spelling,
     # for the host's summary and report. The manual tasks only: a code task
     # skipped with one runs on that resume.
@@ -3595,7 +3601,7 @@ def _withheld_lines(run: ImplementRun, named: Callable[[str], str]) -> List[str]
     for check_id, findings in sorted(run.kept_checks.items()):
         waiting = sorted(
             task_id for task_id, reason in withheld["held"].items()
-            if reason.startswith(f"not run — upstream check {check_id} ")
+            if _decisions.legacy("pending", reason).blocked_on == check_id
         )
         lines.append(
             f"[CHECK_NOT_RERUN] {check_id} is not run again: nothing in the "
