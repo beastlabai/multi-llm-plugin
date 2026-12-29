@@ -140,7 +140,8 @@ class TestTheWrittenFileKeepsTheContract:
         assert written["implement_human_task_ids"] == ["T002"]
 
     def test_the_saved_file_validates(self, written):
-        assert validate_state_file(written) == (True, [])
+        from tests.support.schema_contracts import errors
+        assert errors("state_file.schema.json", written) == []
 
 
 class TestReaders:

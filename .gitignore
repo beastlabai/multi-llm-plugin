@@ -148,3 +148,8 @@ packaging/opencode/.gate/
 # when it runs against this tree. A per-machine index of the repo, not a source
 # of truth about it.
 .aider.tags.cache.v4/
+
+# Development-only checker caches
+.mypy_cache/
+.hypothesis/
+packaging/opencode/node_modules/

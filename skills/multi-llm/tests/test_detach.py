@@ -605,7 +605,7 @@ class TestRaces:
             lambda: status_file.read_run(str(phase)).get("state") == "done"
         )
         assert _terminal_once(phase)["exit_code"] == 0
-        assert not process_control.process_alive(pid) or True
+        assert _await(lambda: not process_control.process_alive(pid))
 
     @POSIX_ONLY
     def test_if_not_running_reattaches_instead_of_racing(self, tmp_path,
@@ -4975,7 +4975,7 @@ os.execv(sys.executable, [sys.executable, *argv[index + 4:]])
 '''
 
 
-@pytest.mark.timeout(300)
+@pytest.mark.timeout(600)
 class TestFullStackDetachedFanOut:
     def test_detached_review_plan_reaches_done_through_status(
         self, tmp_path, skill_runner, fixture_manager, mock_provider

@@ -2086,7 +2086,8 @@ class TestUvPreflight:
         assert outcome["ok"] is False
         assert outcome["state"] == "needs-human"
         assert "UV_MISSING" in outcome["message"] or "uv" in outcome["message"]
-        assert "python" not in outcome["message"].split("bare-")[0].lower() or True
+        assert outcome["message"].startswith("[UV_MISSING] uv is required and could not be found.")
+        assert "uv run --project" in outcome["message"]
 
 
 # ===========================================================================

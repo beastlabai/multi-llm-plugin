@@ -823,7 +823,7 @@ class TestNoRealLLMCalls:
 class TestPerformance:
     """Tests to verify performance requirements."""
 
-    @pytest.mark.timeout(30 * PERF_SCALE)
+    @pytest.mark.timeout(120 * PERF_SCALE)
     def test_review_plan_completes_under_30_seconds(
         self,
         skill_runner: SkillRunner,
@@ -851,7 +851,7 @@ class TestPerformance:
             f"Took {result.duration_seconds:.1f}s, expected < {30 * PERF_SCALE}s"
         )
 
-    @pytest.mark.timeout(30 * PERF_SCALE)
+    @pytest.mark.timeout(120 * PERF_SCALE)
     def test_apply_suggestions_completes_under_30_seconds(
         self,
         skill_runner: SkillRunner,

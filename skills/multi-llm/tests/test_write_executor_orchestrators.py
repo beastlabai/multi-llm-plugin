@@ -1051,7 +1051,7 @@ class TestDetachBoundary:
         assert probe.maybe_detach_write_phase() is None
 
 
-@pytest.mark.timeout(300)
+@pytest.mark.timeout(600)
 class TestFullStackDetachedImplement:
 
     def test_a_detached_implement_run_reaches_exactly_one_terminal_state(

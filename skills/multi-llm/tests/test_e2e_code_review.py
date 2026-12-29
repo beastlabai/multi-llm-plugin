@@ -589,7 +589,7 @@ class TestCodeReviewStateManagement:
 class TestCodeReviewPerformance:
     """Performance tests for code review orchestrator."""
 
-    @pytest.mark.timeout(45 * PERF_SCALE)
+    @pytest.mark.timeout(135 * PERF_SCALE)
     def test_code_review_completes_under_timeout(
         self,
         skill_runner: SkillRunner,

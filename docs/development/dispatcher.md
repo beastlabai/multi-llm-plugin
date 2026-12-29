@@ -628,3 +628,10 @@ A new mode is a row in `modes.py`, never an edit in twelve places — but the
 `argument-hint` **trailer** (everything after the mode alternation) is a literal, so a mode
 that introduces a new *flag* still needs that constant updated. Regenerate `tests/golden/*_help.txt`
 whenever the shared parent's help text changes.
+
+The executor, scheduler and provider-base compatibility exports are frozen in
+`tests/facade_exports.json`. New private owner definitions do not become exports.
+Ownership and patch guards read the live definitions, independently of that list.
+`tests/facade_consumers.json` records existing executor/scheduler consumer debts;
+new or stale entries fail with the owner import to use. Provider-base remains a
+supported public adapter/read API and has no consumer ban.

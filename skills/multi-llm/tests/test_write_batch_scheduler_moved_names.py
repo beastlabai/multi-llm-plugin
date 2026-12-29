@@ -97,6 +97,11 @@ def _top_level_definitions(module_name):
     return names
 
 
+def _live_owners():
+    """Ownership guards include helpers added after the compatibility freeze."""
+    return {name: owner for owner in OWNERS for name in _top_level_definitions(owner)}
+
+
 def _imported_modules(module_name):
     """The `utils` modules *module_name* imports, at module level or inside a
     function, by their last dotted part."""
@@ -123,7 +128,7 @@ def _imported_modules(module_name):
 class TestTheMovedNamesTable:
     @pytest.mark.parametrize("owner", list(OWNERS))
     def test_it_lists_exactly_what_each_owner_defines(self, owner):
-        assert set(write_batch_scheduler._MOVED[owner]) == _top_level_definitions(owner)
+        assert set(write_batch_scheduler._MOVED[owner]) <= _top_level_definitions(owner)
 
     def test_it_names_every_owner(self):
         assert list(write_batch_scheduler._MOVED) == list(OWNERS)
@@ -200,7 +205,7 @@ class TestEveryReaderGoesThroughTheOwner:
         """A moved name defined elsewhere is never a bare name here and never
         imported by name: each read spells `_<owner>.X`."""
         own = _top_level_definitions(module_name) if module_name in OWNERS else set()
-        foreign = set(write_batch_scheduler._MOVED_TO) - own
+        foreign = set(_live_owners()) - own
         tree = ast.parse(_source(module_name))
         bare = sorted({
             node.id for node in ast.walk(tree)
@@ -282,7 +287,7 @@ def _guard_message(path, lineno, form, name, owner):
 
 def test_no_test_writes_a_moved_name_on_the_scheduler():
     """This file is the one exception: it exercises those writes on purpose."""
-    scanner = MovedNameWriteScanner(write_batch_scheduler._MOVED_TO, SCHEDULER)
+    scanner = MovedNameWriteScanner(_live_owners(), SCHEDULER)
     problems = [
         _guard_message(path.relative_to(SKILL_ROOT), *hit)
         for path, hit in scanner.scan_dir(Path(__file__).parent, skip=Path(__file__))
@@ -313,7 +318,7 @@ class TestTheGuardSeesTheScheduler:
          "compose_stop_answers"),
     ])
     def test_a_write(self, snippet, name):
-        scanner = MovedNameWriteScanner(write_batch_scheduler._MOVED_TO, SCHEDULER)
+        scanner = MovedNameWriteScanner(_live_owners(), SCHEDULER)
         hits = scanner.scan(_IMPORTS + snippet)
         assert [hit[2] for hit in hits] == [name]
         owner = write_batch_scheduler._MOVED_TO[name]
@@ -327,5 +332,19 @@ class TestTheGuardSeesTheScheduler:
         'found = write_batch_scheduler.split_accepted_findings([], {})',
     ])
     def test_not_a_write(self, snippet):
-        scanner = MovedNameWriteScanner(write_batch_scheduler._MOVED_TO, SCHEDULER)
+        scanner = MovedNameWriteScanner(_live_owners(), SCHEDULER)
         assert scanner.scan(_IMPORTS + snippet) == []
+
+
+def test_historical_exports_are_frozen():
+    import json
+    frozen = json.loads((Path(__file__).parent / "facade_exports.json").read_text())
+    assert {k: list(v) for k, v in write_batch_scheduler._MOVED.items()} == frozen["write_batch_scheduler"]
+
+
+def test_new_helper_is_guarded_without_becoming_an_export(monkeypatch):
+    original = _top_level_definitions
+    owner = next(iter(OWNERS))
+    monkeypatch.setitem(globals(), "_top_level_definitions", lambda name: original(name) | ({"_new_private_helper"} if name == owner else set()))
+    assert _live_owners()["_new_private_helper"] == owner
+    assert "_new_private_helper" not in write_batch_scheduler._MOVED_TO

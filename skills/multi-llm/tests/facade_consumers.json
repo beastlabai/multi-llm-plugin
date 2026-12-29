@@ -1,0 +1,3 @@
+{
+  "utils/write_prompt.py:write_batch_scheduler:SWEEP_MAX_FILES": "Existing compatibility consumer; migrate to the owner when editing this path."
+}

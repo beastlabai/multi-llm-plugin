@@ -92,6 +92,12 @@ def _top_level_definitions(module_name):
     return names
 
 
+def _live_owners():
+    """Ownership guards include helpers added after the compatibility freeze."""
+    return {**{name: "known_checks" for name in KNOWN_CHECKS_MOVED},
+            **{name: owner for owner in OWNERS for name in _top_level_definitions(owner)}}
+
+
 def _imported_modules(module_name):
     """The `utils` modules *module_name* imports, at module level or inside a
     function, by their last dotted part."""
@@ -120,7 +126,7 @@ def _imported_modules(module_name):
 class TestTheMovedNamesTable:
     @pytest.mark.parametrize("owner", list(OWNERS))
     def test_it_lists_exactly_what_each_new_module_defines(self, owner):
-        assert set(subagent_executor._MOVED[owner]) == _top_level_definitions(owner)
+        assert set(subagent_executor._MOVED[owner]) <= _top_level_definitions(owner)
 
     def test_known_checks_owns_the_one_constant(self):
         assert subagent_executor._MOVED["known_checks"] == KNOWN_CHECKS_MOVED
@@ -230,7 +236,7 @@ class TestEveryReaderGoesThroughTheOwner:
         """A moved name defined elsewhere is never a bare name here and never
         imported by name: each read spells `_<owner>.X`."""
         own = _top_level_definitions(module_name) if module_name in OWNERS else set()
-        foreign = set(subagent_executor._MOVED_TO) - own
+        foreign = set(_live_owners()) - own
         tree = ast.parse(_source(module_name))
         bare = sorted(_global_reads(_source(module_name)) & foreign)
         copied = sorted({
@@ -386,7 +392,7 @@ class TestTheGuardSeesTheExecutor:
          "WRITE_SCOPE_BY_KIND"),
     ])
     def test_a_write(self, snippet, name):
-        scanner = MovedNameWriteScanner(subagent_executor._MOVED_TO, EXECUTOR)
+        scanner = MovedNameWriteScanner(_live_owners(), EXECUTOR)
         hits = scanner.scan(_IMPORTS + snippet)
         assert [hit[2] for hit in hits] == [name]
         owner = subagent_executor._MOVED_TO[name]
@@ -419,3 +425,17 @@ class TestTheGuardSeesTheExecutor:
     def test_not_a_write(self, snippet):
         scanner = MovedNameWriteScanner(_AnyName(), EXECUTOR)
         assert scanner.scan(_IMPORTS + snippet) == []
+
+
+def test_historical_exports_are_frozen():
+    import json
+    frozen = json.loads((Path(__file__).parent / "facade_exports.json").read_text())
+    assert {k: list(v) for k, v in subagent_executor._MOVED.items()} == frozen["subagent_executor"]
+
+
+def test_new_helper_is_guarded_without_becoming_an_export(monkeypatch):
+    original = _top_level_definitions
+    owner = next(iter(OWNERS))
+    monkeypatch.setitem(globals(), "_top_level_definitions", lambda name: original(name) | ({"_new_private_helper"} if name == owner else set()))
+    assert _live_owners()["_new_private_helper"] == owner
+    assert "_new_private_helper" not in subagent_executor._MOVED_TO

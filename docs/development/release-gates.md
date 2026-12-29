@@ -156,3 +156,15 @@ The codex and Claude route test lists (`CODEX_PACKAGE_PYTEST`, `CLAUDE_PACKAGE_P
 [`packaging/claude/README.md`](../../packaging/claude/README.md), "Release procedure", is the procedure. `bump-version` moves the version all three distributions share (the owner `skills/multi-llm/pyproject.toml`, every hand-kept mirror, then the capability docs and both generated trees); it plans every edit before writing any, refuses a mirror that does not already say the current version and commits nothing. It is not `opencode-bump`, which moves the OpenCode CLI pins. `claude-hook-install` writes `.git/hooks/pre-push` (local, never committed): a push of `master` then has to pass the moved-tree rule against the remote's master and a clean rebuild of both generated trees from the pushed commit, and a `claude-v*` tag has to name its commit's version on a commit the remote's master has. `master` has no branch protection and CI reports only after a push lands, so this is the check that runs before users can fetch anything. `claude-publish` runs those checks plus the shared-version history check (it fetches and reads the registry) on the local `master` and prints the push and tag it would make; `PUSH=1` then pushes `master` as a fast-forward and the `claude-v<version>` tag. It never forces and does not run the Docker install check: run `make claude-package-container` first.
 
 `refresh-model-catalogs` is run by a person who is logged in, never in CI: most listings need a login or the network, and the script refuses when `CI` is set. It rewrites `tests/fixtures/model_catalogs/<source>.json` for each source (`SOURCES` limits the run); review the diff before committing.
+
+## Assertion and deadline guards
+
+`test_assertion_quality.py` rejects provably truthy assertions without evaluating
+expressions or parsing fixture strings. `pytest-timeout` is a required locked
+development plugin. Only explicitly marked integration tests have outer deadlines:
+120/135/240 seconds times `PERF_SCALE` for performance scenarios, and 600 seconds
+for detached full-stack scenarios. Their inner subprocess deadlines remain shorter.
+On POSIX the plugin's default signal interruption permits teardown; Windows uses
+its thread fallback, which may terminate the entire worker without teardown or
+JUnit. The isolated hanging-test probe has its own 25-second parent deadline.
+Cross-platform CI supplies macOS and Windows evidence; a Linux pass does not.

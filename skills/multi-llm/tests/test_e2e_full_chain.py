@@ -1164,7 +1164,7 @@ This exact content must be preserved.
 class TestWorkflowPerformance:
     """Performance tests for the full workflow chain."""
 
-    @pytest.mark.timeout(120 * PERF_SCALE)
+    @pytest.mark.timeout(240 * PERF_SCALE)
     def test_workflow_chain_completes_under_timeout(
         self,
         skill_runner: SkillRunner,

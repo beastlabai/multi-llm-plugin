@@ -82,6 +82,11 @@ def _is_type_checking(node):
     return isinstance(node, ast.If) and "TYPE_CHECKING" in ast.unparse(node.test)
 
 
+def _live_owners():
+    """Ownership guards include helpers added after the compatibility freeze."""
+    return {name: owner for owner in OWNERS for name in _top_level_definitions(owner)}
+
+
 def _imported_modules(module_name):
     """The modules *module_name* imports at run time, anywhere in it (not under
     `if TYPE_CHECKING:`): sibling providers modules by their last dotted part,
@@ -144,7 +149,7 @@ class TestTheMovedNamesTable:
 
     @pytest.mark.parametrize("owner", sorted(OWNERS))
     def test_it_lists_exactly_what_each_owner_defines(self, owner):
-        assert set(base._MOVED[owner]) == _top_level_definitions(owner)
+        assert set(base._MOVED[owner]) <= _top_level_definitions(owner)
 
     def test_base_defines_and_binds_none_of_them(self):
         assert not _top_level_definitions("base") & set(base._MOVED_TO)
@@ -273,7 +278,7 @@ def _guard_message(path, lineno, form, name, owner):
 
 def test_no_test_writes_a_moved_name_on_base():
     """This file is the one exception: it exercises those writes on purpose."""
-    scanner = MovedNameWriteScanner(base._MOVED_TO, "base")
+    scanner = MovedNameWriteScanner(_live_owners(), "base")
     problems = [
         _guard_message(path.relative_to(SKILL_ROOT), *hit)
         for path, hit in scanner.scan_dir(Path(__file__).parent, skip=Path(__file__))
@@ -298,7 +303,7 @@ class TestTheGuardSeesBase:
         ('mock.patch.object(target=base, attribute="read_help_tokens")', "read_help_tokens"),
     ])
     def test_a_write(self, snippet, name):
-        hits = MovedNameWriteScanner(base._MOVED_TO, "base").scan(_IMPORTS + snippet)
+        hits = MovedNameWriteScanner(_live_owners(), "base").scan(_IMPORTS + snippet)
         assert [hit[2] for hit in hits] == [name]
         owner = base._MOVED_TO[name]
         assert f"Patch utils.providers.{owner}.{name} instead" in _guard_message("t.py", *hits[0])
@@ -310,4 +315,18 @@ class TestTheGuardSeesBase:
         'found = base.classify_streams("", "", 1)',
     ])
     def test_not_a_write(self, snippet):
-        assert MovedNameWriteScanner(base._MOVED_TO, "base").scan(_IMPORTS + snippet) == []
+        assert MovedNameWriteScanner(_live_owners(), "base").scan(_IMPORTS + snippet) == []
+
+
+def test_historical_exports_are_frozen():
+    import json
+    frozen = json.loads((Path(__file__).parent / "facade_exports.json").read_text())
+    assert {k: list(v) for k, v in base._MOVED.items()} == frozen["provider_base"]
+
+
+def test_new_helper_is_guarded_without_becoming_an_export(monkeypatch):
+    original = _top_level_definitions
+    owner = next(iter(OWNERS))
+    monkeypatch.setitem(globals(), "_top_level_definitions", lambda name: original(name) | ({"_new_private_helper"} if name == owner else set()))
+    assert _live_owners()["_new_private_helper"] == owner
+    assert "_new_private_helper" not in base._MOVED_TO
