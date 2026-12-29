@@ -1,139 +1,203 @@
-"""Opt-in audit: validate every result line, checkpoint write and run view a test run makes.
+"""Opt-in output auditing. --strict-contract-audit fails after teardown.
 
-``tests/test_result_contract.py`` holds the schemas to the code with its own
-scenarios and a source inventory; this plugin is the wide net beside it. Load it
-on any selection and every ``MULTI_LLM_RESULT`` payload
-(``cli_common.ResultContext.payload``), every ``.status.json`` after a write
-(``status_file.write_status``) and every run view (``detach.classify_run``) the
-tests produce is validated against ``schemas/``::
-
-    MULTI_LLM_CONTRACT_AUDIT=/tmp/audit.jsonl \\
-      uv run --project skills/multi-llm -- pytest skills/multi-llm/tests/test_detach.py \\
-      -p tests.contract_audit -q
-
-**Warning-only by design.** It never fails a test: several suites write hostile
-checkpoints on purpose (a torn ``progress.models``, a string where a number
-goes) to prove the readers survive them, and those show up here as expected.
-What to look for is a violation from a real writer. Each process appends one JSON
-line per violation to the file the variable names (so ``-n 4`` works), and the
-run's terminal summary groups them. Without the variable the plugin does nothing.
+Exploratory runs may set MULTI_LLM_CONTRACT_AUDIT to a JSONL evidence path.
+Each process writes its own file; xdist aggregates records through workeroutput.
+Subprocesses require explicit capture through audit_subprocess_output.
 """
-
 from __future__ import annotations
 
 import collections
+import contextvars
+import functools
 import json
 import os
+import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional
 
-ENV = "MULTI_LLM_CONTRACT_AUDIT"
-SCHEMA_DIR = Path(__file__).resolve().parent.parent / "schemas"
-SCHEMAS = ("result_line.schema.json", "status_file.schema.json", "status_json.schema.json")
+import pytest
+from tests.support.schema_contracts import validator
 
-_state: Dict[str, Any] = {"test": "?", "validators": None, "restore": []}
-
-
-def _report_path() -> Optional[Path]:
-    value = os.environ.get(ENV)
-    return Path(value) if value else None
-
-
-def _validators() -> Dict[str, Any]:
-    if _state["validators"] is None:
-        import jsonschema
-        from referencing import Registry, Resource
-
-        loaded = {name: json.loads((SCHEMA_DIR / name).read_text("utf-8")) for name in SCHEMAS}
-        registry = Registry().with_resources(
-            [(name, Resource.from_contents(doc)) for name, doc in loaded.items()])
-        _state["validators"] = {
-            "result line": jsonschema.Draft7Validator(loaded[SCHEMAS[0]], registry=registry),
-            ".status.json": jsonschema.Draft7Validator(loaded[SCHEMAS[1]], registry=registry),
-            "run view": jsonschema.Draft7Validator(
-                {"$ref": f"{SCHEMAS[2]}#/definitions/run_view"}, registry=registry),
-        }
-    return _state["validators"]
+ENV = 'MULTI_LLM_CONTRACT_AUDIT'
+_context = contextvars.ContextVar('contract_audit_context', default=('session', 'session'))
+_lock = threading.Lock()
+_records = []
+_observed = collections.Counter()
+_restore = []
+_validators = {}
+_expected = collections.Counter()
+_strict = False
+_enabled = False
 
 
-def _leaves(error) -> List[Any]:
-    """The innermost errors: an ``anyOf`` miss names its alternatives' causes."""
-    if not error.context:
-        return [error]
-    return [leaf for child in error.context for leaf in _leaves(child)]
+def _record(kind, path, error, context):
+    record = {'test': context[0], 'phase': context[1], 'kind': kind,
+              'path': path, 'error': error}
+    with _lock:
+        key = (context[0], kind, path, error)
+        if _expected[key]:
+            _expected[key] -= 1
+            return
+        _records.append(record)
+        if os.environ.get(ENV):
+            target = Path(os.environ[ENV] + f'.{os.getpid()}.jsonl')
+            try:
+                with target.open('a', encoding='utf-8') as handle:
+                    handle.write(json.dumps(record) + '\n')
+            except Exception as exc:
+                _records.append({**record, 'kind': 'auditor', 'error': repr(exc)})
 
 
-def _audit(kind: str, document: Any) -> None:
-    path = _report_path()
-    if path is None:
+def _audit(kind, document, context=None):
+    if not _enabled:
         return
+    context = context or _context.get()
     try:
-        document = json.loads(json.dumps(document, default=str))
-        messages = sorted({
-            f"{'/'.join(str(p) for p in leaf.absolute_path) or '<root>'}: {leaf.message[:200]}"
-            for error in _validators()[kind].iter_errors(document)
-            for leaf in _leaves(error)
-            if not leaf.message.endswith("is not of type 'null'")
-        })
-        if messages:
-            with open(path, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(
-                    {"test": _state["test"], "kind": kind, "errors": messages}) + "\n")
-    except Exception:  # noqa: BLE001 - an audit never fails the run it watches
-        pass
+        with _lock:
+            _observed[kind] += 1
+        document = json.loads(json.dumps(document, allow_nan=False))
+        for error in _validators[kind].iter_errors(document):
+            _record(kind, '/' + '/'.join(map(str, error.absolute_path)),
+                    error.validator, context)
+    except Exception as exc:
+        _record('auditor', '/', f'{type(exc).__name__}: {exc}', context)
 
 
-def _wrap(owner: Any, name: str, after) -> None:
+def audit_subprocess_output(output):
+    """Audit captured child result lines; fail on missing instrumentation/output."""
+    count = 0
+    for line in output.splitlines():
+        if line.startswith('MULTI_LLM_RESULT '):
+            count += 1
+            try:
+                _audit('result line', json.loads(line.split(' ', 1)[1]))
+            except Exception as exc:
+                _record('auditor', '/', str(exc), _context.get())
+    if not count:
+        _record('auditor', '/', 'no subprocess result line', _context.get())
+
+
+def _wrap(owner, name, kind, extract):
     original = getattr(owner, name)
-
-    def wrapper(*args, **kwargs):
+    @functools.wraps(original)
+    def wrapped(*args, **kwargs):
+        context = _context.get()  # Captured at entry, before application callbacks.
         result = original(*args, **kwargs)
         try:
-            after(result, *args, **kwargs)
-        except Exception:  # noqa: BLE001 - an audit never fails the run it watches
-            pass
+            _audit(kind, extract(result, *args, **kwargs), context)
+        except Exception as exc:
+            _record('auditor', '/', repr(exc), context)
         return result
+    setattr(owner, name, wrapped)
+    _restore.append((owner, name, original))
 
-    setattr(owner, name, wrapper)
-    _state["restore"].append((owner, name, original))
+
+def pytest_addoption(parser):
+    parser.addoption('--strict-contract-audit', action='store_true')
 
 
-def pytest_configure(config) -> None:
-    if _report_path() is None:
+def pytest_configure(config):
+    global _strict, _enabled
+    _strict = config.getoption('--strict-contract-audit')
+    _enabled = _strict or bool(os.environ.get(ENV))
+    _records.clear()
+    _observed.clear()
+    _expected.clear()
+    if not _enabled:
         return
     from utils import cli_common, detach, status_file
+    try:
+        _validators.update({
+            'result line': validator('result_line.schema.json'),
+            '.status.json': validator('status_file.schema.json'),
+            'run view': validator('status_json.schema.json', '#/definitions/run_view'),
+        })
+        _wrap(cli_common.ResultContext, 'payload', 'result line', lambda result, *a, **k: result)
+        _wrap(status_file, 'write_status', '.status.json',
+              lambda result, phase_dir, *a, **k: status_file.read_status(phase_dir))
+        _wrap(detach, 'classify_run', 'run view', lambda result, *a, **k: result)
+    except Exception as exc:
+        _record('auditor', '/', repr(exc), ('session', 'configure'))
 
-    _wrap(cli_common.ResultContext, "payload",
-          lambda payload, *a, **k: _audit("result line", payload))
-    _wrap(status_file, "write_status",
-          lambda _, phase_dir, *a, **k: _audit(".status.json", status_file.read_status(phase_dir)))
-    _wrap(detach, "classify_run", lambda view, *a, **k: _audit("run view", view))
+
+@pytest.fixture
+def expect_contract_violation(request):
+    """Declare one exact artifact/path/constraint violation; unused is a failure."""
+    def expect(kind, path, error):
+        _expected[(request.node.nodeid, kind, path, error)] += 1
+    yield expect
+    unused = {key: n for key, n in _expected.items() if key[0] == request.node.nodeid and n}
+    if unused:
+        pytest.fail(f'Unused contract expectations: {unused}')
 
 
-def pytest_unconfigure(config) -> None:
-    for owner, name, original in reversed(_state["restore"]):
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_setup(item):
+    token = _context.set((item.nodeid, 'setup'))
+    yield
+    _context.reset(token)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_call(item):
+    token = _context.set((item.nodeid, 'call'))
+    yield
+    _context.reset(token)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_teardown(item):
+    token = _context.set((item.nodeid, 'teardown'))
+    yield
+    _context.reset(token)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if _strict and report.when == 'teardown':
+        failures = [r for r in _records if r['test'] == item.nodeid]
+        if failures:
+            report.outcome = 'failed'
+            report.longrepr = 'Output contract violations: ' + json.dumps(failures)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    if not _enabled:
+        return
+    evidence = node.workeroutput.get('contract_audit')
+    if error or not isinstance(evidence, dict):
+        _record('auditor', '/', 'worker failed or omitted audit evidence', ('session', 'worker'))
+    else:
+        _records.extend(evidence['records'])
+        _observed.update(evidence['observed'])
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if not _enabled:
+        return
+    if hasattr(session.config, 'workerinput'):
+        session.config.workeroutput['contract_audit'] = {'records': _records, 'observed': dict(_observed)}
+    elif _strict:
+        if not session.testscollected or not _observed:
+            _record('auditor', '/', 'empty selection or no producers observed', ('session', 'finish'))
+        if _records:
+            session.exitstatus = 1
+
+
+def pytest_unconfigure(config):
+    global _enabled
+    for owner, name, original in reversed(_restore):
         setattr(owner, name, original)
-    _state["restore"].clear()
+    _restore.clear()
+    _enabled = False
 
 
-def pytest_runtest_setup(item) -> None:
-    _state["test"] = item.nodeid
-
-
-def pytest_terminal_summary(terminalreporter) -> None:
-    path = _report_path()
-    if path is None or hasattr(terminalreporter.config, "workerinput"):
+def pytest_terminal_summary(terminalreporter):
+    if not _enabled:
         return
-    grouped: Dict[tuple, set] = collections.defaultdict(set)
-    if path.exists():
-        for line in path.read_text("utf-8").splitlines():
-            record = json.loads(line)
-            for message in record["errors"]:
-                grouped[(record["kind"], message)].add(record["test"].split("::")[0])
-    terminalreporter.section("contract audit (warning only)")
-    if not grouped:
-        terminalreporter.write_line(f"no schema violations ({path})")
-        return
-    for (kind, message), files in sorted(grouped.items()):
-        terminalreporter.write_line(f"{kind}: {message}  [{', '.join(sorted(files)[:3])}]")
-    terminalreporter.write_line(f"{len(grouped)} distinct violation(s); details in {path}")
+    terminalreporter.section('contract audit' + (' (strict)' if _strict else ' (warning only)'))
+    terminalreporter.write_line(f'Observed: {dict(_observed)}; violations: {len(_records)}')
+    for record in _records[:20]:
+        terminalreporter.write_line(json.dumps(record))
