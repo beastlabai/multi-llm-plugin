@@ -28,6 +28,8 @@ import json
 import os
 import threading
 from pathlib import Path
+from .state_contract import StateContractError
+
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import task_decisions as _decisions
@@ -943,9 +945,14 @@ class StopAccount:
                 except Exception:  # noqa: BLE001 - advisory
                     current = None
                 if current in (None, "pending"):
-                    self._ctx.state.update_task_status(task_id, "pending", reason=reason)
+                    parent = result.blocked_by_check.get(task_id)
+                    decision = (_decisions.Decision("blocked-check", "system", parent) if parent
+                                else _decisions.Decision("not-run", "system"))
+                    self._ctx.state.update_task_status(task_id, "pending", reason=reason, decision=decision)
             try:
                 self._ctx.state.save()
+            except StateContractError:
+                raise
             except Exception as exc:  # noqa: BLE001 - bookkeeping must not fail a phase
                 self._ctx.log(f"[write-subagents] warning: could not record the not-run tasks: {exc}")
 

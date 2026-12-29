@@ -1,6 +1,7 @@
 """Check the selected modules, real review wiring, and negative fixtures."""
 import ast
 import subprocess
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -50,21 +51,61 @@ def wiring():
     return '\n\n'.join(parts) + '\n'
 
 
+def scheduler_wiring(source=None):
+    tree = ast.parse(source if source is not None else (SKILL / 'utils/write_batch_scheduler.py').read_text())
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and ast.unparse(n.func) in ('_write_reports.WriteReports', '_write_verify.VerifyStep')]
+    if len(calls) != 2:
+        raise ValueError('Expected the two scheduler collaborator constructors')
+    return """from utils.write_batch_scheduler import WriteBatchScheduler, _write_reports, _write_verify, _late_callback
+
+def wire(self: WriteBatchScheduler) -> None:
+""" + ''.join('    ' + ast.unparse(call) + '\n' for call in calls)
+
+
+def dispatch_wiring(source=None):
+    """Type-check the exact production to_thread call and callback expressions."""
+    tree = ast.parse(source if source is not None else (SKILL / 'utils/task_batch.py').read_text())
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.args
+             and ast.unparse(n.args[0]) == '_task_dispatch_contract.dispatch_record']
+    if len(calls) != 1:
+        raise ValueError('Expected one production dispatch_record call')
+    body = ast.unparse(calls[0])
+    return """import asyncio
+from typing import Optional
+from utils import task_dispatch_contract as _task_dispatch_contract, task_types as _task_types
+from utils.task_batch import _ProviderBackpressure, _judge_audit_before_attempt, _narrow_on_rate_limited_attempt
+from utils.task_outcome import TaskOutcome
+async def production_dispatch(task: dict[str, object], phase_dir: str, runner: str,
+        anchor: Optional[str], cwd: Optional[str], is_judge: bool, provider_name: str,
+        backpressure: _ProviderBackpressure, index: int, narrowing: dict[str, bool]) -> TaskOutcome:
+    return await """ + body + '\n'
+
+
 def main():
     checks = [run(), run(SKILL / 'tests/typecheck/positive.py')]
     with tempfile.TemporaryDirectory(prefix='multi-llm-types-') as folder:
         path = Path(folder) / 'review_wiring.py'
         path.write_text(wiring())
         checks.append(run(path))
+        path = Path(folder) / 'dispatch_wiring.py'
+        path.write_text(dispatch_wiring())
+        checks.append(run(path))
+        path = Path(folder) / 'scheduler_wiring.py'
+        path.write_text(scheduler_wiring())
+        checks.append(run(path))
     for check in checks:
         print(check.stdout + check.stderr, end='')
         if check.returncode:
             return 1
     negative = run(SKILL / 'tests/typecheck/negative.py')
-    if negative.returncode != 1 or not all(f'[{code}]' in negative.stdout for code in ('call-arg', 'assignment', 'arg-type')):
-        print('Negative type fixtures did not fail as specified:', negative.stdout, negative.stderr)
+    expected = {(10, 'call-arg'), (11, 'call-arg'), (12, 'assignment'), (13, 'assignment'),
+                (16, 'arg-type'), (18, 'call-arg'), (20, 'call-arg'), (21, 'call-arg')}
+    actual = {(int(line), code) for line, code in re.findall(r'negative.py:(\d+): error: .*?\[([\w-]+)\]', negative.stdout)}
+    if negative.returncode != 1 or actual != expected:
+        print('Negative type fixtures differ:', actual, negative.stdout, negative.stderr)
         return 1
-    print('Negative type fixtures rejected: call-arg, assignment, arg-type')
+    print('Negative type fixtures rejected at each expected line and diagnostic code')
     return 0
 
 if __name__ == '__main__':

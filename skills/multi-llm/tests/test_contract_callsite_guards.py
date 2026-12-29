@@ -64,6 +64,13 @@ def state_byte_calls(tree):
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 aliases[alias.asname or alias.name] = alias.name
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            head, *tail = ast.unparse(node.value).split(".")
+            resolved = ".".join([aliases.get(head, head), *tail])
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    aliases[target.id] = resolved
     found = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -106,17 +113,21 @@ def test_aliases_cannot_hide_a_new_legacy_caller():
 
 PROSE_MARKS = {'ACCEPTED_REASON_PREFIX', 'ACCEPTED_WITH_FINDINGS_MARK', 'ANSWERED_SKIP_PREFIX',
                'USER_DECLINED_REASON', 'BLOCKED_BY_CHECK_PREFIX', 'NATIVE_REFUSED_PREFIX',
-               'HALF_APPLIED_PREFIX', 'UNLANDED_REASON', 'OUTSIDE_REFUSAL_WORDS'}
-PROSE_WORDS = ('accepted —', 'refused before dispatch', 'half-applied:', 'said applied, no file changed', 'not run — upstream check')
+               'HALF_APPLIED_PREFIX', 'UNLANDED_REASON', 'OUTSIDE_REFUSAL_WORDS',
+               'COMPLETED_MANUAL_REASON', 'MANUAL_DECLINED_TAIL', 'REFUSED_BEFORE_DISPATCH_REASON'}
+PROSE_WORDS = ('accepted —', 'refused before dispatch', 'half-applied:', 'said applied, no file changed', 'not run — upstream check', 'skipped by user during pause-and-ask',
+               'skipped — you answered --human-task', 'skipped — depends on skipped task',
+               'answered --human-task <id>=done')
 
 
 def prose_parsers(tree):
     found = []
     for node in ast.walk(tree):
-        predicate = isinstance(node, ast.Compare) or (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('startswith', 'match', 'search'))
+        predicate = isinstance(node, ast.Compare) or (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ('startswith', 'endswith', 'match', 'search'))
         if not predicate:
             continue
         if any(isinstance(n, ast.Name) and n.id.lstrip('_') in PROSE_MARKS or
+               isinstance(n, ast.Attribute) and n.attr in PROSE_MARKS or
                isinstance(n, ast.Constant) and isinstance(n.value, str) and any(word in n.value for word in PROSE_WORDS)
                for n in ast.walk(node)):
             found.append(node.lineno)
@@ -132,3 +143,19 @@ def test_decision_prose_is_only_decoded_by_its_owner():
 def test_prose_guard_detects_planted_parsers():
     assert prose_parsers(ast.parse('accepted = reason.startswith(ACCEPTED_REASON_PREFIX)'))
     assert prose_parsers(ast.parse('accepted = "accepted —" in reason'))
+
+
+@pytest.mark.parametrize('source', [
+    'reason.startswith(_decisions.ACCEPTED_REASON_PREFIX)',
+    'reason.endswith(MANUAL_DECLINED_TAIL)',
+    'reason == COMPLETED_MANUAL_REASON',
+    'reason.startswith(REFUSED_BEFORE_DISPATCH_REASON)',
+    'reason == "skipped by user during pause-and-ask"',
+    'reason.startswith("skipped — you answered --human-task ")',
+])
+def test_review_prose_bypasses_are_detected(source):
+    assert prose_parsers(ast.parse(source))
+
+
+def test_assigned_raw_writer_is_detected():
+    assert state_byte_calls(ast.parse('from utils import state_file as sf\nraw = sf.write_bytes\nraw(p,b)')) == [3]

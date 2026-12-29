@@ -46,7 +46,8 @@ from .git_utils import (
 from .git_utils import get_modified_files as utils_get_modified_files
 from .metrics import StateLockTimeout, state_file_lock
 from .output_handler import workflow_file_entries
-from .state_file import write_document
+from .state_contract import StateContractError
+from .state_file import write_document, require_reconciled_work
 from .state_manager import (
     compute_plan_hash,
     mark_phase_completed_in_state,
@@ -304,6 +305,9 @@ def main(argv=None) -> int:
                 # of the check's tree, or the next `--resume` reads them as
                 # a change and hands the check out again (fix round 15).
                 _restamp_check_trees(state_path)
+    except StateContractError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 3
     except StateLockTimeout as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -427,6 +431,7 @@ def _record_tracked_files(args, state_path: Path, explicit_scope: List[str]):
         return 0
 
     if args.mark_completed:
+        require_reconciled_work(state_path)
         held = _held_by_a_check(state, state_path)
         if held:
             # Fix round 11: a task a check with findings holds back never
@@ -455,6 +460,8 @@ def _record_tracked_files(args, state_path: Path, explicit_scope: List[str]):
 
     try:
         _write_state_atomic(state_path, state)
+    except StateContractError:
+        raise
     except OSError as e:
         print(f"ERROR: Failed to write state file: {e}", file=sys.stderr)
         return 1

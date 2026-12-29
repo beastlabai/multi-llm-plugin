@@ -1568,3 +1568,19 @@ def test_changed_apply_layout_refuses_before_commit_metadata(repo, fronted, orig
     assert _door("apply-commit-fixes", "--revs", "last 2 commits", "--resume", *flags) == 3
     assert not fronted
     assert [p.read_bytes() for p in paths] == before
+
+
+def test_unreconciled_apply_stops_before_commit_metadata(repo, fronted, capsys):
+    from utils import state_file
+    assert _review('--revs', 'last 2 commits') == 0
+    brief = _brief_of(repo, _sha(repo, 'HEAD~2'), _sha(repo, 'HEAD'))
+    _complete_review(brief)
+    out = output_dir_for_brief(brief)
+    state_file.retain_rejected_work(out / 'state.json', {'task_id': 'apply-fix-batch-0'})
+    paths = [brief, out / 'state.json']
+    before = [p.read_bytes() for p in paths]
+    fronted.clear()
+    assert _door('apply-commit-fixes', '--revs', 'last 2 commits', '--fresh') == 3
+    assert not fronted
+    assert [p.read_bytes() for p in paths] == before
+    assert 'reconcile' in capsys.readouterr().err

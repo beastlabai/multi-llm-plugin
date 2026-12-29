@@ -118,7 +118,7 @@ class TestTheNativeLeg:
         self._record(capsys, state_file, 1, 2)
         # `[WRITE_PROMPT_REFUSED]`'s own record; the host dispatches nothing.
         self._done(
-            capsys, phase_dir, "apply-fix-batch-1", "failed", "--reason",
+            capsys, phase_dir, "apply-fix-batch-1", "failed", "--refused-before-dispatch", "--reason",
             "refused before dispatch: the write policy (driver.write_paths) "
             "does not allow a file it declares")
         closing = self._finish(capsys, state_file)

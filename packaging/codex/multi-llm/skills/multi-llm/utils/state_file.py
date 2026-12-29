@@ -38,6 +38,7 @@ from pathlib import Path
 import os
 import threading
 import time
+import uuid
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypedDict, Union
 
 from . import process_control
@@ -225,6 +226,14 @@ def write_document(path: PathLike, document: Dict[str, Any], *,
         except (FileNotFoundError, StateDocumentError):
             previous = None
         try:
+            completed = document.get("phases_completed", {})
+            old_completed = (previous or {}).get("phases_completed", {})
+            if isinstance(completed, dict) and any(
+                phase == "implement" or phase.startswith("apply-")
+                for phase, stamp in completed.items()
+                if stamp != (old_completed.get(phase) if isinstance(old_completed, dict) else None)
+            ):
+                require_reconciled_work(path)
             validate_publication(document, previous, partial=partial)
         except StateContractError as exc:
             exc.candidate = copy.deepcopy(document)
@@ -392,18 +401,39 @@ def _recovery_json(value: object, seen: Optional[set[int]] = None) -> object:
 def retain_rejected_work(state_path: PathLike, details: Dict[str, Any]) -> Path:
     """Append durable accounting under the state lock; keep unresolved evidence."""
     target = recovery_file(state_path)
+    from .state_contract import StateContractError
     with locked(state_path):
         document = _recovery_json(details)
         if target.exists():
-            previous = read_document_strict(target)
-            # The initial record keeps its shape for existing readers. Subsequent
-            # refusals append instead of erasing facts from parallel native calls.
-            previous.setdefault("additional_refusals", []).append(document)
-            document = previous
+            try:
+                previous = read_document_strict(target)
+            except (OSError, StateDocumentError):
+                # Preserve corrupt evidence byte for byte and publish this refusal
+                # alongside it. Both names block admission until reconciled.
+                target = target.with_name(target.name + "." + uuid.uuid4().hex)
+            else:
+                if not isinstance(previous.get("additional_refusals", []), list):
+                    document = {"previous_record": previous, "additional_refusals": [document]}
+                else:
+                    previous.setdefault("additional_refusals", []).append(document)
+                    document = previous
         payload = json.dumps(document, indent=2, allow_nan=False).encode("utf-8")
         _anchor_plan_dir_of(state_path)
-        write_in_plan_dir(target, payload, make=True, mode=0o600, fsync=False,
-                          temp_prefix=".state-recovery_")
+        try:
+            write_in_plan_dir(target, payload, make=True, mode=0o600, fsync=False,
+                              temp_prefix=".state-recovery_")
+        except OSError as exc:
+            fallback = recovery_file(state_path).with_name(recovery_file(state_path).name + "." + uuid.uuid4().hex)
+            try:
+                write_in_plan_dir(fallback, payload, make=True, mode=0o600, fsync=False,
+                                  temp_prefix=".state-recovery_")
+            except OSError as failed:
+                # If the entire directory is unwritable no durable local marker
+                # is possible. Keep all accounting on the handled error for the
+                # host to retain; never turn the refusal into an unhandled crash.
+                raise StateContractError([f"Recovery could not be saved: {exc}; {failed}. "
+                                          f"Retain this evidence before retrying: {payload.decode('utf-8')}"]) from failed
+            return fallback
     return target
 
 
@@ -412,7 +442,9 @@ def require_reconciled_work(state_path: PathLike) -> None:
     # Only dispatch admission needs the publication refusal type.
     from .state_contract import StateContractError
     target = recovery_file(state_path)
-    if target.exists():
+    records = [target] if target.exists() else sorted(target.parent.glob(target.name + ".*"))
+    if records:
+        target = records[0]
         raise StateContractError([
             f"{target}: reconcile the recorded batch outputs and current files with "
             "state.json, then remove this recovery record before dispatching again"

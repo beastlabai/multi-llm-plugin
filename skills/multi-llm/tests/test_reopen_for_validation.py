@@ -47,7 +47,7 @@ try:
         document = metrics._read_state(manager.state_file)
         document.setdefault("phases_completed", {})["implement"] = "2026-11-08T12:00:00"
         metrics._write_state(manager.state_file, document)
-        manager.record_commit_range({"resolved_at": "raced"})
+        manager.record_commit_range({"head": "a" * 40, "resolved_at": "raced"})
 except metrics.StateLockTimeout:
     sys.exit(75)
 """

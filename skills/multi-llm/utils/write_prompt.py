@@ -1915,6 +1915,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
+        require_reconciled_work(Path(args.phase_dir).parent / "state.json")
+    except StateContractError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 3
+    try:
         pin = phase_dir_pin(Path(args.phase_dir))
     except OSError:
         return _main_owned(args)  # Preserve the existing missing/unsafe path diagnostic.
@@ -1959,7 +1964,11 @@ def _main_owned(args: argparse.Namespace, *, pin=None) -> int:
         return 3
     # Re-checked before the prompt is bound; a
     # batch whose fix files changed since the apply guard decided gets none.
-    stale = commit_stale_check(Path(args.phase_dir), args.task_id)
+    try:
+        stale = commit_stale_check(Path(args.phase_dir), args.task_id)
+    except StateContractError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 3
     if stale is not None:
         for line in stale:
             print(line)
@@ -2027,7 +2036,7 @@ def _main_owned(args: argparse.Namespace, *, pin=None) -> int:
             f"{MARKER_REFUSED} {task_id} is refused before dispatch: {refused} "
             f"Do not dispatch {task_id}. Record it with util batch-done "
             f"--phase-dir \"{os.path.abspath(args.phase_dir)}\" --task-id {task_id} "
-            f"--status failed --reason \"refused before dispatch: the write "
+            f"--status failed --refused-before-dispatch --reason \"refused before dispatch: the write "
             f"policy (driver.write_paths) does not allow a file it declares\""
             + forward + " Never change driver.write_paths yourself.",
             file=sys.stderr,

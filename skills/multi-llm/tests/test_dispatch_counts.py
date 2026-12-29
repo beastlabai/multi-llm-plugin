@@ -182,7 +182,7 @@ class TestTheNativeEtaEndsAtTheTasksDispatched:
             "--task-id", "T005")
         assert code == 3 and "[WRITE_PROMPT_REFUSED]" in err
         self._done(
-            repo, capsys, "T005", "--status", "failed", "--reason",
+            repo, capsys, "T005", "--status", "failed", "--refused-before-dispatch", "--reason",
             "refused before dispatch: the write policy (driver.write_paths) "
             "does not allow a file it declares")
         self._done(repo, capsys, "T007", "--status", "completed")

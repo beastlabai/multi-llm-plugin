@@ -154,10 +154,6 @@ def record_batch_facts(
         def set_status(task_id: str, status: str, *, reason: Optional[str] = None) -> None:
             update_task_status_in_state(state, task_id, status, reason)
     set_status(task_id, facts.status, reason=facts.reason)
-    if facts.decision is not None:
-        # The status callback keeps its historical signature; the shared raw
-        # mutation records the explicitly typed facts in the same task unit.
-        update_task_status_in_state(state, task_id, facts.status, facts.reason, decision=facts.decision)
     record = BatchRecord()
     if facts.resumed:
         pass
@@ -200,4 +196,8 @@ def record_batch_facts(
             declined=dict(facts.declined), skipped=dict(facts.skipped),
             no_op=facts.no_op,
         )
+    if facts.decision is not None:
+        # The status callback keeps its historical signature; the shared raw
+        # mutation records the explicitly typed facts in the same task unit.
+        update_task_status_in_state(state, task_id, facts.status, facts.reason, decision=facts.decision)
     return record

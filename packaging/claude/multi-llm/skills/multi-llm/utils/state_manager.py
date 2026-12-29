@@ -17,7 +17,6 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 from .clock import parse_local
 from .git_utils import GitError, get_branch_name, get_project_root_from_dir, head_or_empty_tree
 from .judge_vocab import upgrade_legacy
-from .schema_validator import validate_state_file
 from . import state_file as _state_file
 from . import task_ledger as _task_ledger
 from .unattended import NeedsHuman
@@ -351,7 +350,7 @@ def update_task_status_in_state(
     facts = decision or _task_decisions.legacy(status, reason)
     table = state.get(_task_decisions.FACTS_KEY)
     table = dict(table) if isinstance(table, dict) else {}
-    if facts.code == "none":
+    if facts.code == "none" and decision is None:
         table.pop(task_id, None)
     else:
         table[task_id] = _task_decisions.record(state, task_id, facts)
@@ -529,7 +528,7 @@ def _set_task_entry(
         state[key] = current
     else:
         state.pop(key, None)
-    if fresh:
+    if fresh and key == "task_check_trees":
         stored["binding"] = _task_decisions.binding(state, task_id)
 
 
@@ -1459,10 +1458,14 @@ def _adopt(container: Dict[str, Any], key: str, value: Any) -> None:
     if current is value:
         return
     if isinstance(current, dict) and isinstance(value, dict):
-        current.clear()
-        current.update(value)
+        _adopt_document(current, value)
     elif isinstance(current, list) and isinstance(value, list):
-        current[:] = value
+        for index in range(min(len(current), len(value))):
+            holder = {"item": current[index]}
+            _adopt(holder, "item", value[index])
+            current[index] = holder["item"]
+        current[len(value):] = []
+        current.extend(value[len(current):])
     else:
         container[key] = value
 
@@ -2089,24 +2092,6 @@ class StateManager:
                 "Could not write the judge-name upgrade back to %s: %s",
                 self.state_file, exc,
             )
-
-    def _validate_state(self, state: Dict[str, Any]) -> tuple[bool, List[str]]:
-        """
-        Validate state against schema.
-
-        Args:
-            state: State dictionary to validate
-
-        Returns:
-            Tuple of (is_valid, error_messages)
-        """
-        try:
-            is_valid, errors = validate_state_file(state)
-            return is_valid, errors
-        except Exception as e:
-            # If schema validation fails, log but allow save
-            # (schema might not exist yet or validation might be unavailable)
-            return True, [str(e)]
 
     def save(self) -> None:
         """Merge this manager's changes into ``state.json`` and write it.

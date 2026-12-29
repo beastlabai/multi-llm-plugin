@@ -7,6 +7,12 @@ from tests.source_cache import source_tree
 
 
 def truth(node):
+    if isinstance(node, (ast.GeneratorExp, ast.Lambda)):
+        return True
+    if isinstance(node, ast.JoinedStr) and any(
+        isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value for part in node.values
+    ):
+        return True
     if isinstance(node, ast.Constant):
         return bool(node.value)
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
@@ -31,6 +37,7 @@ def violations(tree):
 
 
 @pytest.mark.parametrize('text', ['assert x or True', 'assert not False',
+    'assert (x for x in xs)', 'assert lambda: False', 'assert f"prefix {value}"',
     'assert [x]', 'assert (x,)', 'assert {"x": y}', 'assert True and (x or 1)'])
 def test_rejects_truthy_assertions(text):
     assert violations(ast.parse(text)) == [1]

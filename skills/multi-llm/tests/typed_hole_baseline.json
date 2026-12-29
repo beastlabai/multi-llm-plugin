@@ -26,7 +26,7 @@
   },
   "skills/multi-llm/utils/write_reports.py": {
     "<module>.WriteReports.__init__:Any": 9,
-    "<module>.WriteReports.__init__:unchecked callback": 5,
+    "<module>.WriteReports.__init__:unchecked callback": 4,
     "<module>.WriteReports.mirror_snapshot:Any": 1,
     "<module>.WriteReports.manual_close_note:Any": 1,
     "<module>.WriteReports.dispatched_sentence:Any": 1,

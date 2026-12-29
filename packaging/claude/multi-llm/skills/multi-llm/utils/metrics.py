@@ -21,6 +21,8 @@ if __name__ == "__main__" and not __package__:
 
 from . import task_decisions as _decisions
 
+from .state_contract import StateContractError
+
 import argparse
 import json
 import os
@@ -364,7 +366,7 @@ def native_failure(
     ).split())
     half = _decisions.read(state, str(task_id)).code == "half-applied"
     if half:
-        reason = reason[len(HALF_APPLIED_PREFIX):].strip()
+        reason = reason.removeprefix(HALF_APPLIED_PREFIX).strip()
     return (clip(reason, FAILURE_WORDS_CHARS) if reason else ""), half
 
 
@@ -1655,6 +1657,9 @@ def main(argv=None) -> int:
 
     try:
         return _run_command(args, state_file)
+    except StateContractError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
     except (StateLockTimeout, _state_file.StateDocumentError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

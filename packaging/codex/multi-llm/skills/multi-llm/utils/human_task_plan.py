@@ -554,7 +554,7 @@ def resolve_human_task_plan(
     walked = code_seeds if strategy == STRATEGY_SKIP_CONTINUE else seeds
     declined_seeds = {
         seed for seed in walked
-        if plan.skipped.get(seed, "").endswith(MANUAL_DECLINED_TAIL)
+        if seed not in code_set and _decisions.from_plan(plan, seed).code == "declined"
     }
     # (task, the skipped task a dependent names, whether the walk may pass
     # through a task this run does not hold — only from a code seed, whether

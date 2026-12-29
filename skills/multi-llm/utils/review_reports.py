@@ -853,7 +853,7 @@ def build_code_report(
     medium = [i for i in all_issues if _importance.normalize(i.get("importance")) == "MEDIUM"]
     low = [i for i in all_issues if _importance.normalize(i.get("importance")) == "LOW"]
 
-    def _issue_sort_key(issue):
+    def _issue_sort_key(issue: dict[str, object]) -> tuple[int, int]:
         status, _ = get_validation_info(issue)
         return (
             VALIDATION_ORDER.get(status or "", UNKNOWN_STATUS_RANK),

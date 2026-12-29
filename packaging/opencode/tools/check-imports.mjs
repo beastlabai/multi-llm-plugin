@@ -18,6 +18,12 @@ export function violations(source, file = 'index.mjs') {
   const walk = node => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) && node.moduleSpecifier) check(node.moduleSpecifier)
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) check(node.arguments[0])
+    // No CommonJS loader is needed by this ESM runtime; forbid its construction,
+    // including aliases and immediate createRequire(...)(...) calls.
+    if (ts.isImportSpecifier(node) && (node.propertyName || node.name).text === 'createRequire' ||
+        ts.isPropertyAccessExpression(node) && node.name.text === 'createRequire' ||
+        ts.isIdentifier(node) && (node.text === 'require' || node.text === 'createRequire') ||
+        ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'createRequire') check(undefined)
     ts.forEachChild(node, walk)
   }
   walk(tree)

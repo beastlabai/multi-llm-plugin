@@ -1558,18 +1558,24 @@ class WriteBatchScheduler:
             result.finalized = False
             result.messages.append(str(exc))
             result.unverified = str(exc)
+            result.stop = {"kind": "publication-refused", "headline": str(exc)}
             if self.state.state_file is not None and self._eta.run_result is not None:
-                path = _publication.retain_rejected_work(self.state.state_file, {
-                    "phase": self.phase, "error": str(exc),
-                    "candidate_state": exc.candidate if exc.candidate is not None else self.state.state,
-                    "outcomes": [{**o.to_dict(), "files_touched": list(o.files_touched),
-                                  "check_findings": o.check_findings,
-                                  "batch_check": o.batch_check,
-                                  "batch_check_accepted": o.batch_check_accepted,
-                                  "batch_check_repeats": o.batch_check_repeats,
-                                  "batch_check_note": o.batch_check_note} for o in result.outcomes],
-                })
-                result.messages.append(f"Batch evidence retained at {path}; reconcile before redispatch.")
+                try:
+                    path = _publication.retain_rejected_work(self.state.state_file, {
+                        "phase": self.phase, "error": str(exc),
+                        "candidate_state": exc.candidate if exc.candidate is not None else self.state.state,
+                        "outcomes": [{**o.to_dict(), "files_touched": list(o.files_touched),
+                                      "check_findings": o.check_findings,
+                                      "batch_check": o.batch_check,
+                                      "batch_check_accepted": o.batch_check_accepted,
+                                      "batch_check_repeats": o.batch_check_repeats,
+                                      "batch_check_note": o.batch_check_note} for o in result.outcomes],
+                    })
+                    result.messages.append(f"Batch evidence retained at {path}; reconcile before redispatch.")
+                except StateContractError as recovery_error:
+                    result.messages.append(str(recovery_error))
+                    result.stop["headline"] = str(recovery_error)
+                    result.unverified = str(recovery_error)
             self._eta.close(result)
             return result
         except WriteSafetyError as exc:

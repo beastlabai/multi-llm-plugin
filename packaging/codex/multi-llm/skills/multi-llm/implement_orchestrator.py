@@ -1959,6 +1959,7 @@ def _native_withheld(
                 held_by.setdefault(dependent, check_id)
 
     refused: Dict[str, str] = {}
+    refusal_facts: Dict[str, _decisions.Decision] = {}
     not_run: Dict[str, str] = {}
     candidates = [
         task for task in entries
@@ -1984,6 +1985,8 @@ def _native_withheld(
             )
             if violation is None:
                 continue
+            refusal_facts[task_id] = _decisions.Decision(
+                "refused-before-dispatch", "system", outside_scope=any(hit.outside for hit in violation.hits))
             message = violation.message
             # The refusal ends with allowing
             # the file as the user's call (`write_safety.policy_allow_clause`);
@@ -1996,7 +1999,7 @@ def _native_withheld(
                 f"{NATIVE_REFUSED_PREFIX}{message} {skip[0].upper()}{skip[1:]}."
             )
         for task_id in sorted(refused):
-            state.update_task_status(task_id, "failed", reason=refused[task_id])
+            state.update_task_status(task_id, "failed", reason=refused[task_id], decision=refusal_facts[task_id])
             for dependent in transitive_dependents(graph, task_id):
                 if (dependent in present and dependent not in gone | human
                         and dependent not in held and dependent not in refused):
@@ -2738,6 +2741,14 @@ def open_run(run: ImplementRun) -> Optional[int]:
     # (`run_prerequisite_gates`), so an unmet gate leaves nothing behind.
     run.state = StateManager(plan_path, read_only=True)
     print(f"State file: {run.state.state_file}")
+    if not (args.dry_run or getattr(args, "dry_run_subagents", False)):
+        from utils.state_file import require_reconciled_work
+        from utils.state_contract import StateContractError
+        try:
+            require_reconciled_work(run.state.state_file)
+        except StateContractError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 3
 
     # The plan preamble goes into every task prompt.
     run.plan_preamble = run.state.get("plan_preamble") or ""

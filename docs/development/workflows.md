@@ -1438,7 +1438,13 @@ check/item inputs in
 refusal appends its evidence under the lock; it cannot erase an unresolved
 record. Non-JSON values that caused rejection are explicitly labeled in this
 diagnostic artifact. Write
-admission refuses further dispatch while that record exists. Reconcile the
+admission refuses further dispatch while that record exists, before `--fresh`,
+`--task`, native emission or evidence resets. All write-phase completion writers
+also refuse an unresolved record. Corrupt records are preserved byte for byte;
+new refusals use blocking `state.publication-refused.json.*` sibling records.
+An unwritable primary record also uses a sibling. If the whole directory is
+unwritable, exit 3 carries all recovery evidence for the host to retain; durable
+recovery cannot be guaranteed until writable storage is restored. Reconcile the
 referenced outputs and actual files with current state, publish the corrected
 accounting, then remove that recovery record. Never restore an old state file
 over newer work. The regression suite exercises refusal, corrected retry,
@@ -1456,8 +1462,12 @@ interpretation; unknown prose grants no acceptance. If the status/reason still
 repeat an earlier acceptance but its bound check evidence or reset generation
 changed, that sentence cannot prove renewed consent. An older writer must
 replace the status/reason to establish a new legacy decision; identical
-concurrent mixed-version rewrites require an explicit new answer. Updating evidence refreshes
-only an already-fresh binding. Done answers require completed status and an
+concurrent mixed-version rewrites require an explicit new answer. Only a check-tree bookkeeping update refreshes an already-fresh binding;
+changed findings invalidate acceptance. Native `batch-done` writes system facts
+from command semantics: `--partial` or `--refused-before-dispatch`, never human
+consent inferred from `--reason`. Even explicit `none` facts remain on file so a
+host's legacy-looking sentence cannot be interpreted as human approval.
+Acceptance and decline belong to the human-task plan writer. Done answers require completed status and an
 explicit compatible decision; pending/failed replacement consumes old answers.
 
 The bounded two-actor state-machine tests cover raw older writers, reset and

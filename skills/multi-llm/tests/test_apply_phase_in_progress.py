@@ -134,7 +134,7 @@ class TestAReviewNotCompletedHasNoCycle:
         state = StateManager(plan)
         state.state["phases_completed"]["code-review"] = _OLD
         state.state["phases_completed"]["implement"] = _NEW
-        state.state["metrics"] = {"apply-code-fixes": [{"timestamp": _NEW}]}
+        state.state["metrics"] = {"apply-code-fixes": [{"label": "batch", "timestamp": _NEW}]}
         state.save()
         assert _in_progress(plan, "apply-code-fixes") == (False, "pending")
 

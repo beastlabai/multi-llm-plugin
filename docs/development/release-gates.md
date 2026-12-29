@@ -202,8 +202,8 @@ an intentional payload input; tests, checker tools and npm development packages
 remain excluded. The static review targets are Claude 350 files/12,500,000 bytes,
 Codex 352/12,650,000 and OpenCode 352/12,700,000. These replace 343/12,300,000,
 345/12,400,000 and 345/12,500,000 respectively. Measured against baseline `e32348b9`, Claude grows from 343 files/12,193,891
-bytes to 350/12,371,016; Codex from 343/12,329,195 to 350/12,506,320;
-OpenCode from 343/12,367,050 to 350/12,548,103. Each adds exactly the seven
+bytes to 350/12,377,489; Codex from 343/12,329,195 to 350/12,512,793;
+OpenCode from 343/12,367,050 to 350/12,554,576. Each adds exactly the seven
 runtime modules listed above. Per-file deltas and command logs are retained
 locally under `coding_planning/agent-error-prevention`.
 The increase accommodates these named changes and modest byte headroom; it is

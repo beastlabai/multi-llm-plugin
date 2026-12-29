@@ -65,6 +65,9 @@ def load_finalize_tracking():
     return tracking
 
 
+from .write_interfaces import StopHeadline
+
+
 class VerifyStep:
     """The repository check and the tracked-files census, over one run's result.
 
@@ -84,7 +87,7 @@ class VerifyStep:
         finalize: bool,
         task_by_id: Callable[[str], Optional[Dict[str, Any]]],
         unverified_text: Callable[..., str],
-        set_stop_headline: Callable[..., Any],
+        set_stop_headline: StopHeadline,
         run_verify_command: Callable[[str, int], Any],
     ) -> None:
         self._ctx = ctx

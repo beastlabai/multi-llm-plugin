@@ -30,9 +30,11 @@ def test_hang_is_interrupted(tmp_path):
     assert 'Timeout' in output
 
 
-def test_missing_plugin_is_configuration_error(tmp_path):
-    # Disable entrypoint autoload so a required-but-absent plugin cannot pass.
-    (tmp_path / 'pytest.ini').write_text('[pytest]\nrequired_plugins = absent-timeout-plugin\n')
-    code, output = run_pytest(tmp_path, ['-q'])
+def test_missing_plugin_is_configuration_error(tmp_path, pytestconfig):
+    assert Path(pytestconfig.inipath).name == 'pyproject.toml'
+    required = pytestconfig.getini('required_plugins')
+    assert any(item.split('>=')[0] == 'pytest-timeout' for item in required)
+    (tmp_path / 'pytest.ini').write_text('[pytest]\nrequired_plugins = pytest-timeout\n')
+    code, output = run_pytest(tmp_path, ['-q', '-p', 'no:timeout'])
     assert code == 4
     assert 'Missing required plugins' in output

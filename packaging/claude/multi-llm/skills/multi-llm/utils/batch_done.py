@@ -544,6 +544,7 @@ def record_batch(
     skipped: Optional[List[str]] = None,
     listed: Optional[List[str]] = None,
     partial: bool = False,
+    refused_before_dispatch: bool = False,
     note: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Record *task_id*'s outcome; the ``{task_id, status, items, state_file,
@@ -603,6 +604,8 @@ def record_batch(
         raise WritePromptError(
             f"--status must be one of {', '.join(STATUSES)}, not {status!r}."
         )
+    if refused_before_dispatch and (status != "failed" or partial):
+        raise WritePromptError("--refused-before-dispatch requires --status failed without --partial")
     if partial and status != "failed":
         raise WritePromptError(
             "--partial is recorded only with --status failed: it says the "
@@ -668,6 +671,10 @@ def record_batch(
     phase_dir = Path(phase_dir).resolve()
     document, task = load_write_task(phase_dir, task_id)
     kind = str(document.get("kind") or "")
+    refusal_outside = False
+    if refused_before_dispatch:
+        from .write_prompt import policy_refused_hits
+        refusal_outside = any(hit.outside for hit in policy_refused_hits(phase_dir, task_id))
     if kind not in PHASE_BY_WRITE_KIND:
         raise WritePromptError(
             f"{phase_dir / WRITE_TASK_FILENAME} is a {kind!r} task file, not a "
@@ -831,7 +838,9 @@ def record_batch(
             record = record_batch_facts(state, task, BatchFacts(
                 task_id=task_id, kind=kind, status=status, reason=reason,
                 leg=PROCESSED_LEG_NATIVE,
-                decision=_decisions.Decision("half-applied", "system") if partial else _decisions.legacy(status, reason),
+                decision=(_decisions.Decision("half-applied", "system") if partial else
+                          _decisions.Decision("refused-before-dispatch", "system", outside_scope=refusal_outside) if refused_before_dispatch else
+                          _decisions.Decision("none", "system")),
                 processed_phase=_processed_phase_word(phase_dir),
                 check_findings=check_findings, check_tree=tree, batch_check=batch_check,
                 own_check_ran=own_check not in (None, OWN_CHECK_NONE),
@@ -867,15 +876,18 @@ def record_batch(
             else None
         )
     except StateContractError as exc:
-        retain_rejected_work(target, {
-            "phase": str(phase_dir), "task_id": task_id, "status": status,
-            "reason": reason, "error": str(exc), "candidate_state": exc.candidate,
-            "task": task,
-            "input": {"check": check, "findings": findings, "own_check": own_check,
-                      "declined": declined, "skipped": skipped, "listed": listed,
-                      "partial": partial, "note": note},
-            "suppressions": suppressions, "not_scanned": not_scanned,
-        })
+        try:
+            retain_rejected_work(target, {
+                "phase": str(phase_dir), "task_id": task_id, "status": status,
+                "reason": reason, "error": str(exc), "candidate_state": exc.candidate,
+                "task": task,
+                "input": {"check": check, "findings": findings, "own_check": own_check,
+                          "declined": declined, "skipped": skipped, "listed": listed,
+                          "partial": partial, "note": note, "refused_before_dispatch": refused_before_dispatch},
+                "suppressions": suppressions, "not_scanned": not_scanned,
+            })
+        except StateContractError as recovery_error:
+            raise WritePromptError(str(recovery_error)) from recovery_error
         raise WritePromptError(str(exc)) from exc
 
     return {
@@ -1256,8 +1268,7 @@ def _settle_eta_total(
         return bool(task.get("is_human")) or str(task.get("executor_role") or "") == "human"
 
     out = [t for t in held if t in handed and not manual(handed[t])]
-    refused = status == "failed" and str(reason or "").strip().lower().startswith(
-        REFUSED_BEFORE_DISPATCH_REASON)
+    refused = _decisions.read(state, task_id).code == "refused-before-dispatch"
     # A task that ran and failed stops the run short of its
     # phase, so its closing `[ETA]` line says "run stopped", as the
     # executor's does; a refused one is withdrawn below instead.
@@ -1549,6 +1560,10 @@ def _build_parser() -> argparse.ArgumentParser:
              "says that check did — passed, failed or not run (repeatable).",
     )
     parser.add_argument(
+        "--refused-before-dispatch", action="store_true",
+        help="With --status failed: the task was refused before it ran.",
+    )
+    parser.add_argument(
         "--partial", action="store_true", default=False,
         help="With --status failed: the task's subagent changed files before "
              "it failed, so its edits are half-applied. The stop then offers "
@@ -1584,6 +1599,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 skipped=args.skipped,
                 listed=args.listed_check,
                 partial=args.partial,
+                refused_before_dispatch=args.refused_before_dispatch,
                 note=args.note,
             )
             native_write_lease.complete(args.phase_dir, args.task_id, pin=pin)

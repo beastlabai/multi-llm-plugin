@@ -34,7 +34,9 @@ def _repository_yaml_files():
     """Every YAML file the skill or its tests parse, relative to the repo root."""
     found = []
     for root, dirs, files in os.walk(SKILL_DIR):
-        dirs[:] = sorted(d for d in dirs if d not in _PRUNE)
+        dirs[:] = sorted(d for d in dirs if d not in _PRUNE and not (
+            Path(root) == SKILL_DIR / "tests" / "container" and d == "runs"
+        ))
         for name in sorted(files):
             if name.endswith((".yaml", ".yml")) or name == "cli-versions.lock":
                 found.append(Path(root) / name)

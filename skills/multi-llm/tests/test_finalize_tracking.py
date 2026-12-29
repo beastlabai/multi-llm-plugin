@@ -457,7 +457,7 @@ class TestStateFileUpdates:
             with patch("sys.argv", ["finalize_tracking.py", "--state-file", str(valid_state)]):
                 result = main()
 
-        assert result == 1
+        assert result == 3  # Serialization/validation refusal is handled human-needed.
         assert valid_state.read_text(encoding="utf-8") == before
         # No temp file is left lying beside it either.
         assert not list(valid_state.parent.glob(".tracking_*"))
